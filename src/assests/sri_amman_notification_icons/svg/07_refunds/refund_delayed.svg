@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+<defs>
+  <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#FFE066"/>
+    <stop offset="50%" stop-color="#FFB800"/>
+    <stop offset="100%" stop-color="#E08E00"/>
+  </linearGradient>
+  <linearGradient id="boxTop" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#E6B17E"/>
+    <stop offset="100%" stop-color="#C88A4B"/>
+  </linearGradient>
+  <linearGradient id="boxLeft" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#C98A4B"/>
+    <stop offset="100%" stop-color="#A66B32"/>
+  </linearGradient>
+  <linearGradient id="boxRight" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#DDA062"/>
+    <stop offset="100%" stop-color="#B97B3E"/>
+  </linearGradient>
+  <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#43A047"/>
+    <stop offset="100%" stop-color="#1B5E20"/>
+  </linearGradient>
+  <linearGradient id="blueGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#42A5F5"/>
+    <stop offset="100%" stop-color="#1565C0"/>
+  </linearGradient>
+  <linearGradient id="orangeGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#FFA726"/>
+    <stop offset="100%" stop-color="#E65100"/>
+  </linearGradient>
+  <linearGradient id="redGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#EF5350"/>
+    <stop offset="100%" stop-color="#C62828"/>
+  </linearGradient>
+</defs>
+
+  <circle cx="128" cy="128" r="114" fill="#FFF3E0" stroke="#FFE0B2" stroke-width="4"/>
+  
+    <circle cx="128" cy="128" r="64" fill="#FFFFFF" stroke="#EF6C00" stroke-width="11"/>
+    <path d="M 128 88 V 128 L 156 146" fill="none" stroke="#EF6C00" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="128" cy="128" r="7" fill="#EF6C00"/>
+    
+    <circle cx="178" cy="178" r="35" fill="#FFFFFF"/>
+    <circle cx="178" cy="178" r="30" fill="#EF6C00"/>
+    <path d="M 178 166 V 180" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round"/>
+    <circle cx="178" cy="190" r="4" fill="#FFFFFF"/>
+    
+</svg>

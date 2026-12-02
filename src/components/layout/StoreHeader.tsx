@@ -51,6 +51,7 @@ export function StoreHeader() {
   const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
+  const [isHeaderCompact, setIsHeaderCompact] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownButtonRef = useRef<HTMLButtonElement>(null);
   const desktopCartTargetRef = useRef<HTMLDivElement>(null);
@@ -62,6 +63,18 @@ export function StoreHeader() {
   const lastLiveAddressLookupAtRef = useRef(0);
   const showHeaderCartAdded = useCartFlyAnimation(desktopCartTargetRef, "desktop");
   const navigate = useNavigate();
+  const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
+  const isSearchEnabledPage = currentPath === "/" || currentPath === "/shop";
+  const showBackButton = currentPath !== "/";
+
+  const handleBack = () => {
+    if (typeof window === "undefined") return;
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    void navigate({ to: "/" as any });
+  };
   const liveLocationServiceability = liveLocation
     ? addressService.validateDeliveryServiceability(liveLocation, deliveryConfig)
     : null;
@@ -362,6 +375,22 @@ export function StoreHeader() {
     }
   };
 
+  const getFullAddressLine = (address: Address | null) => {
+    if (!address) return "Add address";
+
+    const parts = [
+      address.houseNo,
+      address.street,
+      address.landmark,
+      address.city,
+      address.pincode,
+    ]
+      .map((part) => part?.trim())
+      .filter((part, index, values): part is string => Boolean(part) && values.indexOf(part) === index);
+
+    return parts.join(", ") || "Add address";
+  };
+
   // Click outside listener to dismiss category dropdown
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -414,73 +443,75 @@ export function StoreHeader() {
     } as any);
   };
 
+  const getLocalAreaName = (address: Address | null) => {
+    if (!address) return "Add delivery address";
+    return address.landmark?.trim() || address.city?.trim() || "Add delivery address";
+  };
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setIsHeaderCompact(isSearchEnabledPage && window.scrollY > 72);
+    };
+
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, [isSearchEnabledPage]);
+
   return (
-    <header className="fixed top-0 left-0 w-full z-50 bg-surface-container-lowest/95 backdrop-blur-md shadow-[0_10px_25px_-5px_rgba(11,122,83,0.06),0_4px_6px_-2px_rgba(15,23,42,0.02)]">
+    <header className={`fixed top-0 left-0 w-full z-50 bg-surface-container-lowest/95 backdrop-blur-md shadow-[0_10px_25px_-5px_rgba(11,122,83,0.06),0_4px_6px_-2px_rgba(15,23,42,0.02)] transition-all duration-300`}>
       {/* Main Navigation Bar */}
-      <div className="h-19 w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-space-md">
+      <div className={`w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${isHeaderCompact ? "h-14" : "h-19"}`}>
         {/* Brand & Location */}
-        <div className="flex min-w-0 items-center gap-2 sm:gap-space-lg">
-          <Link to="/" className="flex shrink-0 items-center gap-space-sm group">
+        <div className={`${isHeaderCompact ? "hidden" : "relative flex"} min-w-0 -translate-y-1 items-center gap-2 sm:gap-space-sm`}>
+          {showBackButton && (
+            <button
+              type="button"
+              onClick={handleBack}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-outline-variant/25 bg-surface-container-low text-on-surface transition-colors hover:border-primary/40 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer sm:h-10 sm:w-10"
+              aria-label="Go back to previous page"
+              title="Back"
+            >
+              <span className="material-symbols-outlined text-[20px]">arrow_back</span>
+            </button>
+          )}
+          <Link to="/" className="flex shrink-0 items-center group">
             <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-white font-black text-xl shadow-md group-hover:scale-105 transition-transform">
               <img
                 src={logo}
-                alt="Sriman Smart Store"
+                alt="Srimanstore.in"
                 className="h-full w-full rounded-xl object-contain"
               />
             </div>
-            <div className="flex flex-col">
-              <span className="font-headline-md text-headline-md tracking-tight text-primary font-bold">
-                Sriman
-              </span>
-              <span className="font-label-badge text-[10px] tracking-wider uppercase text-secondary font-semibold">
-                Smart Store
-              </span>
-            </div>
           </Link>
+
+          <div className="flex h-10 min-w-0 flex-col items-start justify-center">
+            <span className="truncate font-headline-md text-[13px] tracking-tight text-primary font-bold sm:text-[15px]">
+              Srimanstore.in
+            </span>
+            <span className="truncate max-w-full font-body-sm text-[10px] font-semibold leading-tight text-on-surface sm:text-[11px]">
+              {isLoading ? "Restoring..." : user?.name || "Guest"}
+            </span>
+          </div>
 
           <button
             type="button"
             onClick={() => setIsAddressPickerOpen(true)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
-            className="flex min-w-0 max-w-[96px] shrink items-center gap-1 rounded-xl bg-surface-container-low px-1.5 py-2 text-left text-on-surface transition-all hover:bg-surface-container sm:max-w-[190px] sm:gap-space-xs sm:px-space-md sm:py-space-sm xl:max-w-none"
+            className="absolute left-0 top-10.75 flex w-55 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[12px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
           >
-            <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
-              <MapPin size={18} />
-            </div>
-            <div className="flex min-w-0 flex-col pr-space-xs">
-              <span className="truncate font-body-sm text-[10px] font-extrabold leading-tight text-on-surface sm:text-[12px]">
-                {defaultAddress ? "Deliver to" : "Add delivery address"}
-              </span>
-              <span className="max-w-[86px] truncate font-body-sm text-[10px] font-medium text-on-surface-variant sm:max-w-[160px] sm:text-[11px]">
-                {defaultAddress
-                  ? [defaultAddress.street || defaultAddress.city, defaultAddress.pincode]
-                      .filter(Boolean)
-                      .join(", ")
-                  : "Choose a saved location"}
-              </span>
-              {defaultAddress && (
-                <span className="truncate text-[9px] font-semibold leading-tight text-primary sm:text-[10px]">
-                  {routeDistanceKm !== null ? `${routeDistanceKm} km` : "Distance pending"}
-                  {routeEtaMinutes !== null
-                    ? ` · ~${routeEtaMinutes} min`
-                    : routeDistanceKm !== null &&
-                        routeDistanceKm <=
-                          Math.min(deliveryConfig.deliveryRadiusKm, STORE_COORDINATES.maxRadiusKm)
-                      ? " · ~60 min"
-                      : ""}
-                </span>
-              )}
-            </div>
-            <ChevronDown
-              size={16}
-              className="ml-1 hidden shrink-0 text-on-surface-variant sm:block"
-            />
+            <MapPin className="w-3 h-2.5 text-green-700"/>
+            <span className="min-w-0 flex-1 truncate whitespace-nowrap">
+              {getFullAddressLine(defaultAddress)}
+            </span>
+            <ChevronDown size={12} className="shrink-0 text-on-surface-variant" />
           </button>
         </div>
 
         {/* Global Search Bar */}
-        <form onSubmit={handleSearch} className="flex-1 min-w-0 max-w-2xl mx-3 hidden lg:block">
+        {isSearchEnabledPage && (
+        <form onSubmit={handleSearch} className={`${isHeaderCompact ? "flex" : "hidden lg:flex"} flex-1 min-w-0 max-w-2xl mx-0 sm:mx-3`}>
           <div className="flex items-center bg-surface-container-lowest rounded-full p-1 pl-space-md shadow-[0_2px_10px_-2px_rgba(15,23,42,0.08)] ring-1 ring-outline-variant/30 focus-within:ring-2 focus-within:ring-primary transition-all">
             <input
               type="text"
@@ -500,9 +531,10 @@ export function StoreHeader() {
             </button>
           </div>
         </form>
+        )}
 
         {/* Right Actions & Navigation */}
-        <div className="flex items-center gap-0 sm:gap-space-md shrink-0">
+        <div className={`${isHeaderCompact ? "hidden" : "flex"} items-center gap-0 sm:gap-space-md shrink-0`}>
           {/* Notifications Bell */}
           <Link
             to="/notifications"
@@ -519,17 +551,24 @@ export function StoreHeader() {
 
           <Link
             to={isLoading ? "/account" : user ? "/account" : "/login"}
-            aria-label={user?.name || (user ? "Account" : "Sign in")}
-            className="relative flex flex-col items-center rounded-xl px-1.5 py-1 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary md:hidden"
+            aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
+            className="hidden md:flex items-center justify-center pl-space-xs cursor-pointer group"
+          >
+            <div className="w-8 h-8 rounded-full bg-primary/20 text-primary flex items-center justify-center ring-2 ring-primary/20 group-hover:ring-primary transition-all">
+              <span className="material-symbols-outlined text-[21px]">
+                {user?.name ? "account_circle" : "person"}
+              </span>
+            </div>
+          </Link>
+
+          <Link
+            to={isLoading ? "/account" : user ? "/account" : "/login"}
+            aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
+            className="md:hidden flex items-center justify-center rounded-xl p-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary"
           >
             <span className="material-symbols-outlined text-[24px]">
               {user?.name ? "account_circle" : "person"}
             </span>
-            {user?.name && (
-              <span className="max-w-[64px] truncate text-[9px] font-medium leading-tight">
-                {user.name}
-              </span>
-            )}
           </Link>
 
           <Link
@@ -560,32 +599,12 @@ export function StoreHeader() {
               </span>
             </div>
           </Link>
-
-          <div className="h-6 w-px bg-outline-variant/30 hidden sm:block"></div>
-
-          {/* User Account */}
-          <Link
-            to={isLoading ? "/account" : user ? "/account" : "/login"}
-            className="hidden md:flex items-center gap-space-sm pl-space-xs cursor-pointer group"
-          >
-            <div className="w-8 h-8 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center ring-2 ring-primary/20 group-hover:ring-primary transition-all">
-              {isLoading ? "..." : user?.name ? user.name.charAt(0) : "👤"}
-            </div>
-            <div className="hidden 2xl:flex flex-col">
-              <span className="font-body-sm text-[11px] text-on-surface-variant leading-none">
-                Hello,
-              </span>
-              <span className="font-label-button text-label-button font-bold text-on-surface group-hover:text-primary transition-colors leading-tight truncate max-w-[100px]">
-                {isLoading ? "Restoring..." : user?.name ? user.name.split(" ")[0] : "Sign In"}
-              </span>
-            </div>
-          </Link>
         </div>
       </div>
 
       {isAddressPickerOpen && (
         <div
-          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/45 px-4 pt-24 sm:pt-32"
+          className="fixed inset-0 z-100 flex items-start justify-center bg-black/45 px-4 pt-24 sm:pt-32"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setIsAddressPickerOpen(false);
           }}

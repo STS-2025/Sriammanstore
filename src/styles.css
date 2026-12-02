@@ -389,6 +389,16 @@
   --text-label-badge--font-weight: 700;
 }
 html,body{margin:0;padding:0;min-width:320px;}body{overscroll-behavior:none;}img,video{max-width:100%;}::-webkit-scrollbar{display:none;}
+
+dialog.product-zoom-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.product-zoom-dialog::backdrop {
+  background: rgb(0 0 0 / 0.92);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
 .material-symbols-outlined{font-family:"Material Symbols Outlined";font-weight:normal;font-style:normal;font-size:24px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;word-wrap:normal;direction:ltr;-webkit-font-feature-settings:"liga";font-feature-settings:"liga";-webkit-font-smoothing:antialiased;}
 
 .wishlist-heart-button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -466,6 +476,32 @@ html,body{margin:0;padding:0;min-width:320px;}body{overscroll-behavior:none;}img
   .text-body-sm:not(:is(h1, h2, h3, h4, h5, h6)) { font-size: 0.6875rem !important; line-height: 1.4 !important; }
   .text-label-button:not(:is(h1, h2, h3, h4, h5, h6)) { font-size: 0.8125rem !important; line-height: 1.35 !important; }
   .text-label-badge:not(:is(h1, h2, h3, h4, h5, h6)) { font-size: 0.625rem !important; line-height: 1.3 !important; }
+}
+
+/* Shop filter accordions */
+.shop-filter-panel details > summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-right: 1.5rem;
+}
+
+.shop-filter-panel details > summary::after {
+  content: "";
+  position: absolute;
+  right: 0.25rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 180ms ease;
+}
+
+.shop-filter-panel details[open] > summary::after {
+  transform: translateY(0.18rem) rotate(225deg);
 }
 
 /* Let page content flow directly into the footer on mobile; the footer keeps nav clearance. */

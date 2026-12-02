@@ -184,6 +184,8 @@ export const orderService = {
     if (params.paymentMethod === "cod" && !paymentSettings.codEnabled) {
       throw new Error("Cash on delivery is currently unavailable.");
     }
+    const codAmountLimit =
+      paymentSettings.maxCodAmount ?? DEFAULT_PAYMENT_SETTINGS.maxCodAmount ?? 3000;
     if (
       params.paymentMethod === "cod" &&
       Math.max(
@@ -196,11 +198,10 @@ export const orderService = {
           ) +
           params.deliveryFee
       ) >
-        (paymentSettings.maxCodAmount ??
-          DEFAULT_PAYMENT_SETTINGS.maxCodAmount)
+        codAmountLimit
     ) {
       throw new Error(
-        `Cash on delivery is available for orders up to ₹${paymentSettings.maxCodAmount ?? DEFAULT_PAYMENT_SETTINGS.maxCodAmount}.`
+        `Cash on delivery is available for orders up to ₹${codAmountLimit}.`
       );
     }
 
@@ -723,6 +724,18 @@ export const orderService = {
           timestamp: nowIso,
           expiresAt: getCoinExpiryDate(new Date(nowIso), coinPolicy.coinValidityMonths),
         });
+
+        // Create explicit refund notification
+        try {
+          await notificationService.createCoinNotification({
+            userId: cleanUserId,
+            amount: effectiveRefund,
+            type: "refunded",
+            orderId,
+          });
+        } catch (notificationErr) {
+          console.error(`Failed to create coin refund notification for order #${orderId}:`, notificationErr);
+        }
       } catch (refundErr) {
         console.error(`Failed to record coin refund for order #${orderId}:`, refundErr);
         throw new Error(`Failed to record coin refund for cancelled order #${orderId}`);

@@ -3,6 +3,7 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { supportService, type ReportedProblem, type ProductRequest } from "../services/supportService";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
@@ -43,13 +44,14 @@ const FAQS = [
   },
 ];
 
-function HelpPage() {
-  const { user } = useAuth();
+export function HelpPage() {
+  const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const searchParams = useSearch({ from: "/help" });
   const [activeTab, setActiveTab] = useState<"faqs" | "report" | "request">(
     searchParams.tab || "faqs",
   );
   const requestSectionRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
 
   // Report Problem form
   const [repCategory, setRepCategory] = useState("Damaged Item");
@@ -70,25 +72,36 @@ function HelpPage() {
   }, [searchParams.tab]);
 
   useEffect(() => {
+    let active = true;
     async function loadData() {
       if (!user) {
-        setMyTickets([]);
-        setMyRequests([]);
+        if (active) {
+          setMyTickets([]);
+          setMyRequests([]);
+          if (!authLoading && !isResolvingIdentity) setLoading(false);
+        }
         return;
       }
+      if (active) setLoading(true);
       try {
         const [tickets, requests] = await Promise.all([
           supportService.getReportedProblems(user.id),
           supportService.getProductRequests(user.id),
         ]);
+        if (!active) return;
         setMyTickets(tickets || []);
         setMyRequests(requests || []);
       } catch (err) {
         console.error("Failed to load support records:", err);
+      } finally {
+        if (active) setLoading(false);
       }
     }
-    loadData();
-  }, [user]);
+    void loadData();
+    return () => {
+      active = false;
+    };
+  }, [user, authLoading, isResolvingIdentity]);
 
   const handleSubmitProblem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,6 +150,10 @@ function HelpPage() {
       toast.error(err.message || "Failed to submit product request");
     }
   };
+
+  if ((authLoading || isResolvingIdentity) && !user) {
+    return <PageLoadingScreen label="Loading support center…" variant="cards" />;
+  }
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -317,7 +334,12 @@ function HelpPage() {
               </div>
 
               {/* Submitted Tickets */}
-              {myTickets.length > 0 && (
+              {loading ? (
+                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm flex items-center gap-3 text-xs text-on-surface-variant">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                  <span>Loading your support tickets…</span>
+                </div>
+              ) : myTickets.length > 0 && (
                 <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm">
                   <h4 className="font-headline-lg text-sm font-bold text-on-surface mb-3">
                     Your Previous Tickets
@@ -412,7 +434,12 @@ function HelpPage() {
               </div>
 
               {/* Submitted Requests */}
-              {myRequests.length > 0 && (
+              {loading ? (
+                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm flex items-center gap-3 text-xs text-on-surface-variant">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                  <span>Loading your sourcing requests…</span>
+                </div>
+              ) : myRequests.length > 0 && (
                 <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm">
                   <h4 className="font-headline-lg text-sm font-bold text-on-surface mb-3">
                     Your Sourcing Requests

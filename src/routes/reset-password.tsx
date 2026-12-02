@@ -3,6 +3,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
+import { useAuth } from "../context/AuthContext";
 import { authManager } from "../services/authAdapter";
 
 export const Route = createFileRoute("/reset-password")({
@@ -15,7 +17,8 @@ export const Route = createFileRoute("/reset-password")({
   component: ResetPasswordPage,
 });
 
-function ResetPasswordPage() {
+export function ResetPasswordPage() {
+  const { isLoading: authLoading, isResolvingIdentity } = useAuth();
   const [email, setEmail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
@@ -38,6 +41,10 @@ function ResetPasswordPage() {
       setIsSubmitting(false);
     }
   };
+
+  if (authLoading || isResolvingIdentity) {
+    return <PageLoadingScreen label="Loading password reset…" />;
+  }
 
   return (
     <div className="min-h-screen bg-surface text-on-surface antialiased">

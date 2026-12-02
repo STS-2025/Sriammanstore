@@ -161,7 +161,7 @@ export const wishlistService = {
   async createWishlist(title: string, description = "", _userId?: string): Promise<Wishlist> {
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
-    if (!cleanTitle || cleanTitle.length > 256) throw new Error("Enter a folder name up to 256 characters.");
+    if (!cleanTitle || cleanTitle.length > 256) throw new Error("Enter a collection name up to 256 characters.");
 
     const { customerId, adapter } = await resolveWishlistOwner();
     const rootEntries = (await adapter.getCustomerWishlistProducts(customerId))
@@ -221,7 +221,7 @@ export const wishlistService = {
   },
   async renameWishlist(id: string, title: string, description = ""): Promise<Wishlist> {
     const cleanTitle = title.trim();
-    if (!cleanTitle || cleanTitle.length > 256) throw new Error("Enter a folder name up to 256 characters.");
+    if (!cleanTitle || cleanTitle.length > 256) throw new Error("Enter a collection name up to 256 characters.");
     const { customerId, adapter } = await resolveWishlistOwner();
     const updated = { title: cleanTitle, description: description.trim() };
     try {
@@ -382,7 +382,7 @@ export const wishlistService = {
     if (!product?.id || !product.name || product.isActive === false) throw new Error("This product is unavailable.");
     const cleanWishlistId = wishlistId.trim();
     if (!cleanWishlistId || cleanWishlistId === "all" || cleanWishlistId === "wl_default") {
-      throw new Error("Choose a wishlist folder.");
+      throw new Error("Choose a wishlist collection.");
     }
     const option = product.options?.[optionIndex] ?? product.options?.[0];
     if (!option) throw new Error("Product pricing is unavailable.");

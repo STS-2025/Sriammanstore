@@ -359,6 +359,10 @@ export function OrdersPage() {
   };
 
   const handleDownloadInvoice = (order: Order) => {
+    if (order.status !== "delivered") {
+      toast.error("The invoice is available only after the order is delivered.");
+      return;
+    }
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
       toast.error("Allow pop-ups to print or save this invoice.");
@@ -589,7 +593,7 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
     <button type="button" onClick={onBack} className="inline-flex items-center gap-2 rounded-xl border border-outline-variant/25 bg-white px-4 py-2.5 text-sm font-bold text-on-surface hover:border-primary/50"><span className="material-symbols-outlined text-base">arrow_back</span>Back to Orders</button>
     <header className="flex flex-col gap-4 rounded-3xl border border-outline-variant/20 bg-white p-5 shadow-sm sm:flex-row sm:items-start sm:justify-between sm:p-6">
       <div><p className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Order Details</p><h1 className="mt-1 break-all text-2xl font-black text-on-surface">#{order.orderId}</h1><div className="mt-3 flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-black uppercase ${statusClasses(order)}`}>{getDisplayStatus(order)}</span><span className="text-xs text-on-surface-variant">Placed {formatDate(order.createdAt, true) || "date unavailable"}</span></div></div>
-      <div className="flex flex-wrap gap-2"><button type="button" onClick={onInvoice} className="rounded-xl border border-outline-variant/25 px-3.5 py-2.5 text-xs font-bold hover:border-primary/50"><span className="material-symbols-outlined mr-1 align-middle text-base">print</span>Print Invoice</button><button type="button" onClick={onHelp} className="rounded-xl bg-primary px-3.5 py-2.5 text-xs font-bold text-white hover:bg-primary-container">Need Help?</button></div>
+      <div className="flex flex-wrap gap-2">{order.status === "delivered" && <button type="button" onClick={onInvoice} className="rounded-xl border border-outline-variant/25 px-3.5 py-2.5 text-xs font-bold hover:border-primary/50"><span className="material-symbols-outlined mr-1 align-middle text-base">print</span>Print Invoice</button>}<button type="button" onClick={onHelp} className="rounded-xl bg-primary px-3.5 py-2.5 text-xs font-bold text-white hover:bg-primary-container">Need Help?</button></div>
     </header>
 
     <div className="grid gap-5 lg:grid-cols-5">

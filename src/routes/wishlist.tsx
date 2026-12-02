@@ -469,7 +469,7 @@ export function WishlistPage() {
                 className="w-full flex items-center gap-2 rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2.5 text-left text-xs font-bold shadow-xs"
               >
                 <span className="material-symbols-outlined text-[17px] text-primary">folder_open</span>
-                <span className="min-w-0 flex-1 truncate">{activeCollectionObj?.title || "Choose a folder"}</span>
+                <span className="min-w-0 flex-1 truncate">{activeCollectionObj?.title || "Choose a collection"}</span>
                 <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10px]">{collectionCounts[activeWishlistId] ?? 0}</span>
                 <span className="material-symbols-outlined text-[18px]">{isFolderMenuOpen ? "expand_less" : "expand_more"}</span>
               </button>
@@ -501,7 +501,7 @@ export function WishlistPage() {
                   ))}
                   <button type="button" onClick={() => { setShowCreateModal(true); setIsFolderMenuOpen(false); }} className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-outline-variant/20 px-3 py-2.5 text-left text-xs font-bold text-primary">
                     <span className="material-symbols-outlined text-[16px]">create_new_folder</span>
-                    <span>Create Folder</span>
+                    <span>Create Collection</span>
                   </button>
                 </div>
               )}
@@ -842,42 +842,65 @@ export function WishlistPage() {
                             onToggle={async () => {
                               try {
                                 const added = await toggleWishlist(prod, 0);
-                                if (added === undefined) return false;
-                                if (added) toast.success("Saved to your wishlist");
-                                else toast.info("Removed from wishlist");
-                                return added;
+                                if (added) {
+                                  toast.success(`Added ${prod.name} to your wishlist`);
+                                } else {
+                                  toast.error("Failed to add to wishlist");
+                                }
                               } catch (err: any) {
-                                toast.error(err.message || "Could not update wishlist");
-                                return false;
+                                toast.error(err.message || "Failed to toggle wishlist");
                               }
                             }}
-                            className={`absolute top-2 right-2 z-20 w-8 h-8 rounded-full bg-surface-container-lowest/95 shadow-md hover:scale-110 transition-transform ${wish ? "text-rose-600" : "text-on-surface-variant hover:text-rose-600"}`}
+                            className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-surface-container-lowest/95 text-rose-600 shadow-md hover:scale-110 transition-transform"
                             size="sm"
                           />
                         </div>
 
-                        {/* Attribute Badge */}
-                        <span className="text-[10px] uppercase font-extrabold text-primary tracking-wider block mb-1">
-                          {badgeText}
-                        </span>
-
-                        {/* Title */}
-                        <h4 className="overflow-hidden font-headline-sm text-xs sm:text-sm font-bold text-on-surface mb-1">
-                          <ProductNameSlider name={prod.name} />
-                        </h4>
-
-                        {/* Pack size */}
-                        <span className="text-xs text-on-surface-variant block mb-2">
-                          {opt ? `${opt.unitSize} ${opt.unit} Regular Pack` : "Standard Pack"}
-                        </span>
-
-                        {/* Price Row */}
-                        <div className="flex items-baseline gap-2 mb-4">
-                          <span className="font-headline-sm text-base font-extrabold text-on-surface">
-                            ₹{opt?.offerPrice || opt?.mrp}
+                        {/* Product Metadata */}
+                        <div className="mb-2">
+                          <span className="hidden sm:block text-[10px] uppercase font-bold text-primary tracking-wider mb-1">
+                            {prod.tags?.[0] || prod.category}
                           </span>
-                          {opt && opt.mrp > (opt.offerPrice || opt.mrp) && (
+                          <h4 className="overflow-hidden font-headline-sm text-xs sm:text-sm font-bold text-on-surface leading-snug mb-1">
+                            <ProductNameSlider name={prod.name} />
+                          </h4>
+                          {(prod.brandName) && (
+                            <span className="hidden sm:block text-xs text-on-surface-variant mb-1">
+                              {prod.brandName}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-on-surface-variant block sm:text-xs">
+                            Pack: {opt.unitSize} {opt.unit}
+                          </span>
+                        </div>
+
+                        {/* Price & Savings Display */}
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 mb-2">
+                          <span className="font-headline-sm text-sm font-extrabold text-primary sm:text-base">
+                            ₹{opt.offerPrice}
+                          </span>
+                          {opt.mrp > opt.offerPrice && (
                             <span className="text-xs text-outline line-through">₹{opt.mrp}</span>
+                          )}
+                          {opt.savings > 0 && (
+                            <span className="hidden sm:inline-flex text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                              Save ₹{opt.savings}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Stock State Badge */}
+                        <div className="flex items-center gap-1.5 text-[9px] mb-2 sm:mb-3 sm:text-[11px]">
+                          {prod.isActive ? (
+                            <>
+                              <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
+                              <span className="text-emerald-800 font-semibold">In Stock</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                              <span className="text-rose-600 font-semibold">Out of Stock</span>
+                            </>
                           )}
                         </div>
                       </div>
@@ -885,14 +908,25 @@ export function WishlistPage() {
                       {/* Add to Cart Button */}
                       <button
                         type="button"
-                        onClick={() => {
-                          addToCart(prod, 0, 1);
-                          toast.success(`Added ${prod.name} to cart`);
+                        onClick={async () => {
+                          try {
+                            await addToCart(prod, 0, 1);
+                            toast.success(`Added ${prod.name} to cart`);
+                          } catch (err: any) {
+                            toast.error(err.message || "Could not add to cart");
+                          }
                         }}
-                        className="w-full bg-primary/10 hover:bg-primary/20 text-primary py-1.5 sm:py-2.5 rounded-xl font-headline-sm text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                        disabled={!prod.isActive}
+                        className={`w-full py-2 rounded-xl font-headline-sm text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                          prod.isActive
+                            ? "bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed shadow-xs"
+                            : "bg-surface-container text-outline cursor-not-allowed"
+                        }`}
                       >
-                        <span className="material-symbols-outlined text-[16px]">add</span>
-                        <span>Add to Cart</span>
+                        <span className="material-symbols-outlined text-[16px]">
+                          {prod.isActive ? "add_shopping_cart" : "block"}
+                        </span>
+                        <span>{prod.isActive ? "Add to Cart" : "Out of Stock"}</span>
                       </button>
                     </div>
                   );
@@ -903,61 +937,62 @@ export function WishlistPage() {
         </div>
       </main>
 
-      {/* Modal: Create New Collection */}
+      <StoreFooter />
+      <BottomNav />
+
+      {/* Create Collection Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-outline-variant/20 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="font-headline-lg text-base font-bold text-on-surface">
-                Create Wishlist Folder
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="text-outline hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-            <form onSubmit={handleCreateCollection} className="space-y-3 text-xs">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-on-surface mb-4">
+              Create Wishlist Collection
+            </h3>
+            <form onSubmit={handleCreateCollection} className="space-y-4">
               <div>
-                <label className="font-bold text-on-surface block mb-1">Folder Name</label>
+                <label htmlFor="collection-title" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                  Collection Title
+                </label>
                 <input
+                  id="collection-title"
                   type="text"
-                  required
                   value={createTitle}
                   onChange={(e) => setCreateTitle(e.target.value)}
-                  placeholder="e.g. Monthly Pantry Must-Haves"
-                  className="w-full bg-surface-container-low px-3 py-2.5 rounded-xl border border-outline-variant/25 focus:ring-2 focus:ring-primary focus:outline-none"
+                  placeholder="e.g. Monthly Staples"
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs"
+                  required
                 />
               </div>
               <div>
-                <label className="font-bold text-on-surface block mb-1">Description (Optional)</label>
+                <label htmlFor="collection-desc" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                  Description (optional)
+                </label>
                 <textarea
-                  rows={2}
+                  id="collection-desc"
                   value={createDesc}
                   onChange={(e) => setCreateDesc(e.target.value)}
-                  placeholder="Notes about these recurring items..."
-                  className="w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/25 focus:ring-2 focus:ring-primary focus:outline-none"
+                  placeholder="e.g. Handpicked items for your monthly pantry"
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs"
+                  rows={3}
                 />
               </div>
-              <p className="text-[11px] leading-relaxed text-on-surface-variant">
-                Currently available saved products will be added to this folder.
-              </p>
-              <div className="pt-2 flex gap-2">
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-surface-container text-on-surface"
+                  className="flex-1 rounded-xl bg-surface-container px-3 py-2 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest transition-all"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isCreatingCollection}
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-[#005f3f] text-white shadow-md hover:bg-[#004e33] disabled:cursor-wait disabled:opacity-60"
+                  className={`flex-1 rounded-xl px-3 py-2 text-xs font-bold shadow-md transition-all flex items-center justify-center gap-2 ${
+                    isCreatingCollection
+                      ? "cursor-not-allowed bg-primary/50 text-on-primary/50"
+                      : "bg-primary text-white hover:bg-primary-container"
+                  }`}
                 >
-                  {isCreatingCollection ? "Creating..." : "Create Folder"}
+                  {isCreatingCollection ? "Creating..." : "Create Collection"}
                 </button>
               </div>
             </form>
@@ -965,55 +1000,54 @@ export function WishlistPage() {
         </div>
       )}
 
-      {/* Modal: Rename Collection */}
+      {/* Rename Collection Modal */}
       {showRenameModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-outline-variant/20 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="font-headline-lg text-base font-bold text-on-surface">
-                Rename Collection
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShowRenameModal(false)}
-                className="text-outline hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-            <form onSubmit={handleRenameCollection} className="space-y-3 text-xs">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-on-surface mb-4">
+              Rename Collection
+            </h3>
+            <form onSubmit={handleRenameCollection} className="space-y-4">
               <div>
-                <label className="font-bold text-on-surface block mb-1">Collection Title</label>
+                <label htmlFor="rename-title" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                  New Collection Title
+                </label>
                 <input
+                  id="rename-title"
                   type="text"
-                  required
                   value={renameTitle}
                   onChange={(e) => setRenameTitle(e.target.value)}
-                  className="w-full bg-surface-container-low px-3 py-2.5 rounded-xl border border-outline-variant/25 focus:ring-2 focus:ring-primary focus:outline-none"
+                  placeholder="e.g. Summer Fruits"
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs"
+                  required
                 />
               </div>
               <div>
-                <label className="font-bold text-on-surface block mb-1">Description (Optional)</label>
+                <label htmlFor="rename-desc" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                  Description (optional)
+                </label>
                 <textarea
-                  rows={2}
+                  id="rename-desc"
                   value={renameDesc}
                   onChange={(e) => setRenameDesc(e.target.value)}
-                  className="w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/25 focus:ring-2 focus:ring-primary focus:outline-none"
+                  placeholder="e.g. Fresh and organic fruits for the summer"
+                  className="w-full rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs"
+                  rows={3}
                 />
               </div>
-              <div className="pt-2 flex gap-2">
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowRenameModal(false)}
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-surface-container text-on-surface"
+                  className="flex-1 rounded-xl bg-surface-container px-3 py-2 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest transition-all"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl font-bold bg-[#005f3f] text-white shadow-md hover:bg-[#004e33]"
+                  className="flex-1 rounded-xl bg-primary text-white px-3 py-2 text-xs font-bold shadow-md hover:bg-primary-container transition-all flex items-center justify-center gap-2"
                 >
-                  Save Changes
+                  <span>Rename Collection</span>
                 </button>
               </div>
             </form>
@@ -1021,41 +1055,36 @@ export function WishlistPage() {
         </div>
       )}
 
-      {/* Modal: Delete Collection Confirmation */}
+      {/* Delete Collection Confirmation Modal */}
       {showDeleteModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-outline-variant/20 animate-in fade-in zoom-in-95 duration-200 text-center">
-            <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
-              <span className="material-symbols-outlined text-[24px]">delete</span>
-            </div>
-            <h4 className="font-headline-lg text-base font-bold text-on-surface mb-2">
-              Delete Collection?
-            </h4>
-            <p className="text-xs text-on-surface-variant mb-5 leading-relaxed">
-              Items in this folder will be preserved in your saved products when it is deleted.
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-on-surface mb-4">
+              Confirm Deletion
+            </h3>
+            <p className="text-sm text-on-surface-variant mb-6">
+              Are you sure you want to delete this collection? All saved items in this collection will be moved to "All Saved Items".
             </p>
-            <div className="flex gap-2 text-xs">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowDeleteModal(false)}
-                className="flex-1 py-2.5 rounded-xl font-bold bg-surface-container text-on-surface"
+                className="flex-1 rounded-xl bg-surface-container px-3 py-2 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest transition-all"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleDeleteCollection}
-                className="flex-1 py-2.5 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-md"
+                className="flex-1 rounded-xl bg-red-600 text-white px-3 py-2 text-xs font-bold shadow-md hover:bg-red-700 transition-all flex items-center justify-center gap-2"
               >
-                Delete
+                <span className="material-symbols-outlined text-[16px]">delete</span>
+                <span>Delete Collection</span>
               </button>
             </div>
           </div>
         </div>
       )}
-
-      <StoreFooter />
-      <BottomNav />
     </div>
   );
 }

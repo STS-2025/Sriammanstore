@@ -492,7 +492,7 @@ function ShopPage() {
     const rail = mobileCategoryRailRef.current;
     const activeItem = Array.from(
       rail?.querySelectorAll<HTMLButtonElement>("[data-shop-rail-item]") || [],
-    ).find((item) => item.dataset.shopRailItem === activeRailItem);
+    ).find((item) => item.dataset["shopRailItem"] === activeRailItem);
     if (!rail || !activeItem) return;
 
     const railBounds = rail.getBoundingClientRect();
@@ -539,7 +539,7 @@ function ShopPage() {
   }, [selectedCategories, categories, t]);
 
   const renderFilterPanel = (mobile = false) => (
-    <div className="bg-surface-container-lowest text-on-surface">
+    <div className="shop-filter-panel bg-surface-container-lowest text-on-surface">
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-outline-variant/15 bg-surface-container-lowest px-4 py-3">
         <div>
           <h2 className={`${mobile ? "text-base" : "text-sm"} font-extrabold`}>Filters</h2>
@@ -669,34 +669,37 @@ function ShopPage() {
 
         <details open className="py-3">
           <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Customer rating</summary>
-          <div className="mt-3 space-y-1">
+          <div className="mt-3 space-y-2">
             <p className={`${mobile ? "text-sm" : "text-xs"} font-semibold text-on-surface`}>
               {minRating === 0 ? "Any rating" : `${minRating}+ stars`}
             </p>
-            <input
-              type="range"
-              min="0"
-              max="5"
-              step="0.5"
-              value={minRating}
-              aria-label="Minimum customer rating"
-              onChange={(event) => setMinRating(Number(event.target.value))}
-              className="block h-5 w-full cursor-pointer accent-primary"
-            />
-            <div className="flex justify-between text-[10px] text-on-surface-variant">
-              <span>Any</span>
-              <span>3+</span>
-              <span>5 stars</span>
+            <div className="flex items-center justify-between gap-1" role="radiogroup" aria-label="Minimum customer rating">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={minRating === 0}
+                aria-label="Any rating"
+                onClick={() => setMinRating(0)}
+                className={`shrink-0 rounded-lg border px-2 py-1.5 text-[10px] font-bold transition-colors ${minRating === 0 ? "border-primary bg-primary/10 text-primary" : "border-outline-variant/25 text-on-surface-variant hover:border-primary/40"}`}
+              >
+                Any
+              </button>
+              {[1, 2, 3, 4, 5].map((rating) => (
+                <button
+                  key={rating}
+                  type="button"
+                  role="radio"
+                  aria-checked={minRating === rating}
+                  aria-label={`${rating} stars and above`}
+                  onClick={() => setMinRating(rating)}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${minRating >= rating && minRating > 0 ? "text-amber-500" : "text-on-surface-variant/45 hover:text-amber-500/70"}`}
+                >
+                  <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                    {minRating >= rating && minRating > 0 ? "star" : "star_border"}
+                  </span>
+                </button>
+              ))}
             </div>
-          </div>
-          <div className="hidden">
-            {[4, 3].map((rating) => (
-              <label key={rating} className={`flex cursor-pointer items-center gap-2 ${mobile ? "text-sm" : "text-xs"}`}>
-                <input type="radio" name={mobile ? "mobile-rating" : "desktop-rating"} checked={minRating === rating} onChange={() => setMinRating(rating)} className="h-3.5 w-3.5 accent-primary" />
-                <span>{rating}+ ★</span>
-              </label>
-            ))}
-            <button type="button" onClick={() => setMinRating(0)} className={`${mobile ? "text-xs" : "text-[10px]"} font-semibold ${minRating === 0 ? "text-primary" : "text-on-surface-variant"}`}>Any rating</button>
           </div>
         </details>
 
@@ -755,7 +758,7 @@ function ShopPage() {
       <StoreHeader />
 
       <main className="w-full pt-20 pb-28 bg-surface min-h-[calc(100vh-80px)] md:pb-0">
-        <div className="max-w-[1320px] mx-auto px-margin-desktop py-space-md">
+        <div className="max-w-[1320px] pl-2 mx-auto px-margin-desktop py-space-md">
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -884,7 +887,7 @@ function ShopPage() {
           </header>
 
           {/* Category navigation and products scroll independently on mobile. */}
-          <div className={`grid h-[calc(100dvh-280px)] min-h-[280px] items-stretch gap-2 overflow-hidden md:h-auto md:min-h-0 md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[96px_minmax(0,1fr)] lg:grid-cols-[112px_minmax(0,1fr)]" : "grid-cols-[64px_minmax(0,1fr)] sm:grid-cols-[76px_minmax(0,1fr)] md:grid-cols-[96px_minmax(0,1fr)] lg:grid-cols-[112px_minmax(0,1fr)]"}`}>
+          <div className={`grid h-[calc(100dvh-280px)] min-h-[280px] items-stretch gap-2 overflow-hidden md:h-auto md:min-h-0 md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
             {isMobileRailCollapsed && (
               <button
                 type="button"
@@ -895,32 +898,32 @@ function ShopPage() {
                 <span className="material-symbols-outlined text-[20px]">chevron_right</span>
               </button>
             )}
-            <aside ref={mobileCategoryRailRef} aria-label="Shop by category" className={`${isMobileRailCollapsed ? "hidden" : "flex"} h-full min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain pb-2 pr-1 scrollbar-none md:hidden`}>
+            <aside ref={mobileCategoryRailRef} aria-label="Shop by category" className={`${isMobileRailCollapsed ? "hidden" : "flex"} h-full w-full min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain pb-2 scrollbar-none md:hidden`}>
               <button
                 type="button"
                 data-shop-rail-item="offers"
                 aria-pressed={activeRailItem === "offers"}
                 onClick={handleSelectOfferZone}
-                className={`flex w-full flex-col items-center gap-1 rounded-xl p-1 text-center transition-colors md:gap-1.5 md:p-2 ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-tertiary-container text-on-tertiary-container md:h-14 md:w-14">
-                  <span className="material-symbols-outlined text-[22px] md:text-[26px]">local_offer</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-tertiary-container text-on-tertiary-container sm:h-12 sm:w-12 md:h-14 md:w-14">
+                  <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">local_offer</span>
                 </span>
-                <span className="line-clamp-2 text-[9px] font-bold leading-tight md:text-[11px]">Offer Zone</span>
-                <span className="text-[9px] text-on-surface-variant md:text-[10px]">{offerProductCount}</span>
+                <span className="line-clamp-2 text-[8px] font-bold leading-tight sm:text-[9px] md:text-[11px]">Offer Zone</span>
+                <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{offerProductCount}</span>
               </button>
               <button
                 type="button"
                 data-shop-rail-item="all"
                 aria-pressed={activeRailItem === "all"}
                 onClick={handleSelectAllItems}
-                className={`flex w-full flex-col items-center gap-1 rounded-xl p-1 text-center transition-colors md:gap-1.5 md:p-2 ${activeRailItem === "all" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "all" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-container-low text-primary md:h-14 md:w-14">
-                  <span className="material-symbols-outlined text-[22px] md:text-[26px]">apps</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-container-low text-primary sm:h-12 sm:w-12 md:h-14 md:w-14">
+                  <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">apps</span>
                 </span>
-                <span className="line-clamp-2 text-[9px] font-bold leading-tight md:text-[11px]">All items</span>
-                <span className="text-[9px] text-on-surface-variant md:text-[10px]">{allProducts.length}</span>
+                <span className="line-clamp-2 text-[8px] font-bold leading-tight sm:text-[9px] md:text-[11px]">All items</span>
+                <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{allProducts.length}</span>
               </button>
               {railCategories.map((category) => {
                 const isActive = activeRailItem === category.slug;
@@ -931,9 +934,9 @@ function ShopPage() {
                     data-shop-rail-item={category.slug}
                     aria-pressed={isActive}
                     onClick={() => handleSelectRailCategory(category.slug)}
-                    className={`flex w-full flex-col items-center gap-1 rounded-xl p-1 text-center transition-colors md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                    className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
-                    <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-surface-container-low md:h-14 md:w-14">
+                    <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
                       <img
                         src={category.image}
                         alt=""
@@ -945,14 +948,14 @@ function ShopPage() {
                         }}
                       />
                     </span>
-                    <span className="line-clamp-2 text-[9px] font-semibold leading-tight md:text-[11px]">{t(category.name, category.tamilName)}</span>
-                    <span className="text-[9px] text-on-surface-variant md:text-[10px]">{category.count}</span>
+                    <span className="line-clamp-2 max-w-full text-[9px] font-semibold leading-tight sm:text-[10px] md:text-[11px]">{t(category.name, category.tamilName)}</span>
+                    <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{category.count}</span>
                   </button>
                 );
               })}
             </aside>
 
-            <aside aria-label="Shop by subcategory" className="hidden max-h-[calc(100dvh-112px)] flex-col gap-2 overflow-y-auto overscroll-contain pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
+            <aside aria-label="Shop by subcategory" className="hidden max-h-[calc(100dvh-112px)] w-[120%] flex-col gap-2 overflow-y-auto overscroll-contain pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
               <button
                 type="button"
                 aria-pressed={selectedSubcategories.length === 0}
@@ -1050,53 +1053,53 @@ function ShopPage() {
                 </div>
               ) : (
                 <>
-                <div className="space-y-5 pb-3 md:hidden">
-                  {isAllItemsView ? (
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      {mixedAllItemsProducts.map((product) => (
-                        <ProductCard
-                          key={product.id}
-                          product={product}
-                          readOnly={false}
-                          compactAddToCart
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    productSections.map((section) => (
-                      <div
-                        key={section.slug}
-                        id={`shop-category-${section.slug}`}
-                        data-shop-category-section={section.slug}
-                        className="scroll-mt-2"
-                      >
-                        <h2 className="mb-2 text-sm font-extrabold text-on-surface sm:text-base">
-                          {t(section.name, section.tamilName)}
-                        </h2>
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                          {section.products.map((product) => (
-                            <ProductCard
-                              key={product.id}
-                              product={product}
-                              readOnly={false}
-                              compactAddToCart
-                            />
-                          ))}
-                        </div>
+                  <div className="space-y-5 pb-3 md:hidden">
+                    {isAllItemsView ? (
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {mixedAllItemsProducts.map((product) => (
+                          <ProductCard
+                            key={product.id}
+                            product={product}
+                            readOnly={false}
+                            compactAddToCart
+                          />
+                        ))}
                       </div>
-                    ))
-                  )}
-                </div>
-                <div className="hidden grid-cols-3 gap-3 md:grid lg:grid-cols-4 xl:grid-cols-6">
-                  {visibleRailProducts.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      readOnly={false}
-                      compactAddToCart
-                    />
-                  ))}
-                </div>
+                    ) : (
+                      productSections.map((section) => (
+                        <div
+                          key={section.slug}
+                          id={`shop-category-${section.slug}`}
+                          data-shop-category-section={section.slug}
+                          className="scroll-mt-2"
+                        >
+                          <h2 className="mb-2 text-sm font-extrabold text-on-surface sm:text-base">
+                            {t(section.name, section.tamilName)}
+                          </h2>
+                          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                            {section.products.map((product) => (
+                              <ProductCard
+                                key={product.id}
+                                product={product}
+                                readOnly={false}
+                                compactAddToCart
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="hidden grid-cols-3 gap-3 md:grid lg:grid-cols-4 xl:grid-cols-6">
+                    {visibleRailProducts.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        readOnly={false}
+                        compactAddToCart
+                      />
+                    ))}
+                  </div>
                 </>
               )}
             </section>

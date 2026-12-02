@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/profile")({
   component: ProfilePage,
 });
 
-function ProfilePage() {
+export function ProfilePage() {
   const { user, isLoading, isResolvingIdentity, updateProfile } = useAuth();
   const { language } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);
@@ -68,11 +69,7 @@ function ProfilePage() {
   };
 
   if (isLoading || isResolvingIdentity) {
-    return (
-      <PageShell>
-        <div className="flex min-h-[calc(100dvh-5rem)] flex-col items-center justify-center px-4 pb-16 pt-20 text-center text-sm text-on-surface-variant">Loading profile...</div>
-      </PageShell>
-    );
+    return <PageLoadingScreen label="Loading profile…" variant="cards" />;
   }
 
   if (!user) {

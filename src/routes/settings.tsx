@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 
@@ -28,7 +29,7 @@ const DEFAULT_PREFERENCES: CommunicationPreferences = {
   promoOffers: true,
 };
 
-function AccountSettingsPage() {
+export function AccountSettingsPage() {
   const { user, isLoading, isResolvingIdentity } = useAuth();
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [isSaved, setIsSaved] = useState(false);
@@ -69,16 +70,7 @@ function AccountSettingsPage() {
   };
 
   if (isLoading || isResolvingIdentity) {
-    return (
-      <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
-        <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-3xl flex-col items-center justify-center px-4 pb-16 pt-20 text-center">
-          <p className="text-sm text-on-surface-variant">Loading your account settings…</p>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <PageLoadingScreen label="Loading account settings…" variant="cards" />;
   }
 
   if (!user) {

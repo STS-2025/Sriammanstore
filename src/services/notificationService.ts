@@ -108,51 +108,51 @@ function buildStatusNotificationCopy(
     case "processing":
       return {
         badge: `ORDER PROCESSING • #${orderId}`,
-        title: `Order #${orderId} is Being Prepared`,
-        message: `Your order status changed from ${previousStatus} to processing. Our team is freshly preparing your ${itemCount} item${itemCount === 1 ? "" : "s"}.`,
+        title: `Order Packed! 📦`,
+        message: `Your order #${orderId} is packed and ready for dispatch.`,
         ctaText: "Track Order →",
       };
     case "packed":
       return {
         badge: `ORDER PACKED • #${orderId}`,
-        title: `Order #${orderId} Has Been Packed`,
-        message: `Your order status changed from ${previousStatus} to packed. Your harvest basket is quality-checked and ready for dispatch.`,
+        title: `Order Packed! 📦`,
+        message: `Your order #${orderId} is packed and ready for dispatch.`,
         ctaText: "Track Order →",
       };
     case "in transit":
       return {
         badge: `LIVE DELIVERY • ORDER #${orderId}`,
-        title: `Order #${orderId} is Out for Delivery`,
-        message: `Your order status changed from ${previousStatus} to in transit. Our delivery partner is on the way to ${city}.`,
+        title: `Your order is out for delivery! 🚚`,
+        message: `Order #${orderId} is on the way.`,
         ctaText: "Track Live Order →",
       };
     case "delivered":
       return {
         badge: `ORDER DELIVERED • #${orderId}`,
-        title: `Order #${orderId} Safely Delivered`,
-        message: `Your order status changed from ${previousStatus} to delivered. Order #${orderId} (₹${totalAmount}) has been delivered to ${city}.`,
+        title: `Your order is delivered! 🎉`,
+        message: `Order #${orderId} has been successfully delivered.`,
         ctaText: "View Order & Invoice →",
       };
     case "cancelled":
       return {
         badge: `ORDER CANCELLED • #${orderId}`,
-        title: `Order #${orderId} Has Been Cancelled`,
-        message: `Your order status changed from ${previousStatus} to cancelled. Order #${orderId} (₹${totalAmount}) is now cancelled.`,
+        title: `Order Cancelled ❌`,
+        message: `Your order #${orderId} has been cancelled as requested.`,
         ctaText: "View Order Details →",
       };
     case "returned":
       return {
-        badge: `RETURN INITIATED • #${orderId}`,
-        title: `Return Requested for Order #${orderId}`,
-        message: `Your order status changed from ${previousStatus} to returned. Return request for Order #${orderId} is being processed.`,
+        badge: `RETURN COMPLETED • #${orderId}`,
+        title: `Return Picked Up 🔄`,
+        message: `Your return item from order #${orderId} has been picked up.`,
         ctaText: "View Return Details →",
       };
     case "pending":
     default:
       return {
-        badge: `ORDER UPDATE • #${orderId}`,
-        title: `Order #${orderId} Status Updated to ${newStatus}`,
-        message: `Order #${orderId} status updated from ${previousStatus} to ${newStatus}.`,
+        badge: `ORDER CONFIRMED • #${orderId}`,
+        title: `Order Confirmed ✅`,
+        message: `Your order #${orderId} has been confirmed.`,
         ctaText: "View Order Details →",
       };
   }
@@ -395,8 +395,8 @@ export const notificationService = {
       orderId,
       newStatus: order.status || "pending",
       badge: `ORDER CONFIRMED • #${orderId}`,
-      title: `Order #${orderId} Confirmed & Received`,
-      message: `Your order of ${itemCount} item${itemCount === 1 ? "" : "s"} (₹${totalAmount}) for ${city} has been placed successfully. Delivery slot: ${slotTitle}.`,
+      title: `Order Confirmed ✅`,
+      message: `Your order #${orderId} has been confirmed.`,
       ctaText: "View Order Details →",
       actionUrl: `/orders?id=${orderId}`,
       read: false,
@@ -415,21 +415,21 @@ export const notificationService = {
     const notifId = `notif_coin_${type}_${orderId || Date.now()}`;
     const title =
       type === "earned"
-        ? `Smart Coins Earned!`
+        ? `Smart Coins Credited! 🪙`
         : type === "redeemed"
-        ? `Smart Coins Redeemed!`
-        : `Smart Coins Refunded!`;
+        ? `Smart Coins Redeemed! ✅`
+        : `Smart Coins Refunded 🔄`;
     const message =
       type === "earned"
-        ? `You earned ${amount} Smart Coins${orderId ? ` on Order #${orderId}` : ""}. Enjoy your rewards on your next harvest delivery!`
+        ? `Earned ${amount} Smart Coins${orderId ? ` on order #${orderId}` : ""}.`
         : type === "redeemed"
-        ? `You redeemed ${amount} Smart Coins${orderId ? ` on Order #${orderId}` : ""}.`
-        : `${amount} Smart Coins have been refunded to your account balance.`;
+        ? `Used ${amount} Smart Coins${orderId ? ` and saved on order #${orderId}` : ""}.`
+        : `${amount} Smart Coins from${orderId ? ` cancelled order #${orderId}` : " your cancelled order"} have been added back to your balance.`;
 
     return this.createNotification({
       id: notifId,
       userId: cleanUserId,
-      category: "rewards",
+      category: type === "redeemed" ? "orders" : "harvest",
       type: "coins_credited",
       eventKey: `coin_${type}:${cleanUserId}:${orderId || Date.now()}`,
       ...(orderId ? { orderId } : {}),
@@ -744,16 +744,16 @@ export const notificationService = {
   },
 
   getPreferences(userId: string = "SASS0000104"): NotificationPreferences {
-    if (typeof window === "undefined") return DEFAULT_PREFERENCES;
+    if (typeof window === "undefined") return { ...DEFAULT_PREFERENCES };
     try {
       const stored = localStorage.getItem(`sass_notif_prefs_${userId}`);
       if (stored) {
         return { ...DEFAULT_PREFERENCES, ...JSON.parse(stored) };
       }
     } catch {
-      // Fallback
+      // Fallback to defaults.
     }
-    return DEFAULT_PREFERENCES;
+    return { ...DEFAULT_PREFERENCES };
   },
 
   updatePreferences(
@@ -769,7 +769,7 @@ export const notificationService = {
           JSON.stringify(updated)
         );
       } catch {
-        // Best effort
+        // Best effort only.
       }
     }
     return updated;

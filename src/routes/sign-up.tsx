@@ -1,5 +1,7 @@
 import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { CustomerRegistrationForm } from "../components/auth/CustomerRegistrationForm";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
+import { useAuth } from "../context/AuthContext";
 
 export const Route = createFileRoute("/sign-up")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string; email?: string; phone?: string; countryCode?: string; ref?: string } => {
@@ -27,6 +29,11 @@ export const Route = createFileRoute("/sign-up")({
 
 export function SignUpPage() {
   const { redirect, email, phone, countryCode, ref } = useSearch({ from: "/sign-up" });
+  const { isLoading: authLoading, isResolvingIdentity } = useAuth();
+
+  if (authLoading || isResolvingIdentity) {
+    return <PageLoadingScreen label="Preparing registration…" withChrome={false} />;
+  }
 
   return (
     <main className="min-h-screen bg-surface px-4 py-12 text-on-surface sm:px-6 lg:px-8">

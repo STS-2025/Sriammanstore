@@ -39,6 +39,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [newFolderTitle, setNewFolderTitle] = useState("");
+  const [showCreateInPicker, setShowCreateInPicker] = useState(false);
   const [pickerError, setPickerError] = useState("");
   const [isSavingSelection, setIsSavingSelection] = useState(false);
   const [activeWishlistId, setActiveWishlistId] = useState("all");
@@ -85,8 +86,9 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     if (!existingItem) {
       setPickerError("");
       setNewFolderTitle("");
+      setShowCreateInPicker(false);
       setSelectedFolderId(wishlists[0]?.id || "");
-      return new Promise((resolve) => {
+      return new Promise<boolean | undefined>((resolve) => {
         pendingIds.current.add(product.id);
         setPendingWishlistSave({ product, optionIndex, resolve });
       }).finally(() => pendingIds.current.delete(product.id));
@@ -137,6 +139,8 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     pendingWishlistSave?.resolve(added);
     setPendingWishlistSave(null);
     setPickerError("");
+    setNewFolderTitle("");
+    setShowCreateInPicker(false);
     setIsSavingSelection(false);
   };
 
@@ -174,7 +178,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       await refreshWishlist();
       finishWishlistSelection(true);
     } catch (err) {
-      setPickerError(err instanceof Error ? err.message : "Could not create the folder.");
+      setPickerError(err instanceof Error ? err.message : "Could not create the collection.");
       setIsSavingSelection(false);
     }
   };
@@ -212,53 +216,93 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     }}>
       {children}
       {pendingWishlistSave && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation">
+        <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/50 p-4" role="presentation">
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="wishlist-folder-picker-title"
-            className="w-full max-w-sm rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
-                <h2 id="wishlist-folder-picker-title" className="text-lg font-bold text-on-surface">Save to a wishlist folder</h2>
-                <p className="mt-1 text-sm text-on-surface-variant">Choose where to save {pendingWishlistSave.product.name}.</p>
+                <h2 id="wishlist-folder-picker-title" className="text-lg font-bold text-on-surface">Save to a collection</h2>
+                <p className="mt-1 text-sm text-on-surface-variant">Choose a collection for {pendingWishlistSave.product.name}.</p>
               </div>
               <button type="button" aria-label="Close" disabled={isSavingSelection} onClick={() => finishWishlistSelection(undefined)} className="text-outline hover:text-on-surface">
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            {wishlists.length > 0 && (
-              <div className="space-y-2">
-                <label htmlFor="wishlist-folder-select" className="block text-sm font-semibold text-on-surface">Your folders</label>
-                <select
-                  id="wishlist-folder-select"
-                  value={selectedFolderId}
-                  onChange={(event) => setSelectedFolderId(event.target.value)}
-                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-container-low px-3 py-3 text-sm text-on-surface"
-                >
-                  {wishlists.map((folder) => <option key={folder.id} value={folder.id}>{folder.title}</option>)}
-                </select>
-                <button type="button" disabled={!selectedFolderId || isSavingSelection} onClick={() => void saveToSelectedFolder(selectedFolderId)} className="w-full rounded-xl bg-primary px-4 py-3 font-bold text-white disabled:opacity-50">
-                  {isSavingSelection ? "Saving..." : "Save to folder"}
-                </button>
-              </div>
-            )}
-            <div className={`${wishlists.length ? "mt-5 border-t border-outline-variant/30 pt-4" : ""} space-y-2`}>
-              <label htmlFor="wishlist-new-folder" className="block text-sm font-semibold text-on-surface">Create a new wish folder</label>
-              <input
-                id="wishlist-new-folder"
-                value={newFolderTitle}
-                maxLength={256}
-                onChange={(event) => setNewFolderTitle(event.target.value)}
-                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void createFolderAndSave(); } }}
-                placeholder="Folder name"
-                className="w-full rounded-xl border border-outline-variant/40 bg-surface-container-low px-3 py-3 text-sm text-on-surface"
-              />
-              <button type="button" disabled={!newFolderTitle.trim() || isSavingSelection} onClick={() => void createFolderAndSave()} className="w-full rounded-xl border border-primary px-4 py-3 font-bold text-primary disabled:opacity-50">
-                {isSavingSelection ? "Creating..." : "Create folder and save"}
+
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-on-surface">Your collections</span>
+              <button
+                type="button"
+                disabled={isSavingSelection}
+                onClick={() => {
+                  setPickerError("");
+                  setShowCreateInPicker((current) => !current);
+                  setNewFolderTitle("");
+                }}
+                className="flex items-center gap-1 rounded-lg border border-primary/25 px-2.5 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                Create collection
               </button>
             </div>
+
+            {showCreateInPicker && (
+              <div className="mb-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
+                <label htmlFor="wishlist-new-folder" className="mb-1 block text-xs font-bold text-on-surface">Collection name</label>
+                <div className="flex gap-2">
+                  <input
+                    id="wishlist-new-folder"
+                    value={newFolderTitle}
+                    maxLength={256}
+                    autoFocus
+                    onChange={(event) => setNewFolderTitle(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void createFolderAndSave(); } }}
+                    placeholder="e.g. Monthly essentials"
+                    className="min-w-0 flex-1 rounded-xl border border-outline-variant/40 bg-surface-container-lowest px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Create collection"
+                    title="Create collection"
+                    disabled={!newFolderTitle.trim() || isSavingSelection}
+                    onClick={() => void createFolderAndSave()}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-white disabled:opacity-50"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">add</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {wishlists.length > 0 ? (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {wishlists.map((folder) => (
+                  <div key={folder.id} className="flex items-center gap-3 rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2.5">
+                    <span className="material-symbols-outlined text-[20px] text-primary">folder</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-on-surface">{folder.title}</span>
+                    <button
+                      type="button"
+                      aria-label={`Save to ${folder.title}`}
+                      title={`Save to ${folder.title}`}
+                      disabled={isSavingSelection}
+                      onClick={() => void saveToSelectedFolder(folder.id)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 text-primary hover:bg-primary/10 disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">save</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-outline-variant/40 px-4 py-6 text-center text-sm text-on-surface-variant">
+                No collections available yet.
+              </div>
+            )}
+
             {pickerError && <p role="alert" className="mt-3 text-sm text-red-600">{pickerError}</p>}
             <button type="button" disabled={isSavingSelection} onClick={() => finishWishlistSelection(undefined)} className="mt-3 w-full py-2 text-sm font-semibold text-on-surface-variant">Cancel</button>
           </section>

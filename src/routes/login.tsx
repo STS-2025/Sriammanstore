@@ -11,6 +11,7 @@ import { createFileRoute, useNavigate, useSearch, Link } from "@tanstack/react-r
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { useAuth, describeIdentityResolutionState } from "../context/AuthContext";
 import { authManager } from "../services/authAdapter";
 import { authService, NO_PHONE_ACCOUNT_MESSAGE } from "../services/authService";
@@ -737,6 +738,14 @@ export function LoginPage() {
       }
     }
   };
+
+  if ((isCompletingEmailLink || isResolvingIdentity) && !user) {
+    return (
+      <PageLoadingScreen
+        label={isCompletingEmailLink ? "Completing email sign-in…" : "Checking your account…"}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-surface text-on-surface antialiased">

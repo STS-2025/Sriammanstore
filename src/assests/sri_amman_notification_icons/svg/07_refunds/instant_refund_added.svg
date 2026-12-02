@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+<defs>
+  <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#FFE066"/>
+    <stop offset="50%" stop-color="#FFB800"/>
+    <stop offset="100%" stop-color="#E08E00"/>
+  </linearGradient>
+  <linearGradient id="boxTop" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#E6B17E"/>
+    <stop offset="100%" stop-color="#C88A4B"/>
+  </linearGradient>
+  <linearGradient id="boxLeft" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#C98A4B"/>
+    <stop offset="100%" stop-color="#A66B32"/>
+  </linearGradient>
+  <linearGradient id="boxRight" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#DDA062"/>
+    <stop offset="100%" stop-color="#B97B3E"/>
+  </linearGradient>
+  <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#43A047"/>
+    <stop offset="100%" stop-color="#1B5E20"/>
+  </linearGradient>
+  <linearGradient id="blueGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#42A5F5"/>
+    <stop offset="100%" stop-color="#1565C0"/>
+  </linearGradient>
+  <linearGradient id="orangeGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#FFA726"/>
+    <stop offset="100%" stop-color="#E65100"/>
+  </linearGradient>
+  <linearGradient id="redGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#EF5350"/>
+    <stop offset="100%" stop-color="#C62828"/>
+  </linearGradient>
+</defs>
+
+  <circle cx="128" cy="128" r="114" fill="#E8F5E9" stroke="#C8E6C9" stroke-width="4"/>
+  
+    <rect x="58" y="82" width="136" height="96" rx="16" fill="#E8F5E9" stroke="#2E7D32" stroke-width="10"/>
+    <path d="M 74 82 L 160 64 A 10 10 0 0 1 172 74 V 82" fill="none" stroke="#2E7D32" stroke-width="9" stroke-linecap="round"/>
+    <rect x="148" y="114" width="52" height="32" rx="10" fill="#FFFFFF" stroke="#2E7D32" stroke-width="9"/>
+    <circle cx="166" cy="130" r="6" fill="#2E7D32"/>
+    
+    <circle cx="178" cy="178" r="35" fill="#FFFFFF"/>
+    <circle cx="178" cy="178" r="30" fill="#F9A825"/>
+    <polygon points="181,163 167,180 177,180 174,193 189,176 179,176" fill="#FFFFFF"/>
+    
+</svg>

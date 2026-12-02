@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from "react";
-import type { RefObject } from "react";
 import { createFileRoute, useSearch, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
+import { ProductImageZoomModal } from "../components/product/ProductImageZoomModal";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { productService } from "../services/productService";
 import type { Product } from "../types";
 import { ProductCard } from "../components/product/ProductCard";
+import { sortProductOptions } from "../lib/productUtils";
 import { getSimilarProducts, getComplementaryProducts } from "../lib/recommendationUtils";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/product")({
   component: ProductDetailsPage,
 });
 
-function ProductDetailsPage() {
+export function ProductDetailsPage() {
   const searchParams = useSearch({ from: "/product" });
   const productId = searchParams.id || "prod_groundnut_oil";
 
@@ -44,7 +45,7 @@ function ProductDetailsPage() {
   }, [searchParams.ref]);
 
   const { user } = useAuth();
-  const { addToCart } = useCart();
+  const { addToCart, cartCount } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
 
@@ -55,21 +56,14 @@ function ProductDetailsPage() {
   const [selectedOptIndex, setSelectedOptIndex] = useState(0);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageError, setImageError] = useState(false);
-  const productImageBoxRef = useRef<HTMLDivElement>(null);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
-  const [imageZoom, setImageZoom] = useState(1);
-  const pinchDistanceRef = useRef<number | null>(null);
-  const isPinchingImageRef = useRef(false);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const inlineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const imageSwipeRef = useRef(false);
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<"specs" | "reviews">("specs");
   const [isSpecsOpen, setIsSpecsOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Sync catalog mode
-  const isProductionMode = productService.getCatalogMode() === "production-readonly";
 
   const loadProduct = async () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -79,7 +73,8 @@ function ProductDetailsPage() {
     try {
       const item = await productService.getProductById(productId);
       setProduct(item);
-      setSelectedOptIndex(0);
+      const sorted = item ? sortProductOptions(item.options) : [];
+      setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
       setActiveImageIndex(0);
       setQuantity(1);
 
@@ -111,15 +106,6 @@ function ProductDetailsPage() {
   useEffect(() => {
     loadProduct();
   }, [productId]);
-
-  useEffect(() => {
-    if (!isImageZoomOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIsImageZoomOpen(false);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isImageZoomOpen]);
 
   if (loading) {
     return (
@@ -206,10 +192,8 @@ function ProductDetailsPage() {
     isVip && currentOption.specialPrice ? currentOption.specialPrice : currentOption.offerPrice;
 
   const discountPercent =
-    currentOption.mrp > currentOption.offerPrice
-      ? Math.round(
-          ((currentOption.mrp - currentOption.offerPrice) / currentOption.mrp) * 100
-        )
+    currentOption.mrp > currentPrice
+      ? Math.round(((currentOption.mrp - currentPrice) / currentOption.mrp) * 100)
       : 0;
 
   const handleAddToCart = async () => {
@@ -240,13 +224,11 @@ function ProductDetailsPage() {
   };
 
   const openImageZoom = () => {
-    setImageZoom(1);
+    if (!activeImage || imageError) return;
     setIsImageZoomOpen(true);
   };
 
-  const adjustImageZoom = (amount: number) => {
-    setImageZoom((current) => Math.min(4, Math.max(1, current + amount)));
-  };
+  const sortedOptions = sortProductOptions(product.options);
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -284,9 +266,12 @@ function ProductDetailsPage() {
         </div>
 
         {/* Product Showcase Section */}
-        <section className="max-w-[1240px] w-full mx-auto px-margin-desktop py-4 sm:py-6">
-          <div className="grid grid-cols-2 sm:grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-start">
-            {/* Gallery Column */}
+        <section
+          data-testid="product-hero-section"
+          className="max-w-[1240px] w-full mx-auto px-margin-desktop pt-1.5 pb-3 md:py-6"
+        >
+          <div className="grid grid-cols-1 gap-2 md:gap-4 lg:grid-cols-12 lg:gap-5 items-start">
+            {/* Gallery Column (Top half of mobile viewport) */}
             <div className="relative lg:col-span-6 flex flex-col lg:flex-row items-stretch lg:items-start gap-2 sm:gap-3">
               <div className="order-1 lg:order-2 relative min-w-0 w-full lg:flex-1 bg-surface-container-lowest rounded-3xl shadow-sm overflow-hidden group border border-outline-variant/20">
                 <WishlistHeartButton
@@ -300,8 +285,12 @@ function ProductDetailsPage() {
 
                 {/* Main Large Image */}
                 <div
-                  ref={productImageBoxRef}
-                  className="relative w-full aspect-square flex items-center justify-center p-1.5 sm:p-6 bg-white transition-all overflow-hidden cursor-zoom-in [touch-action:pan-y]"
+                  data-testid="product-main-image-trigger"
+                  className={`relative w-full ${
+                    cartCount > 0
+                      ? "h-[calc((100dvh-11rem)/2)] min-h-[180px] max-h-[340px]"
+                      : "h-[calc((100dvh-8.75rem)/2)] min-h-[210px] max-h-[430px]"
+                  } md:h-auto md:max-h-none md:aspect-square flex items-center justify-center p-2 sm:p-6 bg-white transition-all overflow-hidden cursor-zoom-in [touch-action:pan-y]`}
                   role="button"
                   tabIndex={0}
                   aria-label={`Open ${product.name} image zoom`}
@@ -320,57 +309,21 @@ function ProductDetailsPage() {
                   }}
                   onTouchStart={(event) => {
                     imageSwipeRef.current = false;
-                    if (event.touches.length === 2) {
-                      const [first, second] = Array.from(event.touches);
-                      pinchDistanceRef.current = Math.hypot(
-                        second.clientX - first.clientX,
-                        second.clientY - first.clientY
-                      );
-                      isPinchingImageRef.current = true;
-                      touchStartRef.current = null;
+                    if (event.touches.length !== 1) {
+                      inlineTouchStartRef.current = null;
                       return;
                     }
-
-                    pinchDistanceRef.current = null;
-                    isPinchingImageRef.current = false;
                     const touch = event.changedTouches[0];
-                    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
-                  }}
-                  onTouchMove={(event) => {
-                    if (event.touches.length !== 2 || !isPinchingImageRef.current) return;
-                    event.preventDefault();
-
-                    const [first, second] = Array.from(event.touches);
-                    const distance = Math.hypot(
-                      second.clientX - first.clientX,
-                      second.clientY - first.clientY
-                    );
-                    const previousDistance = pinchDistanceRef.current;
-                    if (previousDistance === null || Math.abs(distance - previousDistance) < 2) return;
-
-                    if (!isImageZoomOpen) {
-                      setImageZoom(1);
-                      setIsImageZoomOpen(true);
-                    }
-                    setImageZoom((current) =>
-                      Math.min(4, Math.max(1, current * (distance / previousDistance)))
-                    );
-                    pinchDistanceRef.current = distance;
+                    if (!touch) return;
+                    inlineTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
                   }}
                   onTouchEnd={(event) => {
-                    if (isPinchingImageRef.current) {
-                      pinchDistanceRef.current = null;
-                      isPinchingImageRef.current = false;
-                      touchStartRef.current = null;
-                      imageSwipeRef.current = true;
-                      return;
-                    }
-
-                    const start = touchStartRef.current;
-                    const touch = event.changedTouches[0];
-                    touchStartRef.current = null;
+                    const start = inlineTouchStartRef.current;
+                    inlineTouchStartRef.current = null;
                     if (!start || images.length < 2) return;
 
+                    const touch = event.changedTouches[0];
+                    if (!touch) return;
                     const deltaX = touch.clientX - start.x;
                     const deltaY = touch.clientY - start.y;
                     if (Math.abs(deltaX) < 40 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
@@ -435,18 +388,18 @@ function ProductDetailsPage() {
               )}
             </div>
 
-            {/* Product Meta Column */}
-            <div className="contents sm:flex sm:flex-col sm:gap-3 min-w-0 lg:col-span-6">
+            {/* Product Meta Column (Bottom half on mobile) */}
+            <div className="flex min-w-0 flex-col gap-1.5 sm:gap-3 lg:col-span-6">
               {/* Brand & Title */}
-              <div className="col-start-2 row-start-1 flex flex-col gap-1.5 sm:col-auto sm:row-auto">
+              <div className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-full bg-primary/10 text-primary font-headline-sm text-[10px] sm:text-xs font-bold uppercase tracking-wider">
+                  <span className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-primary/10 text-primary font-headline-sm text-[10px] sm:text-xs font-bold uppercase tracking-wider">
                     {product.brand}
                   </span>
                   {currentOption.stock > 0 ? (
                     <span className="text-[10px] sm:text-xs font-semibold text-primary flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                      In Stock ({currentOption.stock} available)
+                      In Stock
                     </span>
                   ) : (
                     <span className="text-[10px] sm:text-xs font-semibold text-outline flex items-center gap-1">
@@ -456,13 +409,10 @@ function ProductDetailsPage() {
                   )}
                 </div>
 
-                <h1 className="font-headline-lg text-[30px] sm:text-xl md:text-2xl text-on-surface font-extrabold tracking-tight leading-tight">
+                <h1 className="font-headline-lg text-lg sm:text-xl md:text-2xl text-on-surface font-extrabold tracking-tight leading-tight">
                   {t(product.name, product.tamilName)}
                 </h1>
-                <MobileExpandableDescription
-                  description={product.description}
-                  imageBoxRef={productImageBoxRef}
-                />
+                <MobileExpandableDescription description={product.description} />
 
                 {/* Rating Badge (Hidden when unverified) */}
                 {typeof product.rating === "number" &&
@@ -471,8 +421,8 @@ function ProductDetailsPage() {
                   product.reviewCount > 0 &&
                   !Number.isNaN(product.rating) &&
                   !Number.isNaN(product.reviewCount) && (
-                  <div data-testid="product-details-rating" className="flex items-center gap-3 pt-1">
-                    <div className="inline-flex items-center gap-1 bg-primary text-on-primary px-2.5 py-1 rounded-lg font-headline-sm text-xs font-bold shadow-sm">
+                  <div data-testid="product-details-rating" className="flex items-center gap-3 pt-0.5">
+                    <div className="inline-flex items-center gap-1 bg-primary text-on-primary px-2.5 py-0.5 sm:py-1 rounded-lg font-headline-sm text-xs font-bold shadow-sm">
                       <span>{product.rating}</span>
                       <span
                         className="material-symbols-outlined text-[14px]"
@@ -489,68 +439,88 @@ function ProductDetailsPage() {
                     </span>
                   </div>
                 )}
-
               </div>
 
               {/* Pack Size / Variant Selector */}
-              <div className="col-span-2 row-start-4 flex flex-col gap-2 sm:col-auto sm:row-auto">
+              <div className="flex flex-col mt-3 gap-1.5 sm:gap-2">
                 <div className="flex items-center justify-between">
                   <label className="font-headline-sm text-[11px] sm:text-xs font-bold text-on-surface uppercase tracking-wider">
-                    Selected Pack Size: <span className="text-[11px] sm:text-xs text-primary font-bold text-transform: lowercase">
-                                        {currentOption.unitSize}
-                                        {currentOption.unit}
-                                      </span>
+                    Selected Pack Size:{" "}
+                    <span className="text-[11px] sm:text-xs text-primary font-bold lowercase">
+                      {currentOption.unitSize}
+                      {currentOption.unit}
+                    </span>
                   </label>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {product.options.map((opt, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setSelectedOptIndex(idx)}
-                      className={`w-12 sm:w-[124px] min-h-11 sm:min-h-[58px] text-center p-2 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
-                        selectedOptIndex === idx
-                          ? "bg-primary/10 border-primary ring-2 ring-primary"
-                          : "bg-surface-container-lowest border-outline-variant/20 hover:bg-surface-container"
-                      }`}
-                    >
-                      <span className="font-headline-sm text-xs sm:text-sm font-bold text-on-surface">
-                        {opt.unitSize} {opt.unit}
-                      </span>
-                    </button>
-                  ))}
+                <div
+                  data-testid="pack-size-selector"
+                  className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none sm:flex-wrap"
+                >
+                  {sortedOptions.map(({ option: opt, originalIndex }) => {
+                    const optionPrice =
+                      isVip && opt.specialPrice ? opt.specialPrice : opt.offerPrice;
+                    return (
+                      <button
+                        key={`${originalIndex}-${opt.unitSize}-${opt.unit}`}
+                        type="button"
+                        onClick={() => setSelectedOptIndex(originalIndex)}
+                        className={`min-w-[82px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
+                          selectedOptIndex === originalIndex
+                            ? "bg-primary/10 border-primary ring-1 ring-primary"
+                            : "bg-surface-container-lowest border-outline-variant/20 hover:bg-surface-container"
+                        }`}
+                      >
+                        <span className="font-headline-sm text-xs sm:text-sm font-bold text-on-surface leading-tight mb-0.5">
+                          {opt.unitSize} {opt.unit}
+                        </span>
+                        <span className="font-headline-sm text-xs sm:text-sm font-bold text-green-900 leading-tight whitespace-nowrap">
+                          ₹{optionPrice}
+                          {/* {opt.mrp > optionPrice && (
+                            <span className="ml-1 text-[10px] font-medium text-outline line-through">
+                              ₹{opt.mrp}
+                            </span>
+                          )} */}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               {/* Price Card */}
-              <div className="col-span-2 row-start-2 flex flex-col gap-1 rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-1.5 shadow-sm sm:col-auto sm:row-auto sm:gap-1.5 sm:rounded-3xl sm:p-5">
-                <div className="flex h-4 w-full items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-baseline gap-space-sm">
-                  {currentOption.mrp > currentOption.offerPrice && (
-                    <span className="font-price-mrp text-[14px] sm:text-sm text-outline line-through">
-                      MRP ₹{currentOption.mrp}
+              <div className="flex flex-col gap-1.5 rounded-2xl border border-outline-variant/20 bg-surface-container-lowest px-3 py-1.5 shadow-sm sm:rounded-3xl sm:p-5">
+                <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                    {currentOption.mrp > currentPrice && (
+                      <span className="font-price-mrp text-[18px] sm:text-sm text-outline line-through">
+                        MRP ₹{currentOption.mrp}
+                      </span>
+                    )}
+                    <span className="font-price-hero text-xl sm:text-2xl font-extrabold text-on-surface tracking-tight">
+                      ₹{currentPrice}
+                    </span>
+                  </div>
+                  {discountPercent > 0 && (
+                    <span className="inline-flex w-fit items-center rounded-full bg-tertiary-container px-2 py-0.5 font-label-badge text-[10px] font-bold text-on-tertiary-container sm:px-2.5 sm:text-xs">
+                      {discountPercent}% OFF (Save ₹{currentOption.mrp - currentPrice})
                     </span>
                   )}
-                  <span className="font-price-hero text-[15px] sm:text-2xl font-extrabold text-on-surface tracking-tight">
-                    ₹{currentPrice}
-                  </span>
-                  </div>
                 </div>
 
                 {/* VIP Price Highlight Box */}
                 {currentOption.specialPrice && (
-                  <div className="flex items-center justify-between p-3 rounded-2xl bg-secondary-fixed/30 text-on-secondary-fixed border border-secondary-fixed/50">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined text-[18px]">
+                  <div className="flex items-center justify-between p-2 sm:p-3 rounded-xl sm:rounded-2xl bg-secondary-fixed/30 text-on-secondary-fixed border border-secondary-fixed/50">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-secondary text-on-secondary flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-[16px] sm:text-[18px]">
                           workspace_premium
                         </span>
                       </div>
                       <div>
-                        <div className="font-headline-sm text-xs font-bold leading-tight">
+                        <div className="font-headline-sm text-[11px] sm:text-xs font-bold leading-tight">
                           Sriman VIP Price: ₹{currentOption.specialPrice}
                         </div>
-                        <div className="text-[11px] text-on-secondary-fixed-variant">
+                        <div className="text-[10px] sm:text-[11px] text-on-secondary-fixed-variant">
                           {isVip
                             ? "Active VIP discount applied to your account"
                             : "Unlock extra savings + 2X Smart Coins"}
@@ -560,26 +530,17 @@ function ProductDetailsPage() {
                     {!isVip && (
                       <Link
                         to="/rewards"
-                        className="px-3 py-1 bg-secondary text-on-secondary rounded-lg font-headline-sm text-[11px] font-bold"
+                        className="px-2.5 py-1 bg-secondary text-on-secondary rounded-lg font-headline-sm text-[10px] sm:text-[11px] font-bold shrink-0"
                       >
                         Join VIP
                       </Link>
                     )}
                   </div>
                 )}
-
-                {discountPercent > 0 && (
-                  <span className="inline-flex w-fit items-center rounded-full bg-tertiary-container px-2 py-0.5 font-label-badge text-[8px] font-bold text-on-tertiary-container sm:px-2.5 sm:text-xs">
-                    {discountPercent}% OFF (Save ₹{currentOption.mrp - currentPrice})
-                  </span>
-                )}
-
               </div>
 
-              
-
               {/* Delivery ETA Pill */}
-              <div className="hidden sm:flex col-span-2 row-start-4 p-2.5 sm:p-3 rounded-2xl bg-primary-fixed/20 items-center justify-between gap-2 border border-primary/10 sm:col-auto sm:row-auto">
+              <div className="hidden sm:flex p-2.5 sm:p-3 rounded-2xl bg-primary-fixed/20 items-center justify-between gap-2 border border-primary/10">
                 <div className="flex items-center gap-2 text-on-primary-fixed">
                   <span className="material-symbols-outlined text-primary text-[20px] sm:text-[22px]">
                     electric_moped
@@ -599,8 +560,8 @@ function ProductDetailsPage() {
               </div>
 
               {/* Quantity Stepper & Add to Cart Buttons */}
-              <div className="col-span-2 row-start-3 flex flex-row gap-2 pt-0.5 sm:col-auto sm:row-auto sm:flex-col sm:gap-2">
-                <div className="contents sm:flex sm:items-center sm:gap-2">
+              <div className="flex flex-row items-center gap-2 pt-0.5 sm:flex-col sm:items-stretch sm:gap-2">
+                <div className="flex w-full items-center gap-2">
                   {/* Stepper (only when in stock) */}
                   {currentOption.stock > 0 && (
                     <div className="flex h-10 shrink-0 items-center rounded-xl border border-outline-variant/20 bg-surface-container-lowest p-0.5 shadow-sm sm:h-auto sm:rounded-2xl sm:p-1">
@@ -612,7 +573,10 @@ function ProductDetailsPage() {
                       >
                         <span className="material-symbols-outlined text-[18px]">remove</span>
                       </button>
-                      <span className="w-9 text-center font-headline-sm text-sm font-extrabold text-on-surface">
+                      <span
+                        data-testid="product-quantity-value"
+                        className="w-8 sm:w-9 text-center font-headline-sm text-sm font-extrabold text-on-surface"
+                      >
                         {quantity}
                       </span>
                       <button
@@ -633,97 +597,32 @@ function ProductDetailsPage() {
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      className="flex min-h-10 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-primary px-1.5 py-2.5 font-headline-sm text-[10px] font-bold text-on-primary shadow-md transition-all hover:bg-primary-container hover:shadow-lg active:scale-[0.98] cursor-pointer sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2"
+                      className="flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 py-2.5 font-headline-sm text-xs font-bold text-on-primary shadow-md transition-all hover:bg-primary-container hover:shadow-lg active:scale-[0.98] cursor-pointer sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2"
                     >
-                      <span className="material-symbols-outlined text-[15px] sm:text-[20px]">
+                      <span className="material-symbols-outlined text-[16px] sm:text-[20px]">
                         shopping_bag
                       </span>
-                      <span className="sm:hidden">Add to Cart</span>
-                      <span className="hidden sm:inline">Add to Cart • ₹{currentPrice * quantity}</span>
+                      <span>Add to Cart • ₹{currentPrice * quantity}</span>
                     </button>
                   ) : (
                     <button
                       disabled
-                      className="flex min-h-10 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-outline-variant/30 bg-surface-container px-1.5 py-2.5 font-headline-sm text-[9px] font-bold text-outline cursor-not-allowed select-none sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2"
+                      className="flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-outline-variant/30 bg-surface-container px-3 py-2.5 font-headline-sm text-xs font-bold text-outline cursor-not-allowed select-none sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2"
                     >
-                      <span className="material-symbols-outlined text-[20px]">block</span>
+                      <span className="material-symbols-outlined text-[18px] sm:text-[20px]">block</span>
                       <span>Currently Out of Stock</span>
                     </button>
                   )}
                 </div>
-
               </div>
             </div>
           </div>
         </section>
 
-        {/* Section 1: Similar Products (Traditional Alternatives) */}
-        {similarProducts.length > 0 && (
-          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-4 mt-0">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-4">
-              <div className="flex flex-col">
-                <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
-                  Similar Products
-                </h3>
-              </div>
-              <Link
-                to="/shop"
-                search={{ category: product.categorySlug } as any}
-                className="font-label-button text-primary hover:underline font-bold flex items-center gap-1 text-sm"
-              >
-                <span>View all {product.category}</span>
-                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-              </Link>
-            </div>
-            <div
-              className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none"
-              style={{ overscrollBehaviorX: "contain" }}
-            >
-              {similarProducts.map((p) => (
-                <div
-                  key={p.id}
-                  data-product-card
-                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
-                >
-                  <ProductCard product={p} className="h-full" readOnly={false} />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Section 2: Frequently Bundled / Complete Your Traditional Kitchen Basket */}
-        {complementaryProducts.length > 0 && (
-          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-space-2xl border-t border-outline-variant/15">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-space-lg">
-              <div className="flex flex-col">
-                <span className="font-label-badge uppercase tracking-wider text-secondary font-bold text-xs">
-                  Frequently Bundled
-                </span>
-                <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
-                  Complete Your Kitchen Basket
-                </h3>
-              </div>
-              <Link
-                to="/shop"
-                className="font-label-button text-primary hover:underline font-bold flex items-center gap-1 text-sm"
-              >
-                <span>View all Staples</span>
-                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
-              {complementaryProducts.map((p) => (
-                <ProductCard key={p.id} product={p} readOnly={false} />
-              ))}
-            </div>
-          </section>
-        )}
-
         {/* Deep Details Tabs (Specs, Reviews) */}
         <section className="w-full py-8 sm:py-10 border-t border-outline-variant/15 mt-2">
           <div className="max-w-[1320px] mx-auto px-margin-desktop">
-            <div className="rounded-3xl bg-primary-fixed/20 border border-primary/15 p-4 sm:p-6 lg:p-8 shadow-sm">
+            <div className="rounded-3xl bg-primary-fixed/20 border border-primary/15 p-1 sm:p-6 lg:p-8 shadow-sm">
             {/* Specifications dropdown and reviews tab */}
             <div className="flex flex-col items-stretch gap-2 pb-5">
               <button
@@ -888,6 +787,71 @@ function ProductDetailsPage() {
           </div>
         </section>
 
+        {/* Section 1: Similar Products (Traditional Alternatives) */}
+        {similarProducts.length > 0 && (
+          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-4 mt-0">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-4">
+              <div className="flex flex-col">
+                <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
+                  Similar Products
+                </h3>
+              </div>
+              <Link
+                to="/shop"
+                search={{ category: product.categorySlug } as any}
+                className="font-label-button text-primary hover:underline font-bold flex items-center gap-1 text-sm"
+              >
+                <span>View all {product.category}</span>
+                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+              </Link>
+            </div>
+            <div
+              className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none"
+              style={{ overscrollBehaviorX: "contain" }}
+            >
+              {similarProducts.map((p) => (
+                <div
+                  key={p.id}
+                  data-product-card
+                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
+                >
+                  <ProductCard product={p} className="h-full" readOnly={false} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Section 2: Frequently Bundled / Complete Your Traditional Kitchen Basket */}
+        {complementaryProducts.length > 0 && (
+          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-space-2xl border-t border-outline-variant/15">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-space-lg">
+              <div className="flex flex-col">
+                <span className="font-label-badge uppercase tracking-wider text-secondary font-bold text-xs">
+                  Frequently Bundled
+                </span>
+                <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
+                  Complete Your Kitchen Basket
+                </h3>
+              </div>
+              <Link
+                to="/shop"
+                className="font-label-button text-primary hover:underline font-bold flex items-center gap-1 text-sm"
+              >
+                <span>View all Staples</span>
+                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+              {complementaryProducts.map((p) => (
+                <ProductCard key={p.id} product={p} readOnly={false} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        
+
         {otherProducts.length > 0 && (
           <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-6 sm:py-8">
             <div className="mb-4 flex items-center justify-between gap-3">
@@ -923,92 +887,17 @@ function ProductDetailsPage() {
 
       </main>
 
-      {isImageZoomOpen && activeImage && !imageError && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-3 sm:p-8"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${product.name} image viewer`}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setIsImageZoomOpen(false);
-          }}
-          onWheel={(event) => {
-            event.preventDefault();
-            adjustImageZoom(event.deltaY < 0 ? 0.2 : -0.2);
-          }}
-          onTouchStart={(event) => {
-            if (event.touches.length === 2) {
-              const [first, second] = Array.from(event.touches);
-              pinchDistanceRef.current = Math.hypot(
-                second.clientX - first.clientX,
-                second.clientY - first.clientY
-              );
-            }
-          }}
-          onTouchMove={(event) => {
-            if (event.touches.length !== 2 || pinchDistanceRef.current === null) return;
-            event.preventDefault();
-            const [first, second] = Array.from(event.touches);
-            const distance = Math.hypot(
-              second.clientX - first.clientX,
-              second.clientY - first.clientY
-            );
-            const change = distance - pinchDistanceRef.current;
-            if (Math.abs(change) > 8) {
-              adjustImageZoom(change > 0 ? 0.1 : -0.1);
-              pinchDistanceRef.current = distance;
-            }
-          }}
-          onTouchEnd={() => {
-            pinchDistanceRef.current = null;
-          }}
-          style={{ touchAction: "none" }}
-        >
-          <button
-            type="button"
-            onClick={() => setIsImageZoomOpen(false)}
-            aria-label="Close image viewer"
-            className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
-          >
-            <span className="material-symbols-outlined">close</span>
-          </button>
-          <div className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-white/15 p-2 text-white backdrop-blur-sm">
-            <button
-              type="button"
-              onClick={() => adjustImageZoom(-0.25)}
-              disabled={imageZoom <= 1}
-              aria-label="Zoom out"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
-            >
-              <span className="material-symbols-outlined">remove</span>
-            </button>
-            <span className="min-w-12 text-center text-sm font-semibold">{Math.round(imageZoom * 100)}%</span>
-            <button
-              type="button"
-              onClick={() => adjustImageZoom(0.25)}
-              disabled={imageZoom >= 4}
-              aria-label="Zoom in"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40"
-            >
-              <span className="material-symbols-outlined">add</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setImageZoom(1)}
-              className="rounded-full px-3 py-2 text-xs font-semibold hover:bg-white/15"
-            >
-              Reset
-            </button>
-          </div>
-          <img
-            src={activeImage}
-            alt={product.name}
-            draggable={false}
-            className="max-h-full max-w-full select-none object-contain transition-transform duration-100"
-            style={{ transform: `scale(${imageZoom})` }}
-          />
-        </div>
-      )}
+      <ProductImageZoomModal
+        isOpen={isImageZoomOpen && Boolean(activeImage) && !imageError}
+        images={images}
+        activeIndex={activeImageIndex}
+        productName={product.name}
+        onChangeIndex={(nextIndex) => {
+          setActiveImageIndex(nextIndex);
+          setImageError(false);
+        }}
+        onClose={() => setIsImageZoomOpen(false)}
+      />
 
       <StoreFooter />
       <BottomNav />
@@ -1016,68 +905,65 @@ function ProductDetailsPage() {
   );
 }
 
-function MobileExpandableDescription({
-  description,
-  imageBoxRef,
-}: {
-  description: string;
-  imageBoxRef: RefObject<HTMLDivElement | null>;
-}) {
-  const descriptionRef = useRef<HTMLParagraphElement>(null);
-  const [availableHeight, setAvailableHeight] = useState(0);
-  const [isOverflowing, setIsOverflowing] = useState(false);
+function MobileExpandableDescription({ description }: { description: string }) {
   const [isExpanded, setIsExpanded] = useState(false);
-
-  useEffect(() => {
-    const imageBox = imageBoxRef.current;
-    const descriptionElement = descriptionRef.current;
-    if (!imageBox || !descriptionElement) return;
-
-    const updateMeasurements = () => {
-      const imageBottom = imageBox.getBoundingClientRect().bottom;
-      const descriptionTop = descriptionElement.getBoundingClientRect().top;
-      const remainingImageHeight = Math.max(0, imageBottom - descriptionTop);
-      setAvailableHeight(remainingImageHeight);
-      setIsOverflowing(descriptionElement.scrollHeight > remainingImageHeight + 1);
-    };
-
-    updateMeasurements();
-    const observer = new ResizeObserver(updateMeasurements);
-    observer.observe(imageBox);
-    observer.observe(descriptionElement);
-    return () => observer.disconnect();
-  }, [description, imageBoxRef]);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     setIsExpanded(false);
   }, [description]);
 
+  useEffect(() => {
+    const el = descriptionRef.current;
+    const trimmed = (description || "").trim();
+    if (!trimmed) {
+      setIsTruncated(false);
+      return;
+    }
+
+    const measure = () => {
+      if (!el || isExpanded) return;
+      const overflows =
+        el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+      setIsTruncated(overflows || trimmed.length > 48);
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined" || !el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [description, isExpanded]);
+
+  const trimmedDescription = (description || "").trim();
+  if (!trimmedDescription) return null;
+
+  const showToggle = isExpanded || isTruncated || trimmedDescription.length > 48;
+
   return (
     <>
-      <div className="relative sm:hidden">
-        <div
-          className="overflow-hidden transition-[max-height] duration-200"
-          style={{ maxHeight: isExpanded ? undefined : availableHeight || undefined }}
-        >
+      <div className="sm:hidden">
+        <div className={isExpanded ? "space-y-1" : "flex items-baseline gap-1.5"}>
           <p
             ref={descriptionRef}
-            className="font-body-md text-[11px] text-on-surface-variant leading-relaxed"
+            className={`font-body-md text-xs text-on-surface-variant leading-relaxed ${
+              isExpanded ? "" : "min-w-0 flex-1 line-clamp-1"
+            }`}
           >
             {description}
           </p>
+          {showToggle && (
+            <button
+              type="button"
+              aria-expanded={isExpanded}
+              onClick={() => setIsExpanded((expanded) => !expanded)}
+              className="shrink-0 text-xs font-bold text-primary cursor-pointer"
+            >
+              {isExpanded ? "Show less" : "More"}
+            </button>
+          )}
         </div>
-        {isOverflowing && (
-          <button
-            type="button"
-            aria-expanded={isExpanded}
-            onClick={() => setIsExpanded((expanded) => !expanded)}
-            className={`px-1 font-body-md text-[11px] font-bold leading-relaxed text-primary ${
-              isExpanded ? "relative ml-auto mt-1 block" : "absolute bottom-0 right-0 bg-surface"
-            }`}
-          >
-            {isExpanded ? "Show less" : "..."}
-          </button>
-        )}
       </div>
       <p className="hidden font-body-md text-sm text-on-surface-variant leading-relaxed sm:block">
         {description}
