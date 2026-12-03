@@ -19,12 +19,12 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    defaultPreload: "intent",
+    defaultPreloadDelay: 50,
     defaultPreloadStaleTime: 0,
+    defaultPendingMs: 120,
     defaultPendingComponent: () => (
-      <PageLoadingScreen label="Loading page…" withChrome={false} />
-    ),
-    defaultPendingComponent: () => (
-      <PageLoadingScreen label="Loading page…" withChrome={false} />
+      <PageLoadingScreen label="Loading page…" variant="cards" withChrome={false} />
     ),
   });
 

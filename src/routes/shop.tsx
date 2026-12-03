@@ -4,10 +4,12 @@ import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { ProductCard } from "../components/product/ProductCard";
+import { SmartImage } from "../components/ui/SmartImage";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
 import { productService } from "../services/productService";
 import type { Product, Category } from "../types";
 import { useLanguage } from "../context/LanguageContext";
+import { useIsKeepAliveHosted } from "../context/KeepAliveRoutesContext";
 import {
   filterAndSortProducts,
   getCatalogPriceBounds,
@@ -47,27 +49,60 @@ export const Route = createFileRoute("/shop")({
       { name: "description", content: "Explore South Indian staples, grains, and oils." },
     ],
   }),
-  component: ShopPage,
+  component: ShopRouteComponent,
 });
 
-export function ShopPage() {
-  const searchParams = useSearch({ from: "/shop" });
+function ShopRouteComponent() {
+  const isHosted = useIsKeepAliveHosted();
+  return isHosted ? null : <ShopPage />;
+}
+
+type ShopSearchParams = {
+  category?: string | undefined;
+  subCategory?: string | undefined;
+  q?: string | undefined;
+  focusSearch?: boolean | undefined;
+  deals?: boolean | undefined;
+  sort?: "popular" | "rating" | "price_asc" | "price_desc" | "discount" | "newest" | "oldest" | undefined;
+};
+
+function resolveInitialShopCache() {
+  const cachedCategories = productService.getCachedCategoriesSnapshot?.() ?? null;
+  const cachedProducts = productService.getCachedProductsSnapshot?.() ?? null;
+  const cachedFullResult = productService.getCachedProductionCatalogueResultSnapshot?.() ?? null;
+  return {
+    cachedCategories,
+    cachedProducts,
+    cachedFullResult,
+    hasCoreData: Boolean(cachedCategories && cachedProducts),
+  };
+}
+
+export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
+  const rawSearchParams = useSearch({ strict: false }) as ShopSearchParams;
+  const searchParams = isActive ? rawSearchParams : {};
   const navigate = useNavigate();
   const { language, t } = useLanguage();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
   const [isSearchResultsOpen, setIsSearchResultsOpen] = useState(false);
 
+  const initialCache = useMemo(() => resolveInitialShopCache(), []);
   const initialReturnTarget = useMemo(() => peekProductReturnTarget(), []);
   const restoredShopState = initialReturnTarget?.shopState;
   const pendingRestoreTargetRef = useRef<ProductReturnTarget | null>(initialReturnTarget);
   const hasRestoredShopStateRef = useRef(Boolean(restoredShopState));
   const prevSearchParamsRef = useRef(searchParams);
 
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [allProducts, setAllProducts] = useState<Product[]>(
+    () => initialCache.cachedProducts ?? [],
+  );
+  const [categories, setCategories] = useState<Category[]>(
+    () => initialCache.cachedCategories ?? [],
+  );
+  const [loading, setLoading] = useState(!initialCache.hasCoreData);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(initialCache.hasCoreData);
 
   // The customer runtime uses the configured Firebase catalogue. Fixture mode is test-only.
   const catalogMode = "production-readonly" as const;
@@ -122,6 +157,7 @@ export function ShopPage() {
   const mobileFiltersHistoryRef = useRef(false);
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: "/shop",
+    enabled: isActive,
     paused: mobileFiltersOpen,
     mode: "top-end",
   });
@@ -145,7 +181,7 @@ export function ShopPage() {
   }, []);
 
   useEffect(() => {
-    if (!searchParams.focusSearch) return;
+    if (!isActive || !searchParams.focusSearch) return;
     const focusTimer = window.setTimeout(() => {
       window.scrollTo({ top: 0, behavior: "smooth" });
       searchInputRef.current?.focus({ preventScroll: true });
@@ -156,17 +192,28 @@ export function ShopPage() {
       });
     }, 100);
     return () => window.clearTimeout(focusTimer);
-  }, [searchParams.focusSearch, navigate]);
+  }, [isActive, searchParams.focusSearch, navigate]);
 
-  // Sync initial query params from TanStack router
+  // Refresh return target when an Activity-hosted ShopPage becomes active again
   useEffect(() => {
+    if (!isActive) return;
+    const latestTarget = peekProductReturnTarget();
+    if (latestTarget) {
+      pendingRestoreTargetRef.current = latestTarget;
+    }
+  }, [isActive]);
+
+  // Sync query params from TanStack router when /shop is active
+  useEffect(() => {
+    if (!isActive) return;
+    const previous = prevSearchParamsRef.current;
     if (
       hasRestoredShopStateRef.current &&
-      prevSearchParamsRef.current.category === searchParams.category &&
-      prevSearchParamsRef.current.subCategory === searchParams.subCategory &&
-      prevSearchParamsRef.current.q === searchParams.q &&
-      prevSearchParamsRef.current.deals === searchParams.deals &&
-      prevSearchParamsRef.current.sort === searchParams.sort
+      previous.category === searchParams.category &&
+      previous.subCategory === searchParams.subCategory &&
+      previous.q === searchParams.q &&
+      previous.deals === searchParams.deals &&
+      previous.sort === searchParams.sort
     ) {
       return;
     }
@@ -179,6 +226,8 @@ export function ShopPage() {
       } else {
         setSelectedCategories([searchParams.category]);
       }
+    } else if (previous.category) {
+      setSelectedCategories([]);
     }
     if (searchParams.subCategory) {
       if (searchParams.subCategory === "all") {
@@ -186,22 +235,35 @@ export function ShopPage() {
       } else {
         setSelectedSubcategories([searchParams.subCategory]);
       }
-    } else {
+    } else if (previous.subCategory) {
       setSelectedSubcategories([]);
     }
     if (searchParams.q !== undefined) {
       setSearchQuery(searchParams.q || "");
       setIsSearchResultsOpen(false);
+    } else if (previous.q !== undefined) {
+      setSearchQuery("");
+      setIsSearchResultsOpen(false);
     }
     if (searchParams.deals !== undefined) {
       setOnlyDeals(Boolean(searchParams.deals));
+    } else if (previous.deals !== undefined) {
+      setOnlyDeals(false);
     }
     if (searchParams.sort) {
       setSortOption(searchParams.sort);
     }
-  }, [searchParams.category, searchParams.subCategory, searchParams.q, searchParams.deals, searchParams.sort]);
+  }, [
+    isActive,
+    searchParams.category,
+    searchParams.subCategory,
+    searchParams.q,
+    searchParams.deals,
+    searchParams.sort,
+  ]);
 
   useEffect(() => {
+    if (!isActive) return;
     return registerRouteStateCapturer("/shop", () => ({
       containerScrollTop: productListRef.current?.scrollTop ?? 0,
       shopState: {
@@ -241,7 +303,7 @@ export function ShopPage() {
   ]);
 
   useEffect(() => {
-    if (loading) return;
+    if (!isActive || loading) return;
     const target = pendingRestoreTargetRef.current;
     if (!target) return;
 
@@ -268,7 +330,9 @@ export function ShopPage() {
 
   // Load products & categories from active data source
   const loadCatalog = useCallback(async () => {
-    setLoading(true);
+    if (!hasLoadedOnceRef.current) {
+      setLoading(true);
+    }
     setError(null);
     const targetMode = catalogMode;
     try {
@@ -279,6 +343,7 @@ export function ShopPage() {
       ]);
       setCategories(categoriesData || []);
       setAllProducts(productsData || []);
+      hasLoadedOnceRef.current = true;
 
       if (targetMode === "production-readonly") {
         const fullResult = await productService.getFullProductionCatalogueResult();
@@ -305,10 +370,12 @@ export function ShopPage() {
     } catch (err: any) {
       console.error("Failed to load catalog:", err);
       // NEVER silently switch modes on error. Retain active mode and surface failure clearly.
-      setError(
-        err?.message ||
-          "Failed to load product catalog. Please verify your connection or service status."
-      );
+      if (!hasLoadedOnceRef.current) {
+        setError(
+          err?.message ||
+            "Failed to load product catalog. Please verify your connection or service status."
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -964,10 +1031,11 @@ export function ShopPage() {
                       className="flex items-center gap-3 rounded-xl p-2 text-left hover:bg-surface-container-low"
                     >
                       {product.imageUrl ? (
-                        <img
+                        <SmartImage
                           src={product.imageUrl}
                           alt=""
-                          className="h-12 w-12 shrink-0 rounded-lg bg-surface-container-low object-cover"
+                          wrapperClassName="h-12 w-12 shrink-0 rounded-lg bg-surface-container-low"
+                          className="h-12 w-12 rounded-lg object-cover"
                         />
                       ) : (
                         <span className="material-symbols-outlined flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-container-low text-on-surface-variant">
@@ -1094,15 +1162,16 @@ export function ShopPage() {
                     className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
                     <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
-                      <img
+                      <SmartImage
                         src={category.image}
                         alt=""
                         loading="lazy"
                         className="h-full w-full object-cover"
-                        onError={(event) => {
-                          event.currentTarget.onerror = null;
-                          event.currentTarget.src = "/placeholders/grocery.svg";
-                        }}
+                        fallback={
+                          <span className="material-symbols-outlined text-[18px] text-primary/70">
+                            shopping_basket
+                          </span>
+                        }
                       />
                     </span>
                     <span className="line-clamp-2 max-w-full text-[10px] font-semibold leading-tight sm:text-[10px] md:text-[11px]">{t(category.name, category.tamilName)}</span>
@@ -1136,7 +1205,7 @@ export function ShopPage() {
                     className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
                     <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl bg-surface-container-low">
-                      <img src={subcategory.image} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      <SmartImage src={subcategory.image} alt="" loading="lazy" className="h-full w-full object-cover" />
                     </span>
                     <span className="line-clamp-2 text-[11px] font-semibold leading-tight">{subcategory.name}</span>
                     <span className="text-[10px] text-on-surface-variant">{subcategory.count}</span>
@@ -1156,12 +1225,22 @@ export function ShopPage() {
 
             <section ref={productListRef} onScroll={handleProductListScroll} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain md:h-auto md:overflow-visible">
               {loading ? (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                <div
+                  data-testid="shop-grid-skeleton"
+                  className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+                >
                   {[...Array(6)].map((_, i) => (
                     <div
                       key={i}
-                      className="bg-surface-container-low rounded-2xl aspect-[4/5] animate-pulse"
-                    ></div>
+                      className="flex flex-col justify-between rounded-2xl border border-outline-variant/15 bg-surface-container-lowest p-2 sm:p-4 animate-pulse"
+                    >
+                      <div className="aspect-square w-full rounded-2xl bg-surface-container-low mb-2.5" />
+                      <div className="space-y-2">
+                        <div className="h-3.5 w-4/5 rounded bg-surface-container-low" />
+                        <div className="h-3 w-1/2 rounded bg-surface-container-low" />
+                        <div className="h-8 w-full rounded-xl bg-surface-container-low mt-2" />
+                      </div>
+                    </div>
                   ))}
                 </div>
               ) : error ? (
@@ -1213,22 +1292,27 @@ export function ShopPage() {
                   <div className="space-y-5 pb-3 md:hidden">
                     {isAllItemsView ? (
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                        {mixedAllItemsProducts.map((product) => (
-                          <ProductCard
+                        {mixedAllItemsProducts.map((product, index) => (
+                          <div
                             key={product.id}
-                            product={product}
-                            readOnly={false}
-                            compactAddToCart
-                          />
+                            className={index >= 6 ? "deferred-card h-full" : "h-full"}
+                          >
+                            <ProductCard
+                              product={product}
+                              readOnly={false}
+                              compactAddToCart
+                              className="h-full"
+                            />
+                          </div>
                         ))}
                       </div>
                     ) : (
-                      productSections.map((section) => (
+                      productSections.map((section, sectionIndex) => (
                         <div
                           key={section.slug}
                           id={`shop-category-${section.slug}`}
                           data-shop-category-section={section.slug}
-                          className="scroll-mt-2"
+                          className={`scroll-mt-2 ${sectionIndex >= 2 ? "deferred-section" : ""}`}
                         >
                           <h2 className="mb-2 text-sm font-extrabold text-on-surface sm:text-base">
                             {t(section.name, section.tamilName)}
@@ -1248,13 +1332,18 @@ export function ShopPage() {
                     )}
                   </div>
                   <div className="hidden grid-cols-3 gap-3 md:grid lg:grid-cols-4 xl:grid-cols-6">
-                    {visibleRailProducts.map((product) => (
-                      <ProductCard
+                    {visibleRailProducts.map((product, index) => (
+                      <div
                         key={product.id}
-                        product={product}
-                        readOnly={false}
-                        compactAddToCart
-                      />
+                        className={index >= 12 ? "deferred-card h-full" : "h-full"}
+                      >
+                        <ProductCard
+                          product={product}
+                          readOnly={false}
+                          compactAddToCart
+                          className="h-full"
+                        />
+                      </div>
                     ))}
                   </div>
                 </>

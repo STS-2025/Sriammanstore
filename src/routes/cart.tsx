@@ -6,6 +6,7 @@ import { StoreFooter } from "../components/layout/StoreFooter";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
+import { SmartImage } from "../components/ui/SmartImage";
 import { CheckoutProgressBar } from "../components/checkout/CheckoutProgressBar";
 import { OrderBillSummary } from "../components/checkout/OrderBillSummary";
 import { CartDiscountControls } from "../components/checkout/CartDiscountControls";
@@ -18,7 +19,7 @@ import { addressService } from "../services/addressService";
 import { authManager } from "../services/authAdapter";
 import { settingsService, DEFAULT_DELIVERY_SETTINGS, type StoreDeliverySettings } from "../services/settingsService";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
-import { LocationPinPicker, type LocationCoordinates } from "../components/location/LocationPinPicker";
+import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
 import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
 import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
 import type { Address, DeliverySlot, Product } from "../types";
@@ -486,20 +487,34 @@ export function CartPage() {
     return (
       <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
         <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] flex-col justify-center px-margin-desktop pb-16 pt-20">
-          {(authLoading || isResolvingIdentity) && (
-            <p className="mb-4 text-center text-sm font-semibold text-on-surface-variant">
-              Checking your saved session…
-            </p>
-          )}
-          <div className="animate-pulse space-y-6">
-            <div className="h-10 bg-surface-container-low rounded-2xl w-1/4"></div>
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className="lg:col-span-8 space-y-4">
-                <div className="h-28 bg-surface-container-low rounded-3xl"></div>
-                <div className="h-40 bg-surface-container-low rounded-3xl"></div>
+        <main className="w-full pt-20 bg-surface min-h-[calc(100vh-80px)]">
+          <div className="max-w-[1320px] mx-auto px-margin-desktop pt-4 pb-space-xl sm:py-space-xl">
+            <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 md:mb-8">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                  <span className="material-symbols-outlined text-[24px]">shopping_bag</span>
+                </div>
+                <div>
+                  <h1 className="font-headline-lg text-lg font-extrabold tracking-tight text-on-surface sm:text-xl md:text-2xl">
+                    Your Cart
+                  </h1>
+                  <p className="text-xs text-on-surface-variant mt-0.5">
+                    {authLoading || isResolvingIdentity
+                      ? "Checking your saved session…"
+                      : "Carefully packed from Gobichettipalayam Hub"}
+                  </p>
+                </div>
               </div>
-              <div className="lg:col-span-4 h-96 bg-surface-container-low rounded-3xl"></div>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-pulse">
+              <div className="lg:col-span-8 space-y-4">
+                <div className="h-28 bg-surface-container-low rounded-3xl" />
+                <div className="h-40 bg-surface-container-low rounded-3xl" />
+              </div>
+              <div className="lg:col-span-4 space-y-4">
+                <div className="h-36 bg-surface-container-low rounded-3xl" />
+                <div className="h-64 bg-surface-container-low rounded-3xl" />
+              </div>
             </div>
           </div>
         </main>
@@ -556,11 +571,11 @@ export function CartPage() {
           )}
           {/* Top Bar: Cart Title & Checkout Progress */}
           <div className="flex flex-col md:flex-row md:items-center justify-between mb-3 md:mb-8">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 w-full">
               <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
                 <span className="material-symbols-outlined text-[24px]">shopping_bag</span>
               </div>
-              <div>
+              <div className="w-full">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="min-w-0 font-headline-lg text-lg font-extrabold tracking-tight text-on-surface sm:text-xl md:text-2xl">
                     Your Cart
@@ -574,7 +589,7 @@ export function CartPage() {
                 <button
                   type="button"
                   onClick={handleClearCart}
-                  className="inline-flex justify-end items-center gap-1 self-end rounded-lg px-2 py-1 ml-10 text-xs font-bold text-error hover:bg-error/10 transition-colors cursor-pointer md:self-auto"
+                  className="inline-flex justify-end items-center gap-1 self-end rounded-lg px-2 py-1 ml-auto text-xs font-bold text-error hover:bg-error/10 transition-colors cursor-pointer md:self-auto"
                 >
                   <span className="material-symbols-outlined text-[16px]">delete_sweep</span>
                   <span>Clear Cart</span>
@@ -703,7 +718,7 @@ export function CartPage() {
                             search={{ id: item.productId } as any}
                             className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-white overflow-hidden shrink-0 flex items-center justify-center p-1.5 sm:p-2 border border-outline-variant/15 group"
                           >
-                            <img
+                            <SmartImage
                               src={item.image}
                               alt={item.name}
                               className="h-full w-full object-contain group-hover:scale-105 transition-transform drop-shadow-xs"
@@ -857,10 +872,10 @@ export function CartPage() {
                           >
                             <div className="flex items-center gap-3">
                               <div className="h-14 w-14 rounded-xl shrink-0 flex items-center justify-center p-0.5 border border-outline-variant/15 overflow-hidden">
-                                <img
+                                <SmartImage
                                   src={p.imageUrl}
                                   alt={p.name}
-                                  className="max-w-full max-h-full scale-105 object-contain"
+                                  className="h-full w-full scale-105 object-contain"
                                   loading="lazy"
                                 />
                               </div>
@@ -1018,8 +1033,21 @@ export function CartPage() {
                       </button>
                     </div>
                   ) : isAddressesLoading ? (
-                    <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3.5 text-xs text-on-surface-variant">
-                      Checking saved delivery addresses…
+                    <div
+                      data-testid="cart-addresses-loading-skeleton"
+                      className="space-y-2.5 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3.5"
+                    >
+                      <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+                        <span
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary/30 border-t-primary"
+                        />
+                        <span>Checking saved delivery addresses…</span>
+                      </div>
+                      <div className="animate-pulse space-y-2">
+                        <div className="h-12 rounded-xl bg-surface-container" />
+                        <div className="h-12 rounded-xl bg-surface-container" />
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -1436,7 +1464,7 @@ export function CartPage() {
                     >
                       Change location method
                     </button>
-                    <LocationPinPicker
+                    <LazyLocationPinPicker
                       position={pinnedCoordinates}
                       onChange={handlePinnedCoordinatesChange}
                       accuracyMeters={pinnedLocationAccuracyMeters}
@@ -1511,7 +1539,7 @@ export function CartPage() {
                 </div>
 
                 <form onSubmit={handleSaveAddress} className="space-y-4">
-                  <LocationPinPicker
+                  <LazyLocationPinPicker
                     position={newLat !== 0 || newLng !== 0 ? { lat: newLat, lng: newLng } : null}
                     onChange={(position) => {
                       setNewLat(position.lat);

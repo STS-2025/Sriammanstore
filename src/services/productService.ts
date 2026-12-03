@@ -6,11 +6,25 @@ import {
   type CatalogDataSourceStatus,
   type ProductFilterParams,
 } from "./catalogDataSource";
-import { getHomepageCategories } from "./categoryService";
+import {
+  getHomepageCategories,
+  getCachedHomepageCategoriesSnapshot,
+} from "./categoryService";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../firebase-config.jsx";
 
 export type { ProductFilterParams };
+
+const BANNERS_CACHE_TTL_MS = 60_000;
+const ANNOUNCEMENTS_CACHE_TTL_MS = 2 * 60_000;
+
+let cachedBanners: Banner[] | null = null;
+let cachedBannersAt = 0;
+let pendingBannersPromise: Promise<Banner[]> | null = null;
+
+let cachedAnnouncements: Announcement[] | null = null;
+let cachedAnnouncementsAt = 0;
+let pendingAnnouncementsPromise: Promise<Announcement[]> | null = null;
 
 export const productService = {
   /**
@@ -47,101 +61,197 @@ export const productService = {
   },
 
   /**
-   * Retrieves promotional banners.
+   * Retrieves promotional banners with short-lived in-memory cache + in-flight dedupe.
    */
-  async getBanners(): Promise<Banner[]> {
-    const snapshot = await getDocs(collection(db, "banners"));
-    const today = new Date();
-    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-    return snapshot.docs
-      .map((document) => {
-        const data = document.data();
-        const stringField = (key: string) =>
-          typeof data[key] === "string" ? (data[key] as string).trim() : "";
-        const numberField = (key: string) =>
-          typeof data[key] === "number" && Number.isFinite(data[key]) ? (data[key] as number) : undefined;
-        const booleanField = (key: string) =>
-          typeof data[key] === "boolean" ? (data[key] as boolean) : undefined;
-        const startDate = stringField("startDate");
-        const endDate = stringField("endDate");
-        return {
-          id: document.id,
-          title: stringField("title"),
-          subtitle: stringField("subtitle"),
-          subheading: stringField("subheading"),
-          shortDescription: stringField("shortDescription"),
-          tamilTitle: stringField("tamilTitle"),
-          tamilSubheading: stringField("tamilSubheading"),
-          tamilShortDescription: stringField("tamilShortDescription"),
-          promoCode: stringField("promoCode"),
-          promoDiscount: stringField("promoDiscount"),
-          buttonText: stringField("buttonText"),
-          imageUrl: stringField("desktopImageUrl") || stringField("imageUrl") || stringField("image"),
-          desktopImageUrl: stringField("desktopImageUrl"),
-          mobileImageUrl: stringField("mobileImageUrl"),
-          videoUrl: stringField("videoUrl"),
-          redirectUrl: stringField("redirectUrl"),
-          placement: stringField("placement"),
-          status: stringField("status"),
-          startDate,
-          endDate,
-          priority: numberField("priority"),
-          contentMaxWidth: numberField("contentMaxWidth"),
-          textPosition: stringField("textPosition"),
-          textAlignment: stringField("textAlignment"),
-          verticalAlignment: stringField("verticalAlignment"),
-          headingFontSize: numberField("headingFontSize"),
-          subheadingFontSize: numberField("subheadingFontSize"),
-          headingColor: stringField("headingColor"),
-          subheadingColor: stringField("subheadingColor"),
-          buttonTextColor: stringField("buttonTextColor"),
-          buttonBackgroundColor: stringField("buttonBackgroundColor"),
-          bannerBackgroundColor: stringField("bannerBackgroundColor"),
-          overlayColor: stringField("overlayColor"),
-          customOverlayColor: stringField("customOverlayColor"),
-          overlayOpacity: numberField("overlayOpacity"),
-          imageOverlayEnabled: booleanField("imageOverlayEnabled"),
-          showTitle: booleanField("showTitle"),
-          showSubheading: booleanField("showSubheading"),
-          showDescription: booleanField("showDescription"),
-          showButton: booleanField("showButton"),
-          showPromoCode: booleanField("showPromoCode"),
-          showPromoDiscount: booleanField("showPromoDiscount"),
-          ...(stringField("categorySlug") ? { categorySlug: stringField("categorySlug") } : {}),
-        };
-      })
-      .filter((banner) => {
-        const activeStatus = !banner.status || ["active", "published", "scheduled"].includes(banner.status.toLowerCase());
-        const homepagePlacement = !banner.placement || ["homepage_slider", "homepage", "home"].includes(banner.placement.toLowerCase());
-        const started = !banner.startDate || banner.startDate <= todayKey;
-        const notExpired = !banner.endDate || banner.endDate >= todayKey;
-        return Boolean(banner.imageUrl) && activeStatus && homepagePlacement && started && notExpired;
-      })
-      .sort((left, right) => (left.priority ?? Number.MAX_SAFE_INTEGER) - (right.priority ?? Number.MAX_SAFE_INTEGER));
+  async getBanners(options?: { forceRefresh?: boolean }): Promise<Banner[]> {
+    const forceRefresh = options?.forceRefresh ?? false;
+    if (!forceRefresh) {
+      if (cachedBanners && Date.now() - cachedBannersAt < BANNERS_CACHE_TTL_MS) {
+        return cachedBanners;
+      }
+      if (pendingBannersPromise) {
+        return pendingBannersPromise;
+      }
+    }
+
+    pendingBannersPromise = (async () => {
+      try {
+        const snapshot = await getDocs(collection(db, "banners"));
+        const today = new Date();
+        const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+        const parsed = snapshot.docs
+          .map((document) => {
+            const data = document.data();
+            const stringField = (key: string) =>
+              typeof data[key] === "string" ? (data[key] as string).trim() : "";
+            const numberField = (key: string) =>
+              typeof data[key] === "number" && Number.isFinite(data[key])
+                ? (data[key] as number)
+                : undefined;
+            const booleanField = (key: string) =>
+              typeof data[key] === "boolean" ? (data[key] as boolean) : undefined;
+            const startDate = stringField("startDate");
+            const endDate = stringField("endDate");
+            return {
+              id: document.id,
+              title: stringField("title"),
+              subtitle: stringField("subtitle"),
+              subheading: stringField("subheading"),
+              shortDescription: stringField("shortDescription"),
+              tamilTitle: stringField("tamilTitle"),
+              tamilSubheading: stringField("tamilSubheading"),
+              tamilShortDescription: stringField("tamilShortDescription"),
+              promoCode: stringField("promoCode"),
+              promoDiscount: stringField("promoDiscount"),
+              buttonText: stringField("buttonText"),
+              imageUrl:
+                stringField("desktopImageUrl") || stringField("imageUrl") || stringField("image"),
+              desktopImageUrl: stringField("desktopImageUrl"),
+              mobileImageUrl: stringField("mobileImageUrl"),
+              videoUrl: stringField("videoUrl"),
+              redirectUrl: stringField("redirectUrl"),
+              placement: stringField("placement"),
+              status: stringField("status"),
+              startDate,
+              endDate,
+              priority: numberField("priority"),
+              contentMaxWidth: numberField("contentMaxWidth"),
+              textPosition: stringField("textPosition"),
+              textAlignment: stringField("textAlignment"),
+              verticalAlignment: stringField("verticalAlignment"),
+              headingFontSize: numberField("headingFontSize"),
+              subheadingFontSize: numberField("subheadingFontSize"),
+              headingColor: stringField("headingColor"),
+              subheadingColor: stringField("subheadingColor"),
+              buttonTextColor: stringField("buttonTextColor"),
+              buttonBackgroundColor: stringField("buttonBackgroundColor"),
+              bannerBackgroundColor: stringField("bannerBackgroundColor"),
+              overlayColor: stringField("overlayColor"),
+              customOverlayColor: stringField("customOverlayColor"),
+              overlayOpacity: numberField("overlayOpacity"),
+              imageOverlayEnabled: booleanField("imageOverlayEnabled"),
+              showTitle: booleanField("showTitle"),
+              showSubheading: booleanField("showSubheading"),
+              showDescription: booleanField("showDescription"),
+              showButton: booleanField("showButton"),
+              showPromoCode: booleanField("showPromoCode"),
+              showPromoDiscount: booleanField("showPromoDiscount"),
+              ...(stringField("categorySlug") ? { categorySlug: stringField("categorySlug") } : {}),
+            };
+          })
+          .filter((banner) => {
+            const activeStatus =
+              !banner.status ||
+              ["active", "published", "scheduled"].includes(banner.status.toLowerCase());
+            const homepagePlacement =
+              !banner.placement ||
+              ["homepage_slider", "homepage", "home"].includes(banner.placement.toLowerCase());
+            const started = !banner.startDate || banner.startDate <= todayKey;
+            const notExpired = !banner.endDate || banner.endDate >= todayKey;
+            return (
+              Boolean(banner.imageUrl) && activeStatus && homepagePlacement && started && notExpired
+            );
+          })
+          .sort(
+            (left, right) =>
+              (left.priority ?? Number.MAX_SAFE_INTEGER) -
+              (right.priority ?? Number.MAX_SAFE_INTEGER),
+          );
+        cachedBanners = parsed;
+        cachedBannersAt = Date.now();
+        return parsed;
+      } finally {
+        pendingBannersPromise = null;
+      }
+    })();
+
+    return pendingBannersPromise;
   },
 
-  async getAnnouncements(): Promise<Announcement[]> {
-    const snapshot = await getDocs(collection(db, "announcements"));
-    return snapshot.docs
-      .map((document) => {
-        const data = document.data();
-        const text = [data["text"], data["message"], data["title"], data["announcement"]]
-          .find((value) => typeof value === "string" && value.trim()) as string | undefined;
-        return {
-          id: document.id,
-          text: text?.trim() || "",
-          ...(typeof data["bgColor"] === "string" && data["bgColor"].trim()
-            ? { bgColor: data["bgColor"].trim() }
-            : {}),
-          ...(typeof data["textColor"] === "string" && data["textColor"].trim()
-            ? { textColor: data["textColor"].trim() }
-            : {}),
-          ...(typeof data["displayOrder"] === "number" ? { displayOrder: data["displayOrder"] } : {}),
-          isActive: data["isActive"] !== false && data["active"] !== false,
-        };
-      })
-      .filter((announcement) => announcement.text && announcement.isActive)
-      .sort((a, b) => (a.displayOrder ?? Number.MAX_SAFE_INTEGER) - (b.displayOrder ?? Number.MAX_SAFE_INTEGER));
+  async getAnnouncements(options?: { forceRefresh?: boolean }): Promise<Announcement[]> {
+    const forceRefresh = options?.forceRefresh ?? false;
+    if (!forceRefresh) {
+      if (cachedAnnouncements && Date.now() - cachedAnnouncementsAt < ANNOUNCEMENTS_CACHE_TTL_MS) {
+        return cachedAnnouncements;
+      }
+      if (pendingAnnouncementsPromise) {
+        return pendingAnnouncementsPromise;
+      }
+    }
+
+    pendingAnnouncementsPromise = (async () => {
+      try {
+        const snapshot = await getDocs(collection(db, "announcements"));
+        const parsed = snapshot.docs
+          .map((document) => {
+            const data = document.data();
+            const text = [data["text"], data["message"], data["title"], data["announcement"]].find(
+              (value) => typeof value === "string" && value.trim(),
+            ) as string | undefined;
+            return {
+              id: document.id,
+              text: text?.trim() || "",
+              ...(typeof data["bgColor"] === "string" && data["bgColor"].trim()
+                ? { bgColor: data["bgColor"].trim() }
+                : {}),
+              ...(typeof data["textColor"] === "string" && data["textColor"].trim()
+                ? { textColor: data["textColor"].trim() }
+                : {}),
+              ...(typeof data["displayOrder"] === "number"
+                ? { displayOrder: data["displayOrder"] }
+                : {}),
+              isActive: data["isActive"] !== false && data["active"] !== false,
+            };
+          })
+          .filter((announcement) => announcement.text && announcement.isActive)
+          .sort(
+            (a, b) =>
+              (a.displayOrder ?? Number.MAX_SAFE_INTEGER) -
+              (b.displayOrder ?? Number.MAX_SAFE_INTEGER),
+          );
+        cachedAnnouncements = parsed;
+        cachedAnnouncementsAt = Date.now();
+        return parsed;
+      } finally {
+        pendingAnnouncementsPromise = null;
+      }
+    })();
+
+    return pendingAnnouncementsPromise;
+  },
+
+  getCachedProductsSnapshot(params?: ProductFilterParams): Product[] | null {
+    return catalogDataSource.getCachedProductsSnapshot(params);
+  },
+
+  getCachedCategoriesSnapshot(): Category[] | null {
+    return catalogDataSource.getCachedCategoriesSnapshot();
+  },
+
+  getCachedHomepageCategoriesSnapshot(): Category[] | null {
+    return getCachedHomepageCategoriesSnapshot();
+  },
+
+  getCachedProductByIdSnapshot(id: string): Product | null {
+    return catalogDataSource.getCachedProductByIdSnapshot(id);
+  },
+
+  getCachedBannersSnapshot(): Banner[] | null {
+    if (!cachedBanners || Date.now() - cachedBannersAt >= BANNERS_CACHE_TTL_MS) {
+      return null;
+    }
+    return cachedBanners;
+  },
+
+  getCachedAnnouncementsSnapshot(): Announcement[] | null {
+    if (!cachedAnnouncements || Date.now() - cachedAnnouncementsAt >= ANNOUNCEMENTS_CACHE_TTL_MS) {
+      return null;
+    }
+    return cachedAnnouncements;
+  },
+
+  getCachedProductionCatalogueResultSnapshot() {
+    return catalogDataSource.getCachedProductionCatalogueResultSnapshot();
   },
 
   /**

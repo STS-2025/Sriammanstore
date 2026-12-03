@@ -61,6 +61,17 @@
   .benefits-track { animation: none; }
 }
 
+/* Defer layout/paint work for below-the-fold sections and list cards with fixed intrinsic sizes to prevent scrollbar jumps. */
+.deferred-section {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 380px;
+}
+
+.deferred-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 260px;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 /*
@@ -459,4 +470,21 @@ dialog.product-zoom-dialog::backdrop {
     margin-bottom: 0 !important;
     padding-bottom: 0 !important;
   }
+}
+
+@keyframes route-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(35%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.route-progress-bar {
+  animation: route-progress-slide 1.1s ease-in-out infinite;
+  will-change: transform;
 }

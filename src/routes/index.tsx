@@ -6,9 +6,11 @@ import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { ProductCard } from "../components/product/ProductCard";
+import { SmartImage } from "../components/ui/SmartImage";
 import { productService } from "../services/productService";
 import type { Announcement, Banner, Product, Category } from "../types";
 import { useLanguage } from "../context/LanguageContext";
+import { useIsKeepAliveHosted } from "../context/KeepAliveRoutesContext";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
 import {
   consumeProductReturnTarget,
@@ -30,16 +32,43 @@ export const Route = createFileRoute("/")({
       },
     ],
   }),
-  component: HomePage,
+  component: HomeRouteComponent,
 });
+
+function HomeRouteComponent() {
+  const isHosted = useIsKeepAliveHosted();
+  return isHosted ? null : <HomePage />;
+}
 
 const INITIAL_CATEGORY_COUNT = 10;
 const BANNER_INTERVAL_MS = 6000;
 const BANNER_DATA_REFRESH_MS = 15_000;
 
-export function HomePage() {
+export interface HostedRouteProps {
+  isActive?: boolean;
+}
+
+function resolveInitialHomeCache() {
+  const cachedCategories = productService.getCachedHomepageCategoriesSnapshot?.() ?? null;
+  const cachedProductsRaw = productService.getCachedProductsSnapshot?.({ sort: "popular" }) ?? null;
+  const cachedProducts = cachedProductsRaw
+    ? cachedProductsRaw.filter((product) => product.isActive && product.options.length > 0)
+    : null;
+  const cachedBanners = productService.getCachedBannersSnapshot?.() ?? null;
+  const cachedAnnouncements = productService.getCachedAnnouncementsSnapshot?.() ?? null;
+  return {
+    cachedCategories,
+    cachedProducts,
+    cachedBanners,
+    cachedAnnouncements,
+    hasCoreData: Boolean(cachedCategories && cachedProducts),
+  };
+}
+
+export function HomePage({ isActive = true }: HostedRouteProps = {}) {
   const { language, t } = useLanguage();
   const navigate = useNavigate();
+  const initialCache = useMemo(() => resolveInitialHomeCache(), []);
   const initialReturnTarget = useMemo(() => peekProductReturnTarget(), []);
   const pendingRestoreTargetRef = useRef<ProductReturnTarget | null>(initialReturnTarget);
   const restoredTargetRef = useRef<ProductReturnTarget | null>(null);
@@ -47,26 +76,45 @@ export function HomePage() {
   const [isSearchResultsOpen, setIsSearchResultsOpen] = useState(false);
   const homeSearchContainerRef = useRef<HTMLDivElement>(null);
   const homeSearchInputRef = useRef<HTMLInputElement>(null);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [banners, setBanners] = useState<Banner[]>([]);
-  const [bannersLoading, setBannersLoading] = useState(true);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [categories, setCategories] = useState<Category[]>(
+    () => initialCache.cachedCategories ?? [],
+  );
+  const [products, setProducts] = useState<Product[]>(
+    () => initialCache.cachedProducts ?? [],
+  );
+  const [banners, setBanners] = useState<Banner[]>(() => initialCache.cachedBanners ?? []);
+  const [bannersLoading, setBannersLoading] = useState(!initialCache.cachedBanners);
+  const [announcements, setAnnouncements] = useState<Announcement[]>(
+    () => initialCache.cachedAnnouncements ?? [],
+  );
+  const [loading, setLoading] = useState(!initialCache.hasCoreData);
   const [error, setError] = useState(false);
   const [showAllCategories, setShowAllCategories] = useState(
     initialReturnTarget?.homeState?.showAllCategories ?? false,
   );
   const categoryScroller = useRef<HTMLDivElement>(null);
+  const hasCoreDataRef = useRef(initialCache.hasCoreData);
 
   useEffect(() => {
+    if (!isActive) return;
+    const latestTarget = peekProductReturnTarget();
+    if (latestTarget) {
+      pendingRestoreTargetRef.current = latestTarget;
+      if (latestTarget.homeState) {
+        setShowAllCategories(latestTarget.homeState.showAllCategories);
+      }
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    if (!isActive) return;
     return registerRouteStateCapturer("/", () => ({
       homeState: { showAllCategories },
     }));
-  }, [showAllCategories]);
+  }, [isActive, showAllCategories]);
 
   useEffect(() => {
-    if (loading) return;
+    if (!isActive || loading) return;
     const target = pendingRestoreTargetRef.current;
     if (!target) return;
 
@@ -100,6 +148,7 @@ export function HomePage() {
     return () => window.cancelAnimationFrame(frameId);
   }, [loading, bannersLoading, banners.length]);
   useEffect(() => {
+    if (!isActive) return;
     let cancelled = false;
     async function loadHomeData() {
       try {
@@ -114,9 +163,10 @@ export function HomePage() {
           (productResult || []).filter((product) => product.isActive && product.options.length > 0),
         );
         setAnnouncements(announcementResult || []);
+        hasCoreDataRef.current = true;
       } catch (loadError) {
         console.error("Failed to load home page data:", loadError);
-        if (!cancelled) setError(true);
+        if (!cancelled && !hasCoreDataRef.current) setError(true);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -127,13 +177,14 @@ export function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
+    if (!isActive) return;
     let cancelled = false;
-    const refreshBanners = async () => {
+    const refreshBanners = async (forceRefresh = false) => {
       try {
-        const latestBanners = await productService.getBanners();
+        const latestBanners = await productService.getBanners({ forceRefresh });
         if (!cancelled) {
           setBanners((latestBanners || []).filter((banner) => Boolean(banner.imageUrl)));
         }
@@ -144,13 +195,13 @@ export function HomePage() {
       }
     };
 
-    void refreshBanners();
-    const timer = window.setInterval(() => void refreshBanners(), BANNER_DATA_REFRESH_MS);
+    void refreshBanners(false);
+    const timer = window.setInterval(() => void refreshBanners(true), BANNER_DATA_REFRESH_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [isActive]);
 
   const productsByCategory = useMemo(() => {
     const bySlug = new Map<string, Product[]>();
@@ -280,10 +331,11 @@ export function HomePage() {
                       className="flex items-center gap-3 rounded-xl p-2 text-left hover:bg-surface-container-low"
                     >
                       {product.imageUrl ? (
-                        <img
+                        <SmartImage
                           src={product.imageUrl}
                           alt=""
-                          className="h-12 w-12 shrink-0 rounded-lg bg-surface-container-low object-cover"
+                          wrapperClassName="h-12 w-12 shrink-0 rounded-lg bg-surface-container-low"
+                          className="h-12 w-12 rounded-lg object-cover"
                         />
                       ) : (
                         <span className="material-symbols-outlined flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-container-low text-on-surface-variant">
@@ -462,7 +514,7 @@ export function HomePage() {
                   Products are temporarily unavailable. Please try again shortly.
                 </p>
               ) : (
-                categories.map((category) => {
+                categories.map((category, sectionIndex) => {
                   const categoryProducts = productsByCategory.get(category.slug) || [];
                   if (!categoryProducts.length) return null;
                   return (
@@ -471,6 +523,7 @@ export function HomePage() {
                       category={category}
                       products={categoryProducts}
                       title={t(category.name, category.tamilName)}
+                      deferPaint={sectionIndex >= 2}
                     />
                   );
                 })
@@ -678,6 +731,7 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
               src={imageSrc}
               alt={title || "Sriman Smart Store grocery collection"}
               className="h-full w-full object-cover"
+              decoding="async"
               fetchPriority="high"
             />
           </picture>
@@ -796,11 +850,17 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
 }
 
 function CategoryTile({ category, label }: { category: Category; label: string }) {
+  const [fallbackToSvg, setFallbackToSvg] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const rawImage = category.image?.trim();
   const hasValidCustomImage = Boolean(
     rawImage && !rawImage.includes("/placeholders/") && !rawImage.endsWith("grocery.svg"),
   );
+  const resolvedSrc = fallbackToSvg
+    ? "/placeholders/grocery.svg"
+    : hasValidCustomImage
+      ? rawImage
+      : "/placeholders/grocery.svg";
 
   return (
     <Link
@@ -812,16 +872,14 @@ function CategoryTile({ category, label }: { category: Category; label: string }
       <span className="relative flex shrink-0 items-center justify-center rounded-full transition-all duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none">
         <span className="block h-[72px] w-[72px] overflow-hidden rounded-full border border-primary/20 bg-surface-container-lowest shadow-sm transition-all duration-300 ease-out group-hover:border-primary group-hover:shadow-[0_10px_22px_rgba(24,92,54,0.18)] sm:h-[82px] sm:w-[82px] md:h-[88px] md:w-[88px] lg:h-[96px] lg:w-[96px] motion-reduce:transition-none">
           {!imageFailed ? (
-            <img
-              src={hasValidCustomImage ? rawImage : "/placeholders/grocery.svg"}
+            <SmartImage
+              src={resolvedSrc}
               alt=""
               className="h-full w-full rounded-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.08] motion-reduce:transform-none motion-reduce:transition-none"
               loading="lazy"
-              onError={(event) => {
-                event.currentTarget.onerror = null;
-                if (hasValidCustomImage) {
-                  event.currentTarget.onerror = () => setImageFailed(true);
-                  event.currentTarget.src = "/placeholders/grocery.svg";
+              onError={() => {
+                if (hasValidCustomImage && !fallbackToSvg) {
+                  setFallbackToSvg(true);
                 } else {
                   setImageFailed(true);
                 }
@@ -847,10 +905,12 @@ function ProductCategorySection({
   category,
   products,
   title,
+  deferPaint = false,
 }: {
   category: Category;
   products: Product[];
   title: string;
+  deferPaint?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -880,7 +940,7 @@ function ProductCategorySection({
   };
 
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0 ${deferPaint ? "deferred-section" : ""}`}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="min-w-0 truncate text-lg font-extrabold text-on-surface sm:text-xl">
           {title}

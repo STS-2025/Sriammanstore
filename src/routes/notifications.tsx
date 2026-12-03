@@ -10,6 +10,7 @@ import type { NotificationItem, NotificationCategory } from "../types";
 import { toast } from "sonner";
 import { coinService } from "../services/coinService";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
+import { SmartImage } from "../components/ui/SmartImage";
 
 export const Route = createFileRoute("/notifications")({
   head: () => ({
@@ -538,11 +539,29 @@ export function NotificationsPage() {
     return (
       <div className="bg-[#f8faf8] font-body-md text-on-surface antialiased min-h-screen">
         <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[800px] flex-col items-center justify-center px-4 pb-16 pt-20 text-center">
-          <div className="w-9 h-9 border-3 border-[#005f3f] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            Loading notifications...
-          </p>
+        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[900px] px-4 pb-16 pt-20">
+          <div className="py-6 space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="font-headline-lg text-2xl font-black text-on-surface">
+                Notifications
+              </h1>
+              <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#005f3f]/30 border-t-[#005f3f]" />
+                <span>Loading notifications...</span>
+              </div>
+            </div>
+            <div className="space-y-3 animate-pulse">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="h-20 rounded-2xl border border-outline-variant/15 bg-white p-4 flex items-center gap-3">
+                  <div className="h-11 w-11 shrink-0 rounded-xl bg-surface-container-low" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-1/3 rounded bg-surface-container-low" />
+                    <div className="h-3 w-3/4 rounded bg-surface-container-low" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </main>
         <StoreFooter />
         <BottomNav />
@@ -742,9 +761,16 @@ export function NotificationsPage() {
               )}
 
               {isLoading ? (
-                <div className="py-20 text-center bg-white rounded-3xl border border-outline-variant/20">
-                  <div className="w-8 h-8 border-3 border-[#005f3f] border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-                  <p className="text-xs text-on-surface-variant font-medium">Loading notifications...</p>
+                <div className="space-y-3 rounded-3xl border border-outline-variant/20 bg-white p-4 sm:p-5">
+                  <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#005f3f]/30 border-t-[#005f3f]" />
+                    <span>Loading notifications...</span>
+                  </div>
+                  <div className="space-y-3 animate-pulse">
+                    {Array.from({ length: 4 }, (_, index) => (
+                      <div key={index} className="h-20 rounded-2xl bg-surface-container-low" />
+                    ))}
+                  </div>
                 </div>
               ) : visibleNotifications.length === 0 ? (
                 <div
@@ -771,7 +797,7 @@ export function NotificationsPage() {
                   )}
                 </div>
               ) : (
-                visibleNotifications.map((notif) => {
+                visibleNotifications.map((notif, index) => {
                   const presentation = getNotificationPresentation(notif);
                   const displayCopy = getNotificationDisplayCopy(notif);
 
@@ -779,16 +805,18 @@ export function NotificationsPage() {
                     <div
                       key={notif.id}
                       onClick={() => handleNotificationClick(notif)}
-                      className={`relative flex min-h-16 w-full items-start rounded-2xl border gap-1 border-outline-variant/20 px-1 py-2 transition-colors cursor-pointer hover:bg-surface-container-low sm:min-h-28 sm:px-5 sm:py-5 ${presentation.cardBg}`}
+                      className={`relative flex min-h-16 w-full items-start rounded-2xl border gap-1 border-outline-variant/20 px-1 py-2 transition-colors cursor-pointer hover:bg-surface-container-low sm:min-h-28 sm:px-5 sm:py-5 ${index >= 6 ? "deferred-card " : ""}${presentation.cardBg}`}
                     >
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[21px] sm:h-11 sm:w-11 sm:text-[26px] ${presentation.iconBg}`}
                         aria-hidden="true"
                       >
-                        <img
+                        <SmartImage
                           src={presentation.iconSrc}
                           alt=""
+                          wrapperClassName="h-[34px] w-[34px] sm:h-12 sm:w-12"
                           className="h-[34px] w-[34px] object-contain sm:h-12 sm:w-12"
+                          loading="lazy"
                         />
                       </div>
 
@@ -1179,7 +1207,12 @@ export function NotificationsPage() {
                 <>
                   <div className="flex items-start justify-between gap-4 border-b border-outline-variant/15 px-5 py-4 sm:px-6">
                     <div className="flex items-center gap-3">
-                      <img src={presentation.iconSrc} alt="" className="h-12 w-12 object-contain" />
+                      <SmartImage
+                        src={presentation.iconSrc}
+                        alt=""
+                        wrapperClassName="h-12 w-12 shrink-0"
+                        className="h-12 w-12 object-contain"
+                      />
                       <div>
                         <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Coin Reward</p>
                         <h3 id="coin-reward-popup-title" className="mt-0.5 text-base font-black text-on-surface sm:text-lg">

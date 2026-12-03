@@ -237,11 +237,26 @@ export function RewardsPage() {
     return (
       <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
         <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-9 h-9 border-3 border-[#005f3f] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            Loading Amman rewards & coins...
-          </p>
+        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] px-margin-desktop pb-16 pt-24">
+          <div className="mb-5">
+            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
+              Smart Coins &amp; VIP Rewards
+            </h1>
+            <p className="mt-1 text-xs text-on-surface-variant">
+              Loading Amman rewards &amp; coins...
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 animate-pulse">
+            {Array.from({ length: 2 }, (_, idx) => (
+              <div
+                key={idx}
+                className="h-36 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-5 space-y-3"
+              >
+                <div className="h-4 w-32 rounded bg-surface-container-low" />
+                <div className="h-8 w-24 rounded bg-surface-container-low" />
+              </div>
+            ))}
+          </div>
         </main>
         <StoreFooter />
         <BottomNav />
@@ -317,11 +332,18 @@ export function RewardsPage() {
 
           {/* Main Content Area: Loading / Error / Normal Dashboard */}
           {loading ? (
-            <div className="py-24 text-center">
-              <div className="w-10 h-10 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-              <p className="text-xs text-on-surface-variant font-medium">
-                Loading your rewards and coin balance...
-              </p>
+            <div className="space-y-5 py-4">
+              <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                <span>Loading your rewards and coin balance...</span>
+              </div>
+              <div className="space-y-4 animate-pulse">
+                <div className="h-40 rounded-3xl bg-surface-container-low" />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="h-32 rounded-3xl bg-surface-container-low" />
+                  <div className="h-32 rounded-3xl bg-surface-container-low" />
+                </div>
+              </div>
             </div>
           ) : rewardsError ? (
             <div className="bg-surface-container-lowest rounded-3xl p-8 sm:p-12 text-center max-w-md mx-auto border border-red-200 my-12 shadow-sm">

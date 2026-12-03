@@ -32,7 +32,7 @@ export function SignUpPage() {
   const { isLoading: authLoading, isResolvingIdentity } = useAuth();
 
   if (authLoading || isResolvingIdentity) {
-    return <PageLoadingScreen label="Preparing registration…" withChrome={false} />;
+    return <PageLoadingScreen label="Preparing registration…" variant="form" withChrome={false} />;
   }
 
   return (

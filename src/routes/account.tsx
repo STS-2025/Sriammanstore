@@ -105,12 +105,13 @@ function AccountPage() {
       <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
         <StoreHeader />
         <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-5xl px-4 pb-20 pt-24 sm:px-6">
-          <div role="status" className="mb-6 flex items-center gap-3 text-sm text-on-surface-variant">
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-            Loading account details…
+          <div className="mb-5">
+            <h1 className="text-2xl font-extrabold text-on-surface">My Account</h1>
+            <p role="status" className="mt-1 text-xs text-on-surface-variant">
+              Loading account details…
+            </p>
           </div>
           <div className="animate-pulse space-y-5">
-            <div className="h-8 w-48 rounded-xl bg-surface-container-low" />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }, (_, index) => (
                 <div key={index} className="h-28 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-5 shadow-sm">

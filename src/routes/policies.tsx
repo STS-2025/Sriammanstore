@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 
 const POLICY_TABS = ["privacy", "terms", "shipping", "refund"] as const;
 type PolicyTab = (typeof POLICY_TABS)[number];
@@ -20,10 +21,11 @@ export const Route = createFileRoute("/policies")({
       { name: "description", content: "Review our privacy, shipping, return, and service terms." },
     ],
   }),
+  pendingComponent: () => <PageLoadingScreen label="Loading legal policies…" variant="cards" />,
   component: PoliciesPage,
 });
 
-function PoliciesPage() {
+export function PoliciesPage() {
   const { tab } = Route.useSearch();
   const activeTab = tab ?? "privacy";
   const navigate = useNavigate({ from: "/policies" });

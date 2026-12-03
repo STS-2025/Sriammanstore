@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { productService } from "../../services/productService";
+import { SmartImage } from "../ui/SmartImage";
 import type { OrderItem, Product } from "../../types";
 
 export const ORDER_PRODUCT_FALLBACK = "/placeholders/spices.svg";
@@ -112,7 +113,7 @@ export function OrderProductImage({ item, className, alt = item.name }: {
     failedProductImageSources.delete(src);
   }, [src]);
 
-  return <img
+  return <SmartImage
     src={src}
     alt={alt}
     className={className}

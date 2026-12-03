@@ -487,7 +487,11 @@ export function OrdersPage() {
               </div>
               {filteredOrders.length === 0 ? <div className="rounded-2xl border border-outline-variant/20 bg-white p-8 text-center text-sm text-on-surface-variant">No orders match this filter.</div> : (
                 <div className="space-y-3" data-testid="orders-list">
-                  {filteredOrders.map((order) => <OrderCard key={order.orderId} order={order} onOpen={() => openOrder(order.orderId)} onReorder={() => void handleReorder(order)} isReordering={isReordering} />)}
+                  {filteredOrders.map((order, index) => (
+                    <div key={order.orderId} className={index >= 4 ? "deferred-card" : undefined}>
+                      <OrderCard order={order} onOpen={() => openOrder(order.orderId)} onReorder={() => void handleReorder(order)} isReordering={isReordering} />
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -519,7 +523,25 @@ function PageShell({ children }: { children: ReactNode }) {
 }
 
 function LoadingState({ label }: { label: string }) {
-  return <div className="flex min-h-[calc(100dvh-5rem)] flex-col items-center justify-center px-4 pb-16 pt-20 text-center"><div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-primary border-t-transparent" /><p className="text-sm text-on-surface-variant">{label}</p></div>;
+  return (
+    <div className="mx-auto max-w-[1180px] px-4 py-6 pt-24 sm:px-6 lg:px-8">
+      <div className="mb-5">
+        <h1 className="text-2xl font-black text-on-surface">My Orders</h1>
+        <p role="status" className="mt-1 text-xs text-on-surface-variant">{label}</p>
+      </div>
+      <div className="space-y-3 animate-pulse">
+        {Array.from({ length: 3 }, (_, idx) => (
+          <div
+            key={idx}
+            className="h-32 rounded-2xl border border-outline-variant/15 bg-white p-4 shadow-xs space-y-3"
+          >
+            <div className="h-4 w-44 rounded bg-surface-container-low" />
+            <div className="h-14 w-full rounded-xl bg-surface-container-low" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function FilterButton({ active, children, onClick }: { active: boolean; children: ReactNode; onClick: () => void }) {

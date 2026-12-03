@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
-import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
+import { SmartImage } from "../components/ui/SmartImage";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
@@ -68,8 +68,32 @@ export function ProfilePage() {
     }
   };
 
-  if (isLoading || isResolvingIdentity) {
-    return <PageLoadingScreen label="Loading profile…" variant="cards" />;
+  if ((isLoading || isResolvingIdentity) && !user) {
+    return (
+      <PageShell>
+        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-7">
+          <div className="mb-5">
+            <h1 className="!text-base !leading-tight font-extrabold text-on-surface sm:!text-2xl">
+              Profile Information
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-on-surface-variant">
+              Review and manage your personal details.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 animate-pulse">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div
+                key={index}
+                className="h-20 rounded-2xl border border-outline-variant/15 bg-surface-container-low/60 p-4"
+              >
+                <div className="h-3 w-24 rounded bg-surface-container" />
+                <div className="mt-3 h-4 w-40 rounded bg-surface-container" />
+              </div>
+            ))}
+          </div>
+        </section>
+      </PageShell>
+    );
   }
 
   if (!user) {
@@ -125,7 +149,7 @@ export function ProfilePage() {
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-emerald-50 text-base font-black text-primary ring-1 ring-primary/10 sm:h-12 sm:w-12 sm:rounded-2xl sm:text-lg">
               {user.avatarUrl ? (
-                <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
+                <SmartImage src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
               ) : (
                 (user.name || "C").charAt(0).toUpperCase()
               )}

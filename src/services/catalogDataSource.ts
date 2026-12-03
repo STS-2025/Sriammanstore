@@ -66,11 +66,22 @@ export function resolveDefaultCatalogMode(): CatalogDataSourceMode {
  * - "production-preview": reads strictly allowlisted documents from production Firestore.
  * - "production-readonly": reads the full production catalogue using verified Firestore query patterns.
  */
+const CATALOG_CACHE_TTL_MS = 5 * 60_000;
+
+function isFreshCacheTimestamp(timestamp: number, ttlMs = CATALOG_CACHE_TTL_MS): boolean {
+  return timestamp > 0 && Date.now() - timestamp < ttlMs;
+}
+
 export class CatalogDataSource {
   private mode: CatalogDataSourceMode;
+  private cachedProducts: Product[] | null = null;
+  private cachedProductsAt = 0;
   private cachedCategories: Category[] | null = null;
+  private cachedCategoriesAt = 0;
   private pendingCategoriesPromise: Promise<Category[]> | null = null;
+  private cachedProductionCatalogueResult: ProductionCatalogueResult | null = null;
   private cachedProductionCataloguePromise: Promise<ProductionCatalogueResult> | null = null;
+  private cachedProductsById = new Map<string, { product: Product | null; fetchedAt: number }>();
 
   constructor(initialMode?: CatalogDataSourceMode) {
     this.mode = initialMode ?? resolveDefaultCatalogMode();
@@ -83,23 +94,104 @@ export class CatalogDataSource {
   public setMode(mode: CatalogDataSourceMode): void {
     // The normal customer runtime is pinned to the configured Firebase catalogue.
     // Local fixtures remain available to source-level tests only.
-    this.mode = import.meta.env.MODE === "test" ? mode : "production-readonly";
-    this.cachedCategories = null;
-    this.pendingCategoriesPromise = null;
-    this.cachedProductionCataloguePromise = null;
+    const nextMode: CatalogDataSourceMode =
+      import.meta.env.MODE === "test" ? mode : "production-readonly";
+    if (nextMode === this.mode) {
+      return;
+    }
+    this.mode = nextMode;
+    this.clearCache();
   }
 
   public resetMode(): void {
     this.mode = resolveDefaultCatalogMode();
+    this.clearCache();
+  }
+
+  public clearCache(): void {
+    this.cachedProducts = null;
+    this.cachedProductsAt = 0;
     this.cachedCategories = null;
+    this.cachedCategoriesAt = 0;
     this.pendingCategoriesPromise = null;
+    this.cachedProductionCatalogueResult = null;
     this.cachedProductionCataloguePromise = null;
+    this.cachedProductsById.clear();
   }
 
   public clearCategoryCache(): void {
     this.cachedCategories = null;
+    this.cachedCategoriesAt = 0;
     this.pendingCategoriesPromise = null;
-    this.cachedProductionCataloguePromise = null;
+  }
+
+  private buildFilterState(params?: ProductFilterParams): Partial<ProductFilterState> {
+    const filterCategories: string[] = [];
+    if (params?.categories && params.categories.length > 0) {
+      filterCategories.push(...params.categories);
+    } else if (params?.category && params.category !== "all") {
+      filterCategories.push(params.category);
+    }
+
+    const filterSubcategories: string[] = [];
+    if (params?.subcategories && params.subcategories.length > 0) {
+      filterSubcategories.push(...params.subcategories);
+    } else if (params?.subcategory && params.subcategory !== "all") {
+      filterSubcategories.push(params.subcategory);
+    }
+
+    return {
+      categories: filterCategories,
+      ...(filterSubcategories.length > 0 ? { subcategories: filterSubcategories } : {}),
+      ...(params?.search !== undefined ? { search: params.search } : {}),
+      ...(params?.isFlashDeal || params?.onlyDeals ? { onlyDeals: true } : {}),
+      ...(params?.inStockOnly !== undefined ? { inStockOnly: params.inStockOnly } : {}),
+      ...(params?.minPrice !== undefined ? { minPrice: params.minPrice } : {}),
+      ...(params?.maxPrice !== undefined ? { maxPrice: params.maxPrice } : {}),
+      ...(params?.minRating !== undefined ? { minRating: params.minRating } : {}),
+      ...(params?.minDiscount !== undefined ? { minDiscount: params.minDiscount } : {}),
+      ...(params?.packSizes !== undefined ? { packSizes: params.packSizes } : {}),
+      ...(params?.methods !== undefined ? { methods: params.methods } : {}),
+      ...(params?.sort !== undefined ? { sort: params.sort } : {}),
+    };
+  }
+
+  public getCachedProductsSnapshot(params?: ProductFilterParams): Product[] | null {
+    if (!this.cachedProducts || !isFreshCacheTimestamp(this.cachedProductsAt)) {
+      return null;
+    }
+    return filterAndSortProducts(this.cachedProducts, this.buildFilterState(params));
+  }
+
+  public getCachedCategoriesSnapshot(): Category[] | null {
+    if (!this.cachedCategories || !isFreshCacheTimestamp(this.cachedCategoriesAt)) {
+      return null;
+    }
+    return this.cachedCategories;
+  }
+
+  public getCachedProductionCatalogueResultSnapshot(): ProductionCatalogueResult | null {
+    if (
+      !this.cachedProductionCatalogueResult ||
+      !isFreshCacheTimestamp(this.cachedProductsAt)
+    ) {
+      return null;
+    }
+    return this.cachedProductionCatalogueResult;
+  }
+
+  public getCachedProductByIdSnapshot(id: string): Product | null {
+    if (this.cachedProducts && isFreshCacheTimestamp(this.cachedProductsAt)) {
+      const fromCatalog = this.cachedProducts.find((item) => item.id === id);
+      if (fromCatalog) {
+        return fromCatalog;
+      }
+    }
+    const cachedEntry = this.cachedProductsById.get(id);
+    if (cachedEntry && isFreshCacheTimestamp(cachedEntry.fetchedAt)) {
+      return cachedEntry.product;
+    }
+    return null;
   }
 
   public getStatus(): CatalogDataSourceStatus {
@@ -137,49 +229,33 @@ export class CatalogDataSource {
       // Test-only local catalogue. Normal runtime defaults to production-readonly above.
       const rawItems = await apiClient.get<unknown[]>("/products");
       items = normalizeLegacyProductList(rawItems);
+      this.cachedProducts = items;
+      this.cachedProductsAt = Date.now();
     }
 
-    // Normalize category parameter into categories array
-    const filterCategories: string[] = [];
-    if (params?.categories && params.categories.length > 0) {
-      filterCategories.push(...params.categories);
-    } else if (params?.category && params.category !== "all") {
-      filterCategories.push(params.category);
-    }
-
-    const filterSubcategories: string[] = [];
-    if (params?.subcategories && params.subcategories.length > 0) {
-      filterSubcategories.push(...params.subcategories);
-    } else if (params?.subcategory && params.subcategory !== "all") {
-      filterSubcategories.push(params.subcategory);
-    }
-
-    // Apply comprehensive filtering and sorting engine
-    const filterState: Partial<ProductFilterState> = {
-      categories: filterCategories,
-      ...(filterSubcategories.length > 0 ? { subcategories: filterSubcategories } : {}),
-      ...(params?.search !== undefined ? { search: params.search } : {}),
-      ...(params?.isFlashDeal || params?.onlyDeals ? { onlyDeals: true } : {}),
-      ...(params?.inStockOnly !== undefined ? { inStockOnly: params.inStockOnly } : {}),
-      ...(params?.minPrice !== undefined ? { minPrice: params.minPrice } : {}),
-      ...(params?.maxPrice !== undefined ? { maxPrice: params.maxPrice } : {}),
-      ...(params?.minRating !== undefined ? { minRating: params.minRating } : {}),
-      ...(params?.minDiscount !== undefined ? { minDiscount: params.minDiscount } : {}),
-      ...(params?.packSizes !== undefined ? { packSizes: params.packSizes } : {}),
-      ...(params?.methods !== undefined ? { methods: params.methods } : {}),
-      ...(params?.sort !== undefined ? { sort: params.sort } : {}),
-    };
-
-    return filterAndSortProducts(items, filterState);
+    return filterAndSortProducts(items, this.buildFilterState(params));
   }
 
   /**
    * Retrieves a single product by identifier.
    */
   public async getProductById(id: string): Promise<Product | null> {
+    const cachedHit = this.getCachedProductByIdSnapshot(id);
+    if (cachedHit) {
+      return cachedHit;
+    }
+
     if (this.mode === "production-readonly") {
+      if (this.cachedProductionCataloguePromise) {
+        const result = await this.loadProductionCatalogue();
+        const fromCatalog = result.products.find((item) => item.id === id);
+        if (fromCatalog) {
+          return fromCatalog;
+        }
+      }
       try {
         const product = await fetchProductionProductById(id, { optIn: true });
+        this.cachedProductsById.set(id, { product, fetchedAt: Date.now() });
         return product;
       } catch (err: any) {
         if (err.message?.includes("404") || err.message?.includes("not found")) {
@@ -254,13 +330,26 @@ export class CatalogDataSource {
   }
 
   private loadProductionCatalogue(): Promise<ProductionCatalogueResult> {
+    if (this.cachedProductionCatalogueResult && isFreshCacheTimestamp(this.cachedProductsAt)) {
+      return Promise.resolve(this.cachedProductionCatalogueResult);
+    }
     if (!this.cachedProductionCataloguePromise) {
-      this.cachedProductionCataloguePromise = fetchFullProductionCatalogue({ optIn: true }).catch(
-        (error) => {
+      this.cachedProductionCataloguePromise = fetchFullProductionCatalogue({ optIn: true })
+        .then((result) => {
+          const now = Date.now();
+          this.cachedProductionCatalogueResult = result;
+          this.cachedProducts = result.products;
+          this.cachedProductsAt = now;
+          if (result.categoryResult?.categories && result.categoryResult.categories.length > 0) {
+            this.cachedCategories = result.categoryResult.categories;
+            this.cachedCategoriesAt = now;
+          }
+          return result;
+        })
+        .catch((error) => {
           this.cachedProductionCataloguePromise = null;
           throw error;
-        },
-      );
+        });
     }
     return this.cachedProductionCataloguePromise;
   }
@@ -272,7 +361,7 @@ export class CatalogDataSource {
    * Supports in-memory caching to avoid duplicate queries across components.
    */
   public async getCategories(forceRefresh = false): Promise<Category[]> {
-    if (!forceRefresh && this.cachedCategories) {
+    if (!forceRefresh && this.cachedCategories && isFreshCacheTimestamp(this.cachedCategoriesAt)) {
       return this.cachedCategories;
     }
     if (!forceRefresh && this.pendingCategoriesPromise) {
@@ -297,6 +386,7 @@ export class CatalogDataSource {
           categories = await apiClient.get<Category[]>("/categories");
         }
         this.cachedCategories = categories;
+        this.cachedCategoriesAt = Date.now();
         return categories;
       } finally {
         this.pendingCategoriesPromise = null;

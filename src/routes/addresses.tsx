@@ -14,7 +14,7 @@ import type { Address } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
-import { LocationPinPicker } from "../components/location/LocationPinPicker";
+import { LazyLocationPinPicker } from "../components/location/LazyLocationPinPicker";
 import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 
@@ -268,23 +268,6 @@ export function AddressesPage() {
     }
   };
 
-  // Loading & Session Restoration View
-  if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-9 h-9 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            Loading saved addresses...
-          </p>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
-  }
-
   if (!user && !loading && !authLoading && !isResolvingIdentity) {
     return (
       <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -357,10 +340,19 @@ export function AddressesPage() {
           </div>
 
           {/* Addresses Grid */}
-          {loading ? (
-            <div className="py-16 text-center">
-              <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-              <p className="text-xs text-on-surface-variant">Loading saved addresses...</p>
+          {loading || ((authLoading || isResolvingIdentity) && !user) ? (
+            <div data-testid="addresses-grid-skeleton" className="grid grid-cols-1 gap-4 sm:grid-cols-2 animate-pulse">
+              {[...Array(2)].map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-44 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-5 shadow-xs space-y-3"
+                >
+                  <div className="h-4 w-24 rounded bg-surface-container-low" />
+                  <div className="h-4 w-40 rounded bg-surface-container-low" />
+                  <div className="h-3 w-full rounded bg-surface-container-low" />
+                  <div className="h-3 w-2/3 rounded bg-surface-container-low" />
+                </div>
+              ))}
             </div>
           ) : addressesError ? (
             <div className="bg-surface-container-lowest rounded-3xl p-8 sm:p-12 text-center max-w-md mx-auto border border-red-200 my-12 shadow-sm">
@@ -509,7 +501,7 @@ export function AddressesPage() {
               </button>
             </div>
 
-            <LocationPinPicker
+            <LazyLocationPinPicker
               position={lat !== 0 || lng !== 0 ? { lat, lng } : null}
               onChange={(position) => {
                 setLat(position.lat);

@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createFileRoute, useSearch, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
-import { ProductImageZoomModal } from "../components/product/ProductImageZoomModal";
+import { SmartImage } from "../components/ui/SmartImage";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { productService } from "../services/productService";
 import type { Product } from "../types";
@@ -16,6 +16,12 @@ import { useWishlist } from "../context/WishlistContext";
 import { useLanguage } from "../context/LanguageContext";
 import { toast } from "sonner";
 import { referralAttribution } from "../services/referralAttribution";
+
+const LazyProductImageZoomModal = lazy(() =>
+  import("../components/product/ProductImageZoomModal").then((mod) => ({
+    default: mod.ProductImageZoomModal,
+  }))
+);
 
 export const Route = createFileRoute("/product")({
   validateSearch: (
@@ -36,6 +42,21 @@ export const Route = createFileRoute("/product")({
   component: ProductDetailsPage,
 });
 
+function buildProductRecommendations(item: Product | null, all: Product[]) {
+  if (!item) {
+    return { similar: [] as Product[], complementary: [] as Product[], other: [] as Product[] };
+  }
+  const similar = getSimilarProducts(item, all, { limit: 6 });
+  const similarIds = similar.map((p) => p.id);
+  const complementary = getComplementaryProducts(item, all, {
+    limit: 4,
+    excludeIds: similarIds,
+  });
+  const excludedIds = new Set([item.id, ...similarIds, ...complementary.map((p) => p.id)]);
+  const other = all.filter((candidate) => !excludedIds.has(candidate.id)).slice(0, 12);
+  return { similar, complementary, other };
+}
+
 export function ProductDetailsPage() {
   const searchParams = useSearch({ from: "/product" });
   const productId = searchParams.id || "prod_groundnut_oil";
@@ -49,11 +70,27 @@ export function ProductDetailsPage() {
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
 
-  const [product, setProduct] = useState<Product | null>(null);
-  const [similarProducts, setSimilarProducts] = useState<Product[]>([]);
-  const [complementaryProducts, setComplementaryProducts] = useState<Product[]>([]);
-  const [otherProducts, setOtherProducts] = useState<Product[]>([]);
-  const [selectedOptIndex, setSelectedOptIndex] = useState(0);
+  const initialProduct = productService.getCachedProductByIdSnapshot?.(productId) ?? null;
+  const initialAllProducts = productService.getCachedProductsSnapshot?.() ?? null;
+  const initialRecommendations = buildProductRecommendations(
+    initialProduct,
+    initialAllProducts ?? [],
+  );
+
+  const [product, setProduct] = useState<Product | null>(() => initialProduct);
+  const [similarProducts, setSimilarProducts] = useState<Product[]>(
+    () => initialRecommendations.similar,
+  );
+  const [complementaryProducts, setComplementaryProducts] = useState<Product[]>(
+    () => initialRecommendations.complementary,
+  );
+  const [otherProducts, setOtherProducts] = useState<Product[]>(
+    () => initialRecommendations.other,
+  );
+  const [selectedOptIndex, setSelectedOptIndex] = useState(() => {
+    const sorted = initialProduct ? sortProductOptions(initialProduct.options) : [];
+    return sorted[0]?.originalIndex ?? 0;
+  });
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
@@ -62,34 +99,51 @@ export function ProductDetailsPage() {
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<"specs" | "reviews">("specs");
   const [isSpecsOpen, setIsSpecsOpen] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialProduct);
   const [error, setError] = useState<string | null>(null);
 
   const loadProduct = async () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
-    setLoading(true);
-    setError(null);
-    setImageError(false);
-    try {
-      const item = await productService.getProductById(productId);
-      setProduct(item);
-      const sorted = item ? sortProductOptions(item.options) : [];
+    const cachedItem = productService.getCachedProductByIdSnapshot?.(productId) ?? null;
+    const cachedAll = productService.getCachedProductsSnapshot?.() ?? null;
+    if (cachedItem) {
+      const sorted = sortProductOptions(cachedItem.options);
+      setProduct(cachedItem);
       setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
       setActiveImageIndex(0);
       setQuantity(1);
+      setError(null);
+      setImageError(false);
+      setLoading(false);
+      if (cachedAll) {
+        const recs = buildProductRecommendations(cachedItem, cachedAll);
+        setSimilarProducts(recs.similar);
+        setComplementaryProducts(recs.complementary);
+        setOtherProducts(recs.other);
+        return;
+      }
+    } else {
+      setLoading(true);
+    }
+
+    setError(null);
+    setImageError(false);
+    try {
+      const item = cachedItem ?? (await productService.getProductById(productId));
+      setProduct(item);
+      if (!cachedItem) {
+        const sorted = item ? sortProductOptions(item.options) : [];
+        setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
+        setActiveImageIndex(0);
+        setQuantity(1);
+      }
 
       if (item) {
-        const all = await productService.getProducts();
-        const similar = getSimilarProducts(item, all, { limit: 6 });
-        const similarIds = similar.map((p) => p.id);
-        const complementary = getComplementaryProducts(item, all, {
-          limit: 4,
-          excludeIds: similarIds,
-        });
-        const excludedIds = new Set([item.id, ...similarIds, ...complementary.map((p) => p.id)]);
-        setSimilarProducts(similar);
-        setComplementaryProducts(complementary);
-        setOtherProducts(all.filter((candidate) => !excludedIds.has(candidate.id)).slice(0, 12));
+        const all = cachedAll ?? (await productService.getProducts());
+        const recs = buildProductRecommendations(item, all);
+        setSimilarProducts(recs.similar);
+        setComplementaryProducts(recs.complementary);
+        setOtherProducts(recs.other);
       } else {
         setSimilarProducts([]);
         setComplementaryProducts([]);
@@ -97,7 +151,9 @@ export function ProductDetailsPage() {
       }
     } catch (err: any) {
       console.error("Failed to load product details:", err);
-      setError(err?.message || "Failed to load product details. Please check your connection.");
+      if (!cachedItem) {
+        setError(err?.message || "Failed to load product details. Please check your connection.");
+      }
     } finally {
       setLoading(false);
     }
@@ -339,9 +395,11 @@ export function ProductDetailsPage() {
                   }}
                 >
                   {activeImage && !imageError ? (
-                    <img
+                    <SmartImage
                       src={activeImage}
                       alt={product.name}
+                      priority="high"
+                      wrapperClassName="w-full h-full flex items-center justify-center pointer-events-none"
                       className="w-full h-full object-contain transition-transform duration-300 ease-out drop-shadow-md select-none pointer-events-none lg:w-[96%] lg:h-[96%]"
                       onError={() => setImageError(true)}
                     />
@@ -786,7 +844,7 @@ export function ProductDetailsPage() {
 
         {/* Section 1: Similar Products (Traditional Alternatives) */}
         {similarProducts.length > 0 && (
-          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-4 mt-0">
+          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop py-4 mt-0">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-4">
               <div className="flex flex-col">
                 <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
@@ -821,7 +879,7 @@ export function ProductDetailsPage() {
 
         {/* Section 2: Frequently Bundled / Complete Your Traditional Kitchen Basket */}
         {complementaryProducts.length > 0 && (
-          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-space-2xl border-t border-outline-variant/15">
+          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop py-space-2xl border-t border-outline-variant/15">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-space-lg">
               <div className="flex flex-col">
                 <span className="font-label-badge uppercase tracking-wider text-secondary font-bold text-xs">
@@ -850,7 +908,7 @@ export function ProductDetailsPage() {
         
 
         {otherProducts.length > 0 && (
-          <section className="max-w-[1320px] w-full mx-auto px-margin-desktop py-6 sm:py-8">
+          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop py-6 sm:py-8">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 className="min-w-0 text-xl sm:text-2xl font-extrabold text-on-surface tracking-tight">
                 Other Products
@@ -884,17 +942,21 @@ export function ProductDetailsPage() {
 
       </main>
 
-      <ProductImageZoomModal
-        isOpen={isImageZoomOpen && Boolean(activeImage) && !imageError}
-        images={images}
-        activeIndex={activeImageIndex}
-        productName={product.name}
-        onChangeIndex={(nextIndex) => {
-          setActiveImageIndex(nextIndex);
-          setImageError(false);
-        }}
-        onClose={() => setIsImageZoomOpen(false)}
-      />
+      {isImageZoomOpen && Boolean(activeImage) && !imageError && (
+        <Suspense fallback={null}>
+          <LazyProductImageZoomModal
+            isOpen
+            images={images}
+            activeIndex={activeImageIndex}
+            productName={product.name}
+            onChangeIndex={(nextIndex) => {
+              setActiveImageIndex(nextIndex);
+              setImageError(false);
+            }}
+            onClose={() => setIsImageZoomOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <StoreFooter />
       <BottomNav />

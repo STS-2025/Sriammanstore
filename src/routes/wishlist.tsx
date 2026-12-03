@@ -8,6 +8,7 @@ import { OrderProductImage } from "../components/product/OrderProductImage";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
+import { SmartImage } from "../components/ui/SmartImage";
 import { productService } from "../services/productService";
 import type { Wishlist, WishlistProduct, Product } from "../types";
 import { useAuth } from "../context/AuthContext";
@@ -369,11 +370,24 @@ export function WishlistPage() {
     return (
       <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
         <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-9 h-9 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            Loading your wishlist...
-          </p>
+        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] px-margin-desktop pb-16 pt-24">
+          <div className="mb-6">
+            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
+              Wishlist &amp; Curated Collections
+            </h1>
+            <p className="mt-1 text-xs text-on-surface-variant">Loading your wishlist…</p>
+          </div>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 animate-pulse">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <div
+                key={idx}
+                className="h-64 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 space-y-3"
+              >
+                <div className="aspect-square rounded-2xl bg-surface-container-low" />
+                <div className="h-3.5 w-3/4 rounded bg-surface-container-low" />
+              </div>
+            ))}
+          </div>
         </main>
         <StoreFooter />
         <BottomNav />
@@ -571,9 +585,16 @@ export function WishlistPage() {
 
           {/* Saved Items Product Grid */}
           {isLoading ? (
-            <div className="py-16 text-center">
-              <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-              <p className="text-xs text-on-surface-variant">Loading your saved items...</p>
+            <div className="space-y-4 py-4">
+              <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                <span>Loading your saved items...</span>
+              </div>
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 animate-pulse">
+                {Array.from({ length: 4 }, (_, index) => (
+                  <div key={index} className="h-64 rounded-2xl border border-outline-variant/15 bg-surface-container-low" />
+                ))}
+              </div>
             </div>
           ) : wishlistError ? (
             <div className="bg-surface-container-lowest rounded-3xl p-8 sm:p-12 text-center max-w-md mx-auto border border-red-200 my-12 shadow-sm">
@@ -824,7 +845,7 @@ export function WishlistPage() {
               </div>
 
               {/* 4 Recommendations Product Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+              <div className="deferred-section grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
                 {recommendations.map((prod) => {
                   const opt = prod.options[0];
                   const wish = isWishlisted(prod.id);
@@ -838,10 +859,10 @@ export function WishlistPage() {
                       <div>
                         {/* Image + Wishlist Heart Toggle */}
                         <div className="relative aspect-square rounded-2xl overflow-hidden mb-2 sm:mb-3 flex items-center justify-center p-1 sm:p-3.5 border border-outline-variant/10">
-                          <img
+                          <SmartImage
                             src={prod.imageUrl}
                             alt={prod.name}
-                            className="max-w-full max-h-full scale-105 object-contain hover:scale-110 transition-transform duration-300 drop-shadow-sm select-none sm:scale-100 sm:hover:scale-105"
+                            className="h-full w-full scale-105 object-contain hover:scale-110 transition-transform duration-300 drop-shadow-sm select-none sm:scale-100 sm:hover:scale-105"
                             loading="lazy"
                           />
                           <WishlistHeartButton

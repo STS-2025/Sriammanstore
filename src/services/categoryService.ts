@@ -91,26 +91,57 @@ function sortCategories(categories: Category[]): Category[] {
   });
 }
 
-export async function getHomepageCategories(): Promise<Category[]> {
-  try {
-    const categoriesRef = collection(db, "categories");
-    const categoriesQuery = query(categoriesRef, orderBy("displayOrder", "asc"));
-    const snapshot = await getDocs(categoriesQuery);
+const HOMEPAGE_CATEGORY_CACHE_TTL_MS = 5 * 60_000;
+let cachedHomepageCategories: Category[] | null = null;
+let cachedHomepageCategoriesAt = 0;
+let pendingHomepageCategoriesPromise: Promise<Category[]> | null = null;
 
-    const categories = snapshot.docs
-      .map((documentSnapshot) => {
-        const data = documentSnapshot.data() as Record<string, unknown>;
-        return normalizeCategoryDoc({
-          id: documentSnapshot.id,
-          ...data,
-        });
-      })
-      .filter((category) => category.isActive !== false)
-      .filter((category) => category.showOnHomepage !== false)
-      .filter((category) => Boolean(category.name));
-
-    return sortCategories(categories);
-  } catch {
-    return [];
+export function getCachedHomepageCategoriesSnapshot(): Category[] | null {
+  if (
+    !cachedHomepageCategories ||
+    Date.now() - cachedHomepageCategoriesAt >= HOMEPAGE_CATEGORY_CACHE_TTL_MS
+  ) {
+    return null;
   }
+  return cachedHomepageCategories;
+}
+
+export async function getHomepageCategories(forceRefresh = false): Promise<Category[]> {
+  if (!forceRefresh) {
+    const cached = getCachedHomepageCategoriesSnapshot();
+    if (cached) return cached;
+    if (pendingHomepageCategoriesPromise) return pendingHomepageCategoriesPromise;
+  }
+
+  pendingHomepageCategoriesPromise = (async () => {
+    try {
+      const categoriesRef = collection(db, "categories");
+      const categoriesQuery = query(categoriesRef, orderBy("displayOrder", "asc"));
+      const snapshot = await getDocs(categoriesQuery);
+
+      const categories = sortCategories(
+        snapshot.docs
+          .map((documentSnapshot) => {
+            const data = documentSnapshot.data() as Record<string, unknown>;
+            return normalizeCategoryDoc({
+              id: documentSnapshot.id,
+              ...data,
+            });
+          })
+          .filter((category) => category.isActive !== false)
+          .filter((category) => category.showOnHomepage !== false)
+          .filter((category) => Boolean(category.name)),
+      );
+
+      cachedHomepageCategories = categories;
+      cachedHomepageCategoriesAt = Date.now();
+      return categories;
+    } catch {
+      return cachedHomepageCategories ?? [];
+    } finally {
+      pendingHomepageCategoriesPromise = null;
+    }
+  })();
+
+  return pendingHomepageCategoriesPromise;
 }

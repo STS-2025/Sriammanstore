@@ -201,16 +201,31 @@ export function ReferPage() {
     }
   };
 
-  // Loading & Session Restoration View
+  // Shell-First Session Restoration View
   if ((authLoading || isResolvingIdentity) && !user) {
     return (
       <div className="bg-[#f8f9fc] font-body-md text-on-surface antialiased min-h-screen">
         <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-9 h-9 border-3 border-[#005F3F] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            Loading referral dashboard...
-          </p>
+        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] px-margin-desktop pb-16 pt-24">
+          <div className="mb-5">
+            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
+              Refer &amp; Earn Smart Coins
+            </h1>
+            <p className="mt-1 text-xs text-on-surface-variant">
+              Loading referral dashboard...
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3 animate-pulse">
+            {Array.from({ length: 3 }, (_, idx) => (
+              <div
+                key={idx}
+                className="h-28 rounded-3xl border border-outline-variant/15 bg-white p-5 space-y-3"
+              >
+                <div className="h-3 w-24 rounded bg-surface-container-low" />
+                <div className="h-6 w-20 rounded bg-surface-container-low" />
+              </div>
+            ))}
+          </div>
         </main>
         <StoreFooter />
         <BottomNav />
@@ -943,11 +958,16 @@ export function ReferPage() {
             {/* Activity Table Card */}
             <div className="overflow-hidden rounded-2xl border border-outline-variant/20 bg-white shadow-xs sm:rounded-3xl">
               {loading ? (
-                <div className="px-4 py-8 text-center sm:px-6 sm:py-14">
-                  <div className="w-10 h-10 rounded-full border-2 border-[#005F3F] border-t-transparent animate-spin mx-auto mb-3" />
-                  <p className="text-xs font-semibold text-on-surface-variant">
-                    Loading referral activity from server...
-                  </p>
+                <div className="space-y-3 p-4 sm:p-6">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#005F3F]/30 border-t-[#005F3F]" />
+                    <span>Loading referral activity from server...</span>
+                  </div>
+                  <div className="space-y-2.5 animate-pulse">
+                    {Array.from({ length: 3 }, (_, index) => (
+                      <div key={index} className="h-14 rounded-2xl bg-surface-container-low" />
+                    ))}
+                  </div>
                 </div>
               ) : filteredReferrals.length === 0 ? (
                 <div

@@ -6,6 +6,7 @@ import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { CheckoutProgressBar } from "../components/checkout/CheckoutProgressBar";
 import { OrderBillSummary } from "../components/checkout/OrderBillSummary";
+import { SmartImage } from "../components/ui/SmartImage";
 import { CartDiscountControls } from "../components/checkout/CartDiscountControls";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
@@ -633,34 +634,53 @@ export function CheckoutPage() {
     }
   };
 
+  const renderCheckoutLoadingShell = (statusLabel: string) => (
+    <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
+      <StoreHeader />
+      <main
+        data-testid="checkout-loading-skeleton"
+        className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] px-margin-desktop pb-16 pt-20"
+      >
+        <div className="py-space-md sm:py-space-xl space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="font-headline-lg text-2xl sm:text-3xl font-extrabold text-on-surface">
+              Checkout
+            </h1>
+            <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
+              <span
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary"
+              />
+              <span>{statusLabel}</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-pulse">
+            <div className="lg:col-span-8 space-y-4">
+              <div className="h-14 rounded-2xl bg-surface-container-low" />
+              <div className="h-40 rounded-3xl bg-surface-container-low" />
+              <div className="h-36 rounded-3xl bg-surface-container-low" />
+            </div>
+            <div className="lg:col-span-4">
+              <div className="h-72 rounded-3xl bg-surface-container-low" />
+            </div>
+          </div>
+        </div>
+      </main>
+      <StoreFooter />
+      <BottomNav />
+    </div>
+  );
+
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">
-            {authLoading || isResolvingIdentity ? "Checking your saved session…" : "Preparing checkout..."}
-          </p>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return renderCheckoutLoadingShell("Checking your saved session…");
   }
 
   if (user && isGuestCartSyncing) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] flex-col items-center justify-center px-margin-desktop pb-16 pt-20 text-center">
-          <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-xs text-on-surface-variant font-medium">Syncing your saved cart with your account…</p>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return renderCheckoutLoadingShell("Syncing your saved cart with your account…");
+  }
+
+  if (user && !guestCartSyncError && loading && !placedOrderId) {
+    return renderCheckoutLoadingShell("Preparing checkout…");
   }
 
   if (user && guestCartSyncError) {
@@ -955,7 +975,7 @@ export function CheckoutPage() {
                       {items.map((item) => (
                         <div key={item.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                           <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1.5">
-                            <img src={item.image} alt={item.name} className="h-full w-full object-contain" loading="lazy" />
+                            <SmartImage src={item.image} alt={item.name} className="h-full w-full object-contain" loading="lazy" />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="break-words text-xs font-bold text-on-surface">{item.name}</p>

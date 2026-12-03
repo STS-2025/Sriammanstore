@@ -43,7 +43,7 @@ export function ResetPasswordPage() {
   };
 
   if (authLoading || isResolvingIdentity) {
-    return <PageLoadingScreen label="Loading password reset…" />;
+    return <PageLoadingScreen label="Loading password reset…" variant="form" />;
   }
 
   return (
@@ -97,9 +97,12 @@ export function ResetPasswordPage() {
               <button
                 type="submit"
                 disabled={isSubmitting || !email.trim()}
-                className="w-full rounded-xl bg-primary py-3.5 text-sm font-bold text-white shadow-md transition-opacity hover:bg-primary-container disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-sm font-bold text-white shadow-md transition-opacity hover:bg-primary-container disabled:opacity-50"
               >
-                {isSubmitting ? "Sending reset link…" : "Send reset link"}
+                {isSubmitting && (
+                  <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-white/35 border-t-white" />
+                )}
+                <span>{isSubmitting ? "Sending reset link…" : "Send reset link"}</span>
               </button>
             </form>
           )}

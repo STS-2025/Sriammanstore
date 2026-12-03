@@ -3,7 +3,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
-import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 
@@ -69,8 +68,34 @@ export function AccountSettingsPage() {
     }
   };
 
-  if (isLoading || isResolvingIdentity) {
-    return <PageLoadingScreen label="Loading account settings…" variant="cards" />;
+  if ((isLoading || isResolvingIdentity) && !user) {
+    return (
+      <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
+        <StoreHeader />
+        <main className="min-h-[calc(100vh-80px)] px-4 pt-20 pb-24 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-3xl">
+            <section className="rounded-3xl border border-outline-variant/20 bg-white p-4 shadow-sm sm:p-7">
+              <h1 className="text-xl font-extrabold text-on-surface sm:text-2xl">
+                Settings &amp; Privacy
+              </h1>
+              <p className="mt-1 text-xs text-on-surface-variant sm:text-sm">
+                Manage your account communication preferences.
+              </p>
+              <div className="mt-5 space-y-3 animate-pulse">
+                {Array.from({ length: 3 }, (_, index) => (
+                  <div
+                    key={index}
+                    className="h-20 rounded-2xl border border-outline-variant/15 bg-surface-container-low/60"
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+        </main>
+        <StoreFooter />
+        <BottomNav />
+      </div>
+    );
   }
 
   if (!user) {

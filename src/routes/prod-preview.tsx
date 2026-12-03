@@ -4,6 +4,7 @@ import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { ProductCard } from "../components/product/ProductCard";
+import { SmartImage } from "../components/ui/SmartImage";
 import {
   APPROVED_PRODUCTION_PRODUCT_IDS,
   EXPECTED_PRODUCTION_PROJECT_ID,
@@ -300,12 +301,22 @@ function ProductionProductPreviewPage() {
 
           {/* Loading State */}
           {loading && (
-            <div className="py-20 flex flex-col items-center justify-center gap-4 text-center">
-              <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin"></div>
-              <p className="font-headline-sm text-sm font-semibold text-on-surface-variant">
-                Connecting to production Firestore (<code>{EXPECTED_PRODUCTION_PROJECT_ID}</code>)
-                and fetching allowlisted product documents...
-              </p>
+            <div className="space-y-6 py-6">
+              <div className="flex items-center gap-3 text-sm font-semibold text-on-surface-variant">
+                <div className="h-5 w-5 rounded-full border-2 border-primary/25 border-t-primary animate-spin" />
+                <p>
+                  Connecting to production Firestore (<code>{EXPECTED_PRODUCTION_PROJECT_ID}</code>)
+                  and fetching allowlisted product documents...
+                </p>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-pulse">
+                <div className="lg:col-span-5 aspect-square rounded-2xl bg-surface-container-low" />
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="h-8 w-2/3 rounded-xl bg-surface-container-low" />
+                  <div className="h-5 w-1/3 rounded-lg bg-surface-container-low" />
+                  <div className="h-32 rounded-2xl bg-surface-container-low" />
+                </div>
+              </div>
             </div>
           )}
 
@@ -968,9 +979,11 @@ function ProductInspectionSection({
           {/* Left Column: Image Showcase */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             <div className="aspect-square w-full rounded-2xl overflow-hidden bg-surface-container-low border border-outline-variant/15 flex items-center justify-center p-4">
-              <img
+              <SmartImage
                 src={mainImage}
                 alt={product.name}
+                priority="high"
+                wrapperClassName="w-full h-full"
                 className="w-full h-full object-contain"
               />
             </div>
@@ -989,9 +1002,10 @@ function ProductInspectionSection({
                         : "border-outline-variant/30 opacity-70 hover:opacity-100"
                     }`}
                   >
-                    <img
+                    <SmartImage
                       src={imgUrl}
                       alt={`Thumbnail ${idx + 1}`}
+                      wrapperClassName="w-full h-full"
                       className="w-full h-full object-contain"
                     />
                   </button>

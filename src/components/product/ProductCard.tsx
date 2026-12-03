@@ -13,6 +13,7 @@ import { CART_ADD_ANIMATION_EVENT, type CartAddAnimationDetail } from "../../hoo
 import { WishlistHeartButton } from "./WishlistHeartButton";
 import { ProductNameSlider } from "./ProductNameSlider";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
+import { SmartImage } from "../ui/SmartImage";
 import { toast } from "sonner";
 
 interface ProductCardProps {
@@ -21,6 +22,7 @@ interface ProductCardProps {
   readOnly?: boolean;
   compact?: boolean;
   compactAddToCart?: boolean;
+  priority?: "high" | "low";
 }
 
 const DEFAULT_PRODUCT_RATING = 4.5;
@@ -371,7 +373,7 @@ export function ProductCard({
           {product.imageUrl && !imageError ? (
             readOnly ? (
               <div className="absolute inset-0 flex items-center justify-center cursor-default sm:inset-3">
-                <img
+                <SmartImage
                   src={product.imageUrl}
                   alt={product.name}
                   className="h-full w-full object-contain object-center select-none"
@@ -386,7 +388,7 @@ export function ProductCard({
                 onClick={() => saveProductReturnTarget(product.id)}
                 className="absolute inset-0 flex items-center justify-center sm:inset-3"
               >
-                <img
+                <SmartImage
                   src={product.imageUrl}
                   alt={product.name}
                   className="h-full w-full object-contain object-center transition-transform duration-300 drop-shadow-sm select-none sm:group-hover:scale-[1.02]"

@@ -312,7 +312,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     fireEvent.click(screen.getByRole("button", { name: /Use pin pointed address for delivery/i }));
     expect(await screen.findByRole("dialog", { name: "Pin your delivery location" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Mark your area with a pin/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Pick Express Pin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pick Express Pin" }));
     fireEvent.click(screen.getByRole("button", { name: /Use this delivery point/i }));
 
     await waitFor(() => {
@@ -323,7 +323,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     // Pinning an Erode location (~43 km away) disables Express 60-Min while allowing Standard delivery
     fireEvent.click(screen.getByRole("button", { name: /Use pin pointed address for delivery/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Mark your area with a pin/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Pick Standard Pin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pick Standard Pin" }));
     fireEvent.click(screen.getByRole("button", { name: /Use this delivery point/i }));
 
     await waitFor(() => {
@@ -332,7 +332,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
       );
       expect(expressRadio).toBeDisabled();
     });
-  });
+  }, 15000);
 
   it("prompts guests to sign in for delivery address check and keeps Express 60-Min disabled until an address is selected", async () => {
     currentAuthUser = null;

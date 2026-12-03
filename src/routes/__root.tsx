@@ -18,6 +18,8 @@ import { CartProvider } from "../context/CartContext";
 import { WishlistProvider } from "../context/WishlistContext";
 import { NotificationProvider } from "../context/NotificationContext";
 import { LanguageProvider } from "../context/LanguageContext";
+import { BackgroundPageHost } from "../components/layout/BackgroundPageHost";
+import { RouteNavigationProgress } from "../components/layout/RouteNavigationProgress";
 import { Toaster } from "sonner";
 
 function NotFoundComponent() {
@@ -132,7 +134,10 @@ function RootComponent() {
           <WishlistProvider>
             <NotificationProvider>
               <LanguageProvider>
-                <Outlet />
+                <RouteNavigationProgress />
+                <BackgroundPageHost>
+                  <Outlet />
+                </BackgroundPageHost>
                 <Toaster position="top-center" richColors />
               </LanguageProvider>
             </NotificationProvider>

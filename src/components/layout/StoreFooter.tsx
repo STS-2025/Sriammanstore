@@ -10,7 +10,13 @@ export function StoreFooter() {
           <div className="flex flex-col items-center gap-3 text-center sm:gap-4 md:items-start md:text-left lg:col-span-2">
             <div className="flex items-center gap-2">
               <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-white font-black text-xl shadow-md">
-                <img src={logo} alt="Sriman Smart Store" className="h-full w-full rounded-xl object-contain" />
+                <img
+                  src={logo}
+                  alt="Sriman Smart Store"
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full rounded-xl object-contain"
+                />
               </div>
               <div>
                 <span className="font-headline-md text-headline-md font-bold text-primary block">

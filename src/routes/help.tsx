@@ -3,7 +3,6 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
-import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { supportService, type ReportedProblem, type ProductRequest } from "../services/supportService";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
@@ -150,10 +149,6 @@ export function HelpPage() {
       toast.error(err.message || "Failed to submit product request");
     }
   };
-
-  if ((authLoading || isResolvingIdentity) && !user) {
-    return <PageLoadingScreen label="Loading support center…" variant="cards" />;
-  }
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -335,9 +330,15 @@ export function HelpPage() {
 
               {/* Submitted Tickets */}
               {loading ? (
-                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm flex items-center gap-3 text-xs text-on-surface-variant">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-                  <span>Loading your support tickets…</span>
+                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm space-y-3">
+                  <div className="flex items-center gap-3 text-xs text-on-surface-variant">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                    <span>Loading your support tickets…</span>
+                  </div>
+                  <div className="animate-pulse space-y-2.5">
+                    <div className="h-14 rounded-2xl bg-surface-container-low" />
+                    <div className="h-14 rounded-2xl bg-surface-container-low" />
+                  </div>
                 </div>
               ) : myTickets.length > 0 && (
                 <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm">
@@ -435,9 +436,15 @@ export function HelpPage() {
 
               {/* Submitted Requests */}
               {loading ? (
-                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm flex items-center gap-3 text-xs text-on-surface-variant">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-                  <span>Loading your sourcing requests…</span>
+                <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm space-y-3">
+                  <div className="flex items-center gap-3 text-xs text-on-surface-variant">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+                    <span>Loading your sourcing requests…</span>
+                  </div>
+                  <div className="animate-pulse space-y-2.5">
+                    <div className="h-14 rounded-2xl bg-surface-container-low" />
+                    <div className="h-14 rounded-2xl bg-surface-container-low" />
+                  </div>
                 </div>
               ) : myRequests.length > 0 && (
                 <div className="bg-surface-container-lowest p-6 rounded-3xl border border-outline-variant/20 shadow-sm">
