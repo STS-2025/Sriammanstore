@@ -157,10 +157,11 @@ describe("Login & Authentication Service (Mock Mode)", () => {
       expect(loginSource).toContain('id="otp-container"');
       expect(loginSource).toMatch(/id="otp-container"[^>]*className="[^"]*grid-cols-6|className="[^"]*w-full max-w-md mx-auto grid grid-cols-6[^"]*box-border"[^>]*id="otp-container"/);
 
-      // Each OTP input must specify size={1}, maxLength={1}, onPaste, and w-full min-w-0 max-w-full box-border px-0 py-0 text-center
+      // Each OTP input must specify size={1}, omit maxLength={1} so mobile paste/autofill isn't truncated, and wire paste/beforeinput handlers
       expect(loginSource).toContain("size={1}");
-      expect(loginSource).toContain("maxLength={1}");
+      expect(loginSource).not.toContain("maxLength={1}");
       expect(loginSource).toContain("onPaste={(e) => handleDigitPaste(idx, e)}");
+      expect(loginSource).toContain("onBeforeInput={(e) => handleDigitBeforeInput(idx, e)}");
       expect(loginSource).toContain("w-full min-w-0 max-w-full");
       expect(loginSource).toMatch(/box-border[^\"]*px-0 py-0/);
       expect(loginSource).not.toMatch(/aspect-square[^>]*aria-label=\{`OTP Digit/);

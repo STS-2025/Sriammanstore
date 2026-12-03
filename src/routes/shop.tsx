@@ -13,6 +13,15 @@ import {
   getCatalogPriceBounds,
   formatPackSize,
 } from "../lib/filterUtils";
+import {
+  consumeProductReturnTarget,
+  peekProductReturnTarget,
+  registerRouteStateCapturer,
+  saveProductReturnTarget,
+  scrollToRestoredProduct,
+  type ProductReturnTarget,
+} from "../lib/productScrollRestoration";
+import { useMobileScrollHide } from "../hooks/useMobileScrollHide";
 
 export const Route = createFileRoute("/shop")({
   validateSearch: (
@@ -41,11 +50,19 @@ export const Route = createFileRoute("/shop")({
   component: ShopPage,
 });
 
-function ShopPage() {
+export function ShopPage() {
   const searchParams = useSearch({ from: "/shop" });
   const navigate = useNavigate();
   const { language, t } = useLanguage();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchFormRef = useRef<HTMLFormElement>(null);
+  const [isSearchResultsOpen, setIsSearchResultsOpen] = useState(false);
+
+  const initialReturnTarget = useMemo(() => peekProductReturnTarget(), []);
+  const restoredShopState = initialReturnTarget?.shopState;
+  const pendingRestoreTargetRef = useRef<ProductReturnTarget | null>(initialReturnTarget);
+  const hasRestoredShopStateRef = useRef(Boolean(restoredShopState));
+  const prevSearchParamsRef = useRef(searchParams);
 
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -71,32 +88,51 @@ function ShopPage() {
 
   // Category browsing, deals, search, and sorting state
   const [selectedCategories, setSelectedCategories] = useState<string[]>(
-    searchParams.category && searchParams.category !== "all"
-      ? [searchParams.category]
-      : []
+    restoredShopState?.selectedCategories ??
+      (searchParams.category && searchParams.category !== "all" ? [searchParams.category] : []),
   );
   const [selectedSubcategories, setSelectedSubcategories] = useState<string[]>(
-    searchParams.subCategory && searchParams.subCategory !== "all"
-      ? [searchParams.subCategory]
-      : []
+    restoredShopState?.selectedSubcategories ??
+      (searchParams.subCategory && searchParams.subCategory !== "all"
+        ? [searchParams.subCategory]
+        : []),
   );
   const [sortOption, setSortOption] = useState<
     "popular" | "rating" | "price_asc" | "price_desc" | "discount" | "newest" | "oldest"
-  >(searchParams.sort || "popular");
-  const [onlyDeals, setOnlyDeals] = useState<boolean>(!!searchParams.deals);
-  const [searchQuery, setSearchQuery] = useState<string>(searchParams.q || "");
-  const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
-  const [selectedPackSizes, setSelectedPackSizes] = useState<string[]>([]);
-  const [inStockOnly, setInStockOnly] = useState(false);
-  const [minRating, setMinRating] = useState(0);
-  const [minDiscount, setMinDiscount] = useState(0);
-  const [customPriceRange, setCustomPriceRange] = useState<{ min: number; max: number } | null>(null);
+  >(restoredShopState?.sortOption ?? searchParams.sort ?? "popular");
+  const [onlyDeals, setOnlyDeals] = useState<boolean>(
+    restoredShopState?.onlyDeals ?? !!searchParams.deals,
+  );
+  const [searchQuery, setSearchQuery] = useState<string>(
+    restoredShopState?.searchQuery ?? searchParams.q ?? "",
+  );
+  const [selectedBrands, setSelectedBrands] = useState<string[]>(
+    restoredShopState?.selectedBrands ?? [],
+  );
+  const [selectedPackSizes, setSelectedPackSizes] = useState<string[]>(
+    restoredShopState?.selectedPackSizes ?? [],
+  );
+  const [inStockOnly, setInStockOnly] = useState(restoredShopState?.inStockOnly ?? false);
+  const [minRating, setMinRating] = useState(restoredShopState?.minRating ?? 0);
+  const [minDiscount, setMinDiscount] = useState(restoredShopState?.minDiscount ?? 0);
+  const [customPriceRange, setCustomPriceRange] = useState<{ min: number; max: number } | null>(
+    restoredShopState?.customPriceRange ?? null,
+  );
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const mobileFiltersHistoryRef = useRef(false);
-  const [isMobileRailCollapsed, setIsMobileRailCollapsed] = useState(false);
-  const [activeRailItem, setActiveRailItem] = useState("all");
-  const [isAllItemsView, setIsAllItemsView] = useState(true);
-  const [isOfferZoneSelected, setIsOfferZoneSelected] = useState(false);
+  const isMobileScrollHidden = useMobileScrollHide({
+    resetKey: "/shop",
+    paused: mobileFiltersOpen,
+    mode: "top-end",
+  });
+  const [isMobileRailCollapsed, setIsMobileRailCollapsed] = useState(
+    restoredShopState?.isMobileRailCollapsed ?? false,
+  );
+  const [activeRailItem, setActiveRailItem] = useState(restoredShopState?.activeRailItem ?? "all");
+  const [isAllItemsView, setIsAllItemsView] = useState(restoredShopState?.isAllItemsView ?? true);
+  const [isOfferZoneSelected, setIsOfferZoneSelected] = useState(
+    restoredShopState?.isOfferZoneSelected ?? false,
+  );
   const productListRef = useRef<HTMLElement>(null);
   const mobileCategoryRailRef = useRef<HTMLElement>(null);
 
@@ -124,6 +160,19 @@ function ShopPage() {
 
   // Sync initial query params from TanStack router
   useEffect(() => {
+    if (
+      hasRestoredShopStateRef.current &&
+      prevSearchParamsRef.current.category === searchParams.category &&
+      prevSearchParamsRef.current.subCategory === searchParams.subCategory &&
+      prevSearchParamsRef.current.q === searchParams.q &&
+      prevSearchParamsRef.current.deals === searchParams.deals &&
+      prevSearchParamsRef.current.sort === searchParams.sort
+    ) {
+      return;
+    }
+    hasRestoredShopStateRef.current = false;
+    prevSearchParamsRef.current = searchParams;
+
     if (searchParams.category) {
       if (searchParams.category === "all") {
         setSelectedCategories([]);
@@ -142,6 +191,7 @@ function ShopPage() {
     }
     if (searchParams.q !== undefined) {
       setSearchQuery(searchParams.q || "");
+      setIsSearchResultsOpen(false);
     }
     if (searchParams.deals !== undefined) {
       setOnlyDeals(Boolean(searchParams.deals));
@@ -150,6 +200,71 @@ function ShopPage() {
       setSortOption(searchParams.sort);
     }
   }, [searchParams.category, searchParams.subCategory, searchParams.q, searchParams.deals, searchParams.sort]);
+
+  useEffect(() => {
+    return registerRouteStateCapturer("/shop", () => ({
+      containerScrollTop: productListRef.current?.scrollTop ?? 0,
+      shopState: {
+        selectedCategories,
+        selectedSubcategories,
+        sortOption,
+        onlyDeals,
+        searchQuery,
+        selectedBrands,
+        selectedPackSizes,
+        inStockOnly,
+        minRating,
+        minDiscount,
+        customPriceRange,
+        activeRailItem,
+        isAllItemsView,
+        isOfferZoneSelected,
+        isMobileRailCollapsed,
+      },
+    }));
+  }, [
+    selectedCategories,
+    selectedSubcategories,
+    sortOption,
+    onlyDeals,
+    searchQuery,
+    selectedBrands,
+    selectedPackSizes,
+    inStockOnly,
+    minRating,
+    minDiscount,
+    customPriceRange,
+    activeRailItem,
+    isAllItemsView,
+    isOfferZoneSelected,
+    isMobileRailCollapsed,
+  ]);
+
+  useEffect(() => {
+    if (loading) return;
+    const target = pendingRestoreTargetRef.current;
+    if (!target) return;
+
+    let outerFrameId = 0;
+    let innerFrameId = 0;
+    outerFrameId = window.requestAnimationFrame(() => {
+      innerFrameId = window.requestAnimationFrame(() => {
+        const activeTarget = pendingRestoreTargetRef.current;
+        if (!activeTarget) return;
+        pendingRestoreTargetRef.current = null;
+        consumeProductReturnTarget();
+        scrollToRestoredProduct(activeTarget, {
+          container: productListRef.current,
+          behavior: "smooth",
+        });
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(outerFrameId);
+      window.cancelAnimationFrame(innerFrameId);
+    };
+  }, [loading, allProducts.length]);
 
   // Load products & categories from active data source
   const loadCatalog = useCallback(async () => {
@@ -753,35 +868,73 @@ function ShopPage() {
     </div>
   );
 
+  useEffect(() => {
+    if (!isSearchResultsOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (searchFormRef.current && !searchFormRef.current.contains(event.target as Node)) {
+        setIsSearchResultsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [isSearchResultsOpen]);
+
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       <StoreHeader />
 
-      <main className="w-full pt-20 pb-28 bg-surface min-h-[calc(100vh-80px)] md:pb-0">
-        <div className="max-w-[1320px] pl-2 mx-auto px-margin-desktop py-space-md">
+      <main
+        data-testid="shop-main-content"
+        className={`w-full bg-surface transition-[padding] duration-300 h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] overflow-hidden md:h-auto md:min-h-[calc(100vh-80px)] md:overflow-visible md:pt-20 md:pb-0 ${
+          isMobileScrollHidden ? "pt-[env(safe-area-inset-top)]" : "pt-20"
+        }`}
+      >
+        <div className="max-w-[1320px] pl-2 mx-auto px-margin-desktop py-space-md h-full flex flex-col md:block">
           <form
+            ref={searchFormRef}
             onSubmit={(event) => {
               event.preventDefault();
+              setIsSearchResultsOpen(false);
+              searchInputRef.current?.blur();
               void navigate({
                 to: "/shop",
                 search: (previous) => ({ ...previous, q: searchQuery.trim() || undefined }),
               });
             }}
-            className="relative z-30 mb-4 flex items-center gap-1 rounded-full bg-surface-container-low px-2 py-1 ring-1 ring-outline-variant/30 md:hidden"
+            className="relative z-30 mb-3 shrink-0 flex items-center gap-1 rounded-full bg-surface-container-low px-2 py-1 ring-1 ring-outline-variant/30 md:hidden"
           >
             <input
               id="shop-product-search-input"
               ref={searchInputRef}
               type="search"
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
+              onFocus={() => {
+                if (searchQuery.trim()) setIsSearchResultsOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setIsSearchResultsOpen(false);
+                  searchInputRef.current?.blur();
+                }
+              }}
+              onChange={(event) => {
+                const nextValue = event.target.value;
+                setSearchQuery(nextValue);
+                setIsSearchResultsOpen(Boolean(nextValue.trim()));
+              }}
               placeholder="Search products..."
               aria-label="Search products"
               aria-controls="shop-product-search-results"
-              aria-expanded={Boolean(searchQuery.trim())}
+              aria-expanded={Boolean(isSearchResultsOpen && searchQuery.trim())}
               className="min-w-0 flex-1 bg-transparent px-1 py-1.5 text-sm text-on-surface placeholder:text-outline focus:outline-none"
             />
-            <VoiceSearchButton language={language} onTranscript={setSearchQuery} />
+            <VoiceSearchButton
+              language={language}
+              onTranscript={(transcript) => {
+                setSearchQuery(transcript);
+                setIsSearchResultsOpen(Boolean(transcript.trim()));
+              }}
+            />
             <button
               type="submit"
               aria-label="Search the shop"
@@ -789,7 +942,7 @@ function ShopPage() {
             >
               <span className="material-symbols-outlined text-[18px]">search</span>
             </button>
-            {searchQuery.trim() && (
+            {isSearchResultsOpen && searchQuery.trim() && (
               <div
                 id="shop-product-search-results"
                 role="listbox"
@@ -802,6 +955,10 @@ function ShopPage() {
                       key={product.id}
                       to="/product"
                       search={{ id: product.id } as any}
+                      onClick={() => {
+                        setIsSearchResultsOpen(false);
+                        saveProductReturnTarget(product.id);
+                      }}
                       role="option"
                       aria-selected="false"
                       className="flex items-center gap-3 rounded-xl p-2 text-left hover:bg-surface-container-low"
@@ -887,7 +1044,7 @@ function ShopPage() {
           </header>
 
           {/* Category navigation and products scroll independently on mobile. */}
-          <div className={`grid h-[calc(100dvh-280px)] min-h-[280px] items-stretch gap-2 overflow-hidden md:h-auto md:min-h-0 md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
+          <div className={`grid min-h-0 flex-1 items-stretch gap-2 overflow-hidden md:h-auto md:min-h-0 md:flex-none md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
             {isMobileRailCollapsed && (
               <button
                 type="button"
@@ -904,12 +1061,12 @@ function ShopPage() {
                 data-shop-rail-item="offers"
                 aria-pressed={activeRailItem === "offers"}
                 onClick={handleSelectOfferZone}
-                className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-tertiary-container text-on-tertiary-container sm:h-12 sm:w-12 md:h-14 md:w-14">
                   <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">local_offer</span>
                 </span>
-                <span className="line-clamp-2 text-[8px] font-bold leading-tight sm:text-[9px] md:text-[11px]">Offer Zone</span>
+                <span className="line-clamp-2 text-[10px] font-bold leading-tight sm:text-[9px] md:text-[11px]">Offer Zone</span>
                 <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{offerProductCount}</span>
               </button>
               <button
@@ -917,12 +1074,12 @@ function ShopPage() {
                 data-shop-rail-item="all"
                 aria-pressed={activeRailItem === "all"}
                 onClick={handleSelectAllItems}
-                className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "all" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "all" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-container-low text-primary sm:h-12 sm:w-12 md:h-14 md:w-14">
                   <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">apps</span>
                 </span>
-                <span className="line-clamp-2 text-[8px] font-bold leading-tight sm:text-[9px] md:text-[11px]">All items</span>
+                <span className="line-clamp-2 text-[10px] font-bold leading-tight sm:text-[9px] md:text-[11px]">All items</span>
                 <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{allProducts.length}</span>
               </button>
               {railCategories.map((category) => {
@@ -934,7 +1091,7 @@ function ShopPage() {
                     data-shop-rail-item={category.slug}
                     aria-pressed={isActive}
                     onClick={() => handleSelectRailCategory(category.slug)}
-                    className={`flex h-[72px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                    className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
                     <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
                       <img
@@ -948,7 +1105,7 @@ function ShopPage() {
                         }}
                       />
                     </span>
-                    <span className="line-clamp-2 max-w-full text-[9px] font-semibold leading-tight sm:text-[10px] md:text-[11px]">{t(category.name, category.tamilName)}</span>
+                    <span className="line-clamp-2 max-w-full text-[10px] font-semibold leading-tight sm:text-[10px] md:text-[11px]">{t(category.name, category.tamilName)}</span>
                     <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{category.count}</span>
                   </button>
                 );
@@ -1106,7 +1263,9 @@ function ShopPage() {
           </div>
         </div>
 
-        <div className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-14 items-center gap-3 border-t border-outline-variant/20 bg-surface-container-lowest px-4 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] md:hidden">
+        <div
+          className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-14 items-center gap-3 border-t border-outline-variant/20 bg-surface-container-lowest px-4 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] md:hidden transition-all duration-300"
+        >
           <label className="flex min-w-0 flex-1 items-center gap-2">
             <span className="text-xs font-bold text-on-surface">Sort</span>
             <select

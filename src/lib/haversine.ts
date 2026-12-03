@@ -196,4 +196,134 @@ export function validateDeliveryServiceability(
   };
 }
 
+export interface ExpressDeliveryEligibilityResult {
+  eligible: boolean;
+  distanceKm: number;
+  expressRadiusKm: number;
+  reason?: string;
+}
+
+const LOCAL_EXPRESS_PINCODES = new Set(["638452", "638453", "638454", "638476"]);
+
+/**
+ * Evaluates whether an address qualifies for Express 60-Min delivery.
+ * Express requires the address to be within overall store serviceability and within
+ * the store's local express radius (default 6 km) or local hub town (Gobichettipalayam).
+ */
+export function validateExpressDeliveryEligibility(
+  address:
+    | {
+        lat?: number;
+        lng?: number;
+        city?: string;
+        district?: string;
+        street?: string;
+        landmark?: string;
+        state?: string;
+        pincode?: string;
+      }
+    | null
+    | undefined,
+  options: {
+    maxRadiusKm?: number;
+    expressRadiusKm?: number;
+    storeLat?: number;
+    storeLng?: number;
+    storeName?: string;
+    storeAddress?: string;
+    serviceAreaDistrict?: string;
+    serviceAreaState?: string;
+    deliveryZones?: string[];
+  } = {}
+): ExpressDeliveryEligibilityResult {
+  const serviceRadiusKm = options.maxRadiusKm ?? STORE_COORDINATES.deliveryRadiusKm;
+  const expressRadiusKm = Math.min(
+    serviceRadiusKm,
+    options.expressRadiusKm ?? STORE_COORDINATES.maxRadiusKm
+  );
+  const storeName = options.storeName ?? STORE_COORDINATES.storeName;
+
+  if (!address) {
+    return {
+      eligible: false,
+      distanceKm: 0,
+      expressRadiusKm,
+      reason: "Select a delivery address above to check Express 60-Min availability",
+    };
+  }
+
+  const serviceability = validateDeliveryServiceability(address, options);
+  if (!serviceability.eligible) {
+    return {
+      eligible: false,
+      distanceKm: serviceability.distanceKm,
+      expressRadiusKm,
+      reason: serviceability.reason || "Express 60-Min is unavailable outside our delivery area",
+    };
+  }
+
+  if (
+    typeof address.lat === "number" &&
+    typeof address.lng === "number" &&
+    (address.lat !== 0 || address.lng !== 0)
+  ) {
+    const distanceKm = serviceability.distanceKm;
+    if (distanceKm > expressRadiusKm) {
+      return {
+        eligible: false,
+        distanceKm,
+        expressRadiusKm,
+        reason: `Express available within ${expressRadiusKm} km (${distanceKm} km away) · Standard delivery available`,
+      };
+    }
+    return {
+      eligible: true,
+      distanceKm,
+      expressRadiusKm,
+    };
+  }
+
+  const deliveryZones = options.deliveryZones?.filter(Boolean) ?? [];
+  if (deliveryZones.length > 0) {
+    return {
+      eligible: true,
+      distanceKm: 0,
+      expressRadiusKm,
+    };
+  }
+
+  const pincode = (address.pincode || "").trim();
+  const normalizedText = [
+    address.city,
+    address.street,
+    address.landmark,
+    address.district,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const isLocalHubTown =
+    LOCAL_EXPRESS_PINCODES.has(pincode) ||
+    normalizedText.includes("gobichettipalayam") ||
+    normalizedText.includes("kasipalayam") ||
+    /\bgobi\b/.test(normalizedText);
+
+  if (isLocalHubTown) {
+    return {
+      eligible: true,
+      distanceKm: 0,
+      expressRadiusKm,
+    };
+  }
+
+  return {
+    eligible: false,
+    distanceKm: 0,
+    expressRadiusKm,
+    reason: `Express available within ${expressRadiusKm} km of ${storeName} · Standard delivery available`,
+  };
+}
+
+
 

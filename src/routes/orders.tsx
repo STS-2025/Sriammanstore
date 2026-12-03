@@ -650,7 +650,7 @@ function InfoRow({ label, value, strong = false }: { label: string; value: strin
 }
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-lg rounded-3xl bg-white p-5 shadow-2xl sm:p-6"><header className="mb-5 flex items-center justify-between gap-3"><h2 className="text-lg font-extrabold text-on-surface">{title}</h2><button type="button" onClick={onClose} aria-label="Close" className="rounded-lg px-2 py-1 text-xl text-on-surface-variant hover:bg-surface-container">×</button></header>{children}</section></div>;
+  return <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"><section role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6"><header className="mb-5 flex items-center justify-between gap-3"><h2 className="text-lg font-extrabold text-on-surface">{title}</h2><button type="button" onClick={onClose} aria-label="Close" className="rounded-lg px-2 py-1 text-xl text-on-surface-variant hover:bg-surface-container">×</button></header>{children}</section></div>;
 }
 
 function DialogActions({ onClose, busy, submitLabel }: { onClose: () => void; busy: boolean; submitLabel: string }) {

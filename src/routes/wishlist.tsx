@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
@@ -6,6 +7,7 @@ import { StoreFooter } from "../components/layout/StoreFooter";
 import { OrderProductImage } from "../components/product/OrderProductImage";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
+import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { productService } from "../services/productService";
 import type { Wishlist, WishlistProduct, Product } from "../types";
 import { useAuth } from "../context/AuthContext";
@@ -736,45 +738,50 @@ export function WishlistPage() {
                     {wishlists.length > 0 && (
                       <div className="relative">
                         {movingItemId === item.id ? (
-                          <div
-                            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
-                            onClick={() => setMovingItemId(null)}
-                          >
-                            <div
-                              role="dialog"
-                              aria-modal="true"
-                              aria-label={`Move ${item.name} to a collection`}
-                              onClick={(event) => event.stopPropagation()}
-                              className="w-full max-w-sm rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-2xl"
-                            >
-                              <div className="mb-3 flex items-center justify-between">
-                                <h3 className="text-sm font-bold text-on-surface">Move to Collection</h3>
-                                <button type="button" aria-label="Close" onClick={() => setMovingItemId(null)} className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container">
-                                  <span className="material-symbols-outlined text-[18px]">close</span>
-                                </button>
-                              </div>
-                              <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
-                                {wishlists.map((wl) => (
-                                  <button
-                                    key={wl.id}
-                                    type="button"
-                                    onClick={() => handleMoveProduct(item.id, wl.id)}
-                                    className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-on-surface hover:bg-surface-container-low"
-                                  >
-                                    <span className="material-symbols-outlined text-[17px] text-primary">folder</span>
-                                    <span className="truncate">{wl.title}</span>
-                                  </button>
-                                ))}
-                              </div>
-                              <button
-                                type="button"
+                          typeof document !== "undefined" ? (
+                            createPortal(
+                              <div
+                                className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4"
                                 onClick={() => setMovingItemId(null)}
-                                className="mt-3 w-full rounded-xl bg-surface-container px-3 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest"
                               >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
+                                <div
+                                  role="dialog"
+                                  aria-modal="true"
+                                  aria-label={`Move ${item.name} to a collection`}
+                                  onClick={(event) => event.stopPropagation()}
+                                  className="w-full max-w-sm rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-2xl"
+                                >
+                                  <div className="mb-3 flex items-center justify-between">
+                                    <h3 className="text-sm font-bold text-on-surface">Move to Collection</h3>
+                                    <button type="button" aria-label="Close" onClick={() => setMovingItemId(null)} className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container">
+                                      <span className="material-symbols-outlined text-[18px]">close</span>
+                                    </button>
+                                  </div>
+                                  <ScrollableListContainer className="flex max-h-64 flex-col gap-1">
+                                    {wishlists.map((wl) => (
+                                      <button
+                                        key={wl.id}
+                                        type="button"
+                                        onClick={() => handleMoveProduct(item.id, wl.id)}
+                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-on-surface hover:bg-surface-container-low"
+                                      >
+                                        <span className="material-symbols-outlined text-[17px] text-primary">folder</span>
+                                        <span className="truncate">{wl.title}</span>
+                                      </button>
+                                    ))}
+                                  </ScrollableListContainer>
+                                  <button
+                                    type="button"
+                                    onClick={() => setMovingItemId(null)}
+                                    className="mt-3 w-full rounded-xl bg-surface-container px-3 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>,
+                              document.body
+                            )
+                          ) : null
                         ) : (
                           <button
                             type="button"
@@ -942,7 +949,7 @@ export function WishlistPage() {
 
       {/* Create Collection Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
             <h3 className="text-lg font-bold text-on-surface mb-4">
               Create Wishlist Collection
@@ -1002,7 +1009,7 @@ export function WishlistPage() {
 
       {/* Rename Collection Modal */}
       {showRenameModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
             <h3 className="text-lg font-bold text-on-surface mb-4">
               Rename Collection
@@ -1057,7 +1064,7 @@ export function WishlistPage() {
 
       {/* Delete Collection Confirmation Modal */}
       {showDeleteModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
             <h3 className="text-lg font-bold text-on-surface mb-4">
               Confirm Deletion

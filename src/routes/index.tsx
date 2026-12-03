@@ -10,6 +10,14 @@ import { productService } from "../services/productService";
 import type { Announcement, Banner, Product, Category } from "../types";
 import { useLanguage } from "../context/LanguageContext";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
+import {
+  consumeProductReturnTarget,
+  peekProductReturnTarget,
+  registerRouteStateCapturer,
+  saveProductReturnTarget,
+  scrollToRestoredProduct,
+  type ProductReturnTarget,
+} from "../lib/productScrollRestoration";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -29,10 +37,16 @@ const INITIAL_CATEGORY_COUNT = 10;
 const BANNER_INTERVAL_MS = 6000;
 const BANNER_DATA_REFRESH_MS = 15_000;
 
-function HomePage() {
+export function HomePage() {
   const { language, t } = useLanguage();
   const navigate = useNavigate();
+  const initialReturnTarget = useMemo(() => peekProductReturnTarget(), []);
+  const pendingRestoreTargetRef = useRef<ProductReturnTarget | null>(initialReturnTarget);
+  const restoredTargetRef = useRef<ProductReturnTarget | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isSearchResultsOpen, setIsSearchResultsOpen] = useState(false);
+  const homeSearchContainerRef = useRef<HTMLDivElement>(null);
+  const homeSearchInputRef = useRef<HTMLInputElement>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -40,8 +54,51 @@ function HomePage() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [showAllCategories, setShowAllCategories] = useState(
+    initialReturnTarget?.homeState?.showAllCategories ?? false,
+  );
   const categoryScroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return registerRouteStateCapturer("/", () => ({
+      homeState: { showAllCategories },
+    }));
+  }, [showAllCategories]);
+
+  useEffect(() => {
+    if (loading) return;
+    const target = pendingRestoreTargetRef.current;
+    if (!target) return;
+
+    let outerFrameId = 0;
+    let innerFrameId = 0;
+    outerFrameId = window.requestAnimationFrame(() => {
+      innerFrameId = window.requestAnimationFrame(() => {
+        const activeTarget = pendingRestoreTargetRef.current;
+        if (!activeTarget) return;
+        pendingRestoreTargetRef.current = null;
+        consumeProductReturnTarget();
+        restoredTargetRef.current = activeTarget;
+        scrollToRestoredProduct(activeTarget, { behavior: "smooth" });
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(outerFrameId);
+      window.cancelAnimationFrame(innerFrameId);
+    };
+  }, [loading, products.length]);
+
+  useEffect(() => {
+    if (loading || bannersLoading || banners.length > 0) return;
+    const target = restoredTargetRef.current;
+    if (!target) return;
+    restoredTargetRef.current = null;
+    const frameId = window.requestAnimationFrame(() => {
+      scrollToRestoredProduct(target, { behavior: "auto" });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [loading, bannersLoading, banners.length]);
   useEffect(() => {
     let cancelled = false;
     async function loadHomeData() {
@@ -134,28 +191,64 @@ function HomePage() {
     event.preventDefault();
     const query = searchQuery.trim();
     if (!query) return;
+    setIsSearchResultsOpen(false);
+    homeSearchInputRef.current?.blur();
     navigate({ to: "/shop", search: { q: query } as any });
   };
+
+  useEffect(() => {
+    if (!isSearchResultsOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        homeSearchContainerRef.current &&
+        !homeSearchContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsSearchResultsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [isSearchResultsOpen]);
 
   return (
     <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
       <StoreHeader />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
-          <div className="relative z-30 mx-4 mb-3 lg:hidden">
+          <div ref={homeSearchContainerRef} className="relative z-30 mx-4 mb-3 lg:hidden">
             <form onSubmit={handleSearch} className="flex items-center gap-1 rounded-full bg-surface-container-low px-2 py-1 ring-1 ring-outline-variant/30">
               <input
+                ref={homeSearchInputRef}
                 id="home-product-search-input"
                 type="search"
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onFocus={() => {
+                  if (searchQuery.trim()) setIsSearchResultsOpen(true);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setIsSearchResultsOpen(false);
+                    homeSearchInputRef.current?.blur();
+                  }
+                }}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setSearchQuery(nextValue);
+                  setIsSearchResultsOpen(Boolean(nextValue.trim()));
+                }}
                 placeholder="Search products..."
                 aria-label="Search products"
                 aria-controls="home-product-search-results"
-                aria-expanded={Boolean(searchQuery.trim())}
+                aria-expanded={Boolean(isSearchResultsOpen && searchQuery.trim())}
                 className="min-w-0 flex-1 bg-transparent px-1 py-1.5 text-sm text-on-surface placeholder:text-outline focus:outline-none"
               />
-              <VoiceSearchButton language={language} onTranscript={setSearchQuery} />
+              <VoiceSearchButton
+                language={language}
+                onTranscript={(transcript) => {
+                  setSearchQuery(transcript);
+                  setIsSearchResultsOpen(Boolean(transcript.trim()));
+                }}
+              />
               <button
                 type="submit"
                 aria-label="Submit search"
@@ -165,7 +258,7 @@ function HomePage() {
                 <span className="material-symbols-outlined text-[18px]">search</span>
               </button>
             </form>
-            {searchQuery.trim() && (
+            {isSearchResultsOpen && searchQuery.trim() && (
               <div
                 id="home-product-search-results"
                 role="listbox"
@@ -178,6 +271,10 @@ function HomePage() {
                       key={product.id}
                       to="/product"
                       search={{ id: product.id } as any}
+                      onClick={() => {
+                        setIsSearchResultsOpen(false);
+                        saveProductReturnTarget(product.id);
+                      }}
                       role="option"
                       aria-selected="false"
                       className="flex items-center gap-3 rounded-xl p-2 text-left hover:bg-surface-container-low"
@@ -222,7 +319,7 @@ function HomePage() {
           </div>
           <OffersScroller announcements={announcements} />
           <PromotionalBannerCarousel banners={banners} loading={bannersLoading} />
-          <div className="mx-auto mt-7 flex w-full max-w-[1440px] flex-col gap-7 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">
+          <div className="mx-auto mt-7 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">
             <section
               aria-label="Store benefits"
               className="-mx-4 overflow-hidden px-4 sm:mx-0 sm:overflow-visible sm:px-0"
@@ -801,7 +898,7 @@ function ProductCategorySection({
       <div
         ref={scroller}
         onScroll={updateArrows}
-        className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none"
+        className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 scrollbar-none"
         style={{ overscrollBehaviorX: "contain" }}
       >
         {products.map((product) => (

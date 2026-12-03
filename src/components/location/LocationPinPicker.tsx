@@ -3,6 +3,7 @@ import type * as Leaflet from "leaflet";
 import { toast } from "sonner";
 import { STORE_COORDINATES } from "../../lib/haversine";
 import { reverseGeocodeCoordinates, type ResolvedPostalAddress } from "../../services/reverseGeocodingService";
+import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import {
   loadGoogleMapsApi,
   searchNearbyGooglePlaces,
@@ -397,7 +398,7 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
             ) : nearbyPlacesState === "idle" ? (
               <p className="mt-1 text-on-surface-variant">Tap or drag the pin on the map to search nearby places.</p>
             ) : nearbyPlaces.length ? (
-              <ul className="mt-1 max-h-28 space-y-1 overflow-y-auto">
+              <ScrollableListContainer as="ul" wrapperClassName="mt-1" className="max-h-28 space-y-1">
                 {nearbyPlaces.map((place, index) => {
                   const placeType = place.types?.find((type) => type !== "point_of_interest" && type !== "establishment");
                   const category = placeType === "hindu_temple" || placeType === "church" || placeType === "mosque"
@@ -421,7 +422,7 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
                     </li>
                   );
                 })}
-              </ul>
+              </ScrollableListContainer>
             ) : (
               <p className="mt-1 text-on-surface-variant">No nearby places were found in Google Maps.</p>
             )}

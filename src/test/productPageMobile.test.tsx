@@ -87,10 +87,12 @@ const sampleMultiPackProduct: Product = {
   isActive: true,
 };
 
+let mockProduct: Product = sampleMultiPackProduct;
+
 vi.mock("../services/productService", () => ({
   productService: {
-    getProductById: vi.fn(async () => sampleMultiPackProduct),
-    getProducts: vi.fn(async () => [sampleMultiPackProduct]),
+    getProductById: vi.fn(async () => mockProduct),
+    getProducts: vi.fn(async () => [mockProduct]),
   },
 }));
 
@@ -177,6 +179,7 @@ describe("ProductDetailsPage mobile layout, description toggle, pack order & Bot
     mockPathname = "/product";
     mockSearch = { id: "prod-multi-pack" };
     mockCartCount = 3;
+    mockProduct = sampleMultiPackProduct;
     vi.clearAllMocks();
   });
 
@@ -234,5 +237,45 @@ describe("ProductDetailsPage mobile layout, description toggle, pack order & Bot
       "h-[calc((100dvh-8.75rem)/2)]",
     );
     expect(screen.queryByRole("link", { name: /View Cart/i })).not.toBeInTheDocument();
+  });
+
+  it("shows Nutrition Facts when productType is Veg or Non-Veg", async () => {
+    mockProduct = { ...sampleMultiPackProduct, productType: "veg" };
+    const { rerender } = render(<ProductDetailsPage />);
+
+    const vegAccordion = await screen.findByRole("button", {
+      name: /Product Specifications & Nutrition/i,
+    });
+    expect(vegAccordion).toBeInTheDocument();
+    fireEvent.click(vegAccordion);
+    expect(screen.getByText("Nutrition Facts")).toBeInTheDocument();
+
+    mockProduct = { ...sampleMultiPackProduct, id: "prod-non-veg", productType: "non-veg" };
+    mockSearch = { id: "prod-non-veg" };
+    rerender(<ProductDetailsPage />);
+
+    const nonVegAccordion = await screen.findByRole("button", {
+      name: /Product Specifications & Nutrition/i,
+    });
+    expect(nonVegAccordion).toBeInTheDocument();
+    expect(screen.getByText("Nutrition Facts")).toBeInTheDocument();
+  });
+
+  it("hides Nutrition Facts when productType is not Veg or Non-Veg", async () => {
+    const { productType: _omitted, ...withoutProductType } = sampleMultiPackProduct;
+    mockProduct = withoutProductType;
+    render(<ProductDetailsPage />);
+
+    const specsAccordion = await screen.findByRole("button", {
+      name: /Product Specifications/i,
+    });
+    expect(specsAccordion).toBeInTheDocument();
+    expect(specsAccordion).not.toHaveTextContent(/Nutrition/i);
+    expect(
+      screen.queryByRole("button", { name: /Product Specifications & Nutrition/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(specsAccordion);
+    expect(screen.queryByText("Nutrition Facts")).not.toBeInTheDocument();
+    expect(screen.getByText("Product Details")).toBeInTheDocument();
   });
 });

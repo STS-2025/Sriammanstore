@@ -76,14 +76,14 @@ export function CheckoutProgressBar({
     },
     {
       id: 2 as const,
-      title: "2. Review Cart & Delivery",
-      subtitle: cartItemCount > 0 ? `${cartItemCount} items · ${selectedAddressText || "Choose delivery"}` : "Review cart and delivery",
-      icon: "local_shipping",
+      title: "2. Confirm Details",
+      subtitle: selectedAddressText || "Confirm address, delivery & items",
+      icon: "fact_check",
     },
     {
       id: 3 as const,
-      title: "3. Confirm & Pay",
-      subtitle: "Confirm details and payment",
+      title: "3. Payment",
+      subtitle: "Choose payment method",
       icon: "payments",
     },
   ];
@@ -173,7 +173,7 @@ export function CheckoutProgressBar({
                   >
                     {hideCartStep ? (
                       <>
-                        <span className="sm:hidden">{combinedCheckout ? (step.id === 1 ? "Cart" : step.id === 2 ? "Review & Delivery" : "Confirm & Pay") : step.id === 2 ? "Address" : step.id === 3 ? "Confirm" : "Payment"}</span>
+                        <span className="sm:hidden">{combinedCheckout ? (step.id === 1 ? "Cart & Address" : step.id === 2 ? "Review & Confirm" : "Payment") : step.id === 2 ? "Address" : step.id === 3 ? "Confirm" : "Payment"}</span>
                         <span className="hidden sm:inline">{step.title}</span>
                       </>
                     ) : step.title}

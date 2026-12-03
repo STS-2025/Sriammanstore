@@ -3,7 +3,9 @@ import type { Address } from "../types";
 import {
   isWithinDeliveryGeofence,
   validateDeliveryServiceability,
+  validateExpressDeliveryEligibility,
   type DeliveryServiceabilityResult,
+  type ExpressDeliveryEligibilityResult,
 } from "../lib/haversine";
 import { authManager } from "./authAdapter";
 import { productionAddressReader } from "./productionAddressReader";
@@ -117,5 +119,38 @@ export const addressService = {
     if (config?.deliveryZones !== undefined) options.deliveryZones = config.deliveryZones;
 
     return validateDeliveryServiceability(address, options);
+  },
+
+  /**
+   * Evaluates whether an address qualifies for Express 60-Min delivery.
+   */
+  validateExpressDeliveryEligibility(
+    address:
+      | Address
+      | {
+          lat?: number;
+          lng?: number;
+          city?: string;
+          district?: string;
+          street?: string;
+          landmark?: string;
+          state?: string;
+          pincode?: string;
+        }
+      | null
+      | undefined,
+    config?: Partial<StoreDeliverySettings>
+  ): ExpressDeliveryEligibilityResult {
+    const options: Parameters<typeof validateExpressDeliveryEligibility>[1] = {};
+    if (config?.deliveryRadiusKm !== undefined) options.maxRadiusKm = config.deliveryRadiusKm;
+    if (config?.storeCoordinates?.lat !== undefined) options.storeLat = config.storeCoordinates.lat;
+    if (config?.storeCoordinates?.lng !== undefined) options.storeLng = config.storeCoordinates.lng;
+    if (config?.storeName !== undefined) options.storeName = config.storeName;
+    if (config?.storeAddress !== undefined) options.storeAddress = config.storeAddress;
+    if (config?.serviceAreaDistrict !== undefined) options.serviceAreaDistrict = config.serviceAreaDistrict;
+    if (config?.serviceAreaState !== undefined) options.serviceAreaState = config.serviceAreaState;
+    if (config?.deliveryZones !== undefined) options.deliveryZones = config.deliveryZones;
+
+    return validateExpressDeliveryEligibility(address, options);
   },
 };

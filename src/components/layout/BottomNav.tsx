@@ -2,14 +2,36 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useRef } from "react";
 import { useCart } from "../../context/CartContext";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
+import {
+  OPEN_MOBILE_SEARCH_EVENT,
+  shouldEnableMobileScrollHide,
+  showMobileScrollChrome,
+  useMobileScrollHide,
+  useMobileScrolledPastTop,
+} from "../../hooks/useMobileScrollHide";
+import { useMobileViewCartOverlay } from "../../hooks/useMobileViewCartOverlay";
 
 export function BottomNav() {
   const { cartCount, cartSubtotal } = useCart();
   const mobileCartTargetRef = useRef<HTMLSpanElement>(null);
+  const viewCartBarRef = useRef<HTMLAnchorElement>(null);
   const showMobileCartAdded = useCartFlyAnimation(mobileCartTargetRef, "mobile");
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
   const navigate = useNavigate();
+  const isMobileScrolledPastTop = useMobileScrolledPastTop();
+  const isMobileScrollHidden = useMobileScrollHide({
+    resetKey: currentPath,
+    enabled: currentPath !== "/shop" && shouldEnableMobileScrollHide(currentPath),
+  });
+  const isOverlaySuppressed = currentPath.includes("/cart") || currentPath.includes("/checkout");
+  const { isOverlayVisible, isCollapsingIntoCart } = useMobileViewCartOverlay({
+    cartCount,
+    isNavHidden: isMobileScrollHidden,
+    isSuppressed: isOverlaySuppressed,
+    barRef: viewCartBarRef,
+    cartIconRef: mobileCartTargetRef,
+  });
 
   const isActive = (path: string) => {
     if (path === "/" && currentPath === "/") return true;
@@ -18,39 +40,55 @@ export function BottomNav() {
   };
 
   const handleSearchClick = () => {
-    if (currentPath === "/shop") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      window.setTimeout(() => {
-        const searchInput = document.getElementById("shop-product-search-input");
-        if (searchInput instanceof HTMLInputElement) {
-          searchInput.focus({ preventScroll: true });
-        }
-      }, 250);
-      return;
-    }
+    showMobileScrollChrome();
 
-    if (currentPath !== "/") {
-      void navigate({ to: "/shop", search: { focusSearch: true } as any });
-      return;
-    }
+    const inlineInputId =
+      currentPath === "/"
+        ? "home-product-search-input"
+        : currentPath === "/shop"
+          ? "shop-product-search-input"
+          : null;
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    window.setTimeout(() => {
-      const searchInput = document.getElementById("home-product-search-input");
-      if (searchInput instanceof HTMLInputElement) {
-        searchInput.focus({ preventScroll: true });
+    if (inlineInputId && !isMobileScrolledPastTop) {
+      const inlineInput = document.getElementById(inlineInputId);
+      if (inlineInput instanceof HTMLInputElement) {
+        inlineInput.focus({ preventScroll: true });
+        return;
       }
-    }, 250);
+    }
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(OPEN_MOBILE_SEARCH_EVENT));
+    }
   };
 
   return (
     <>
-      {/* Floating cart teaser pill if cart has items and not currently on cart/checkout */}
-      {cartCount > 0 && !currentPath.includes("/cart") && !currentPath.includes("/checkout") && (
-        <div className={`fixed ${currentPath === "/shop" ? "bottom-[calc(7rem+env(safe-area-inset-bottom))]" : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))]"} left-0 right-0 z-40 px-4 md:hidden`}>
+      {/* Floating cart teaser pill if cart has active overlay items and not currently on cart/checkout */}
+      {isOverlayVisible && (
+        <div
+          className={`fixed ${
+            currentPath === "/shop"
+              ? isMobileScrollHidden
+                ? "bottom-[calc(3.75rem+env(safe-area-inset-bottom))]"
+                : "bottom-[calc(7rem+env(safe-area-inset-bottom))]"
+              : isMobileScrollHidden
+                ? "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]"
+                : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))]"
+          } left-0 right-0 z-40 px-4 md:hidden transition-all duration-300 ${
+            isCollapsingIntoCart ? "pointer-events-none" : ""
+          }`}
+        >
           <Link
+            ref={viewCartBarRef}
             to="/cart"
-            className="flex items-center justify-between bg-primary text-on-primary px-4 py-3 rounded-2xl shadow-xl animate-fade-in"
+            data-testid="mobile-view-cart-bar"
+            data-collapsing={isCollapsingIntoCart ? "true" : "false"}
+            className={`flex items-center justify-between bg-primary text-on-primary px-4 py-3 rounded-2xl shadow-xl transition-all duration-500 origin-bottom-right ${
+              isCollapsingIntoCart
+                ? "scale-50 translate-y-6 rounded-full opacity-0"
+                : "animate-fade-in"
+            }`}
           >
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-[20px]">shopping_bag</span>
@@ -68,7 +106,13 @@ export function BottomNav() {
       )}
 
       {/* 5-Tab & Mobile Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 bg-surface-container-lowest border-t border-outline-variant/20 px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+      <nav
+        className={`fixed bottom-0 left-0 right-0 z-50 bg-surface-container-lowest border-t border-outline-variant/20 px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-all duration-300 ${
+          isMobileScrollHidden
+            ? "translate-y-full opacity-0 pointer-events-none"
+            : "translate-y-0 opacity-100"
+        }`}
+      >
         <div className="grid grid-cols-5 items-center">
           <Link
             to="/"

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../context/CartContext";
@@ -18,7 +19,15 @@ import {
   type ResolvedPostalAddress,
 } from "../../services/reverseGeocodingService";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
+import {
+  OPEN_MOBILE_SEARCH_EVENT,
+  shouldEnableMobileScrollHide,
+  showMobileScrollChrome,
+  useMobileScrollHide,
+  useMobileScrolledPastTop,
+} from "../../hooks/useMobileScrollHide";
 import { VoiceSearchButton } from "../search/VoiceSearchButton";
+import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import type { LocationCoordinates } from "../location/LocationPinPicker";
 import type { Address, Category } from "../../types";
 import { ChevronDown, MapPin, X } from "lucide-react";
@@ -52,9 +61,13 @@ export function StoreHeader() {
   const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
   const [isHeaderCompact, setIsHeaderCompact] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [isMobileSearchFocused, setIsMobileSearchFocused] = useState(false);
+  const [mobileSearchFocusTick, setMobileSearchFocusTick] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownButtonRef = useRef<HTMLButtonElement>(null);
   const desktopCartTargetRef = useRef<HTMLDivElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const locationRequestIdRef = useRef(0);
   const liveAddressLookupTimerRef = useRef<number | null>(null);
   const isLiveAddressLookupRunningRef = useRef(false);
@@ -66,6 +79,20 @@ export function StoreHeader() {
   const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
   const isSearchEnabledPage = currentPath === "/" || currentPath === "/shop";
   const showBackButton = currentPath !== "/";
+  const isMobileScrolledPastTop = useMobileScrolledPastTop();
+  const showMobileHeaderSearch =
+    (currentPath === "/" && isMobileScrolledPastTop) || isMobileSearchOpen;
+  const isMobileScrollHidden = useMobileScrollHide({
+    resetKey: currentPath,
+    enabled: shouldEnableMobileScrollHide(currentPath),
+    paused: isAddressPickerOpen || isMobileSearchFocused,
+    mode:
+      currentPath === "/"
+        ? "scroll-up"
+        : currentPath === "/shop"
+          ? "top-end"
+          : "idle",
+  });
 
   const handleBack = () => {
     if (typeof window === "undefined") return;
@@ -437,11 +464,38 @@ export function StoreHeader() {
     e.preventDefault();
     const query = searchQuery.trim();
     if (!query) return;
+    setIsMobileSearchOpen(false);
+    setIsMobileSearchFocused(false);
+    mobileSearchInputRef.current?.blur();
     navigate({
       to: "/shop",
       search: { q: query, category: selectedCategory !== "all" ? selectedCategory : undefined },
     } as any);
   };
+
+  useEffect(() => {
+    setIsMobileSearchOpen(false);
+    setIsMobileSearchFocused(false);
+  }, [currentPath]);
+
+  useEffect(() => {
+    if (mobileSearchFocusTick > 0) {
+      mobileSearchInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [mobileSearchFocusTick]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpenMobileSearch = () => {
+      showMobileScrollChrome();
+      setIsMobileSearchOpen(true);
+      setMobileSearchFocusTick((tick) => tick + 1);
+    };
+    window.addEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
+    return () => {
+      window.removeEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
+    };
+  }, []);
 
   const getLocalAreaName = (address: Address | null) => {
     if (!address) return "Add delivery address";
@@ -459,11 +513,17 @@ export function StoreHeader() {
   }, [isSearchEnabledPage]);
 
   return (
-    <header className={`fixed top-0 left-0 w-full z-50 bg-surface-container-lowest/95 backdrop-blur-md shadow-[0_10px_25px_-5px_rgba(11,122,83,0.06),0_4px_6px_-2px_rgba(15,23,42,0.02)] transition-all duration-300`}>
+    <header
+      className={`fixed top-0 left-0 w-full z-50 bg-surface-container-lowest/95 backdrop-blur-md shadow-[0_10px_25px_-5px_rgba(11,122,83,0.06),0_4px_6px_-2px_rgba(15,23,42,0.02)] transition-all duration-300 ${
+        isMobileScrollHidden
+          ? "-translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
+          : "translate-y-0 opacity-100"
+      }`}
+    >
       {/* Main Navigation Bar */}
-      <div className={`w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${isHeaderCompact ? "h-14" : "h-19"}`}>
+      <div className={`w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${isHeaderCompact ? "h-19 md:h-14" : "h-19"}`}>
         {/* Brand & Location */}
-        <div className={`${isHeaderCompact ? "hidden" : "relative flex"} min-w-0 -translate-y-1 items-center gap-2 sm:gap-space-sm`}>
+        <div className={`${isHeaderCompact ? "relative flex md:hidden" : "relative flex"} min-w-0 -translate-y-1 items-center gap-2 sm:gap-space-sm`}>
           {showBackButton && (
             <button
               type="button"
@@ -486,10 +546,10 @@ export function StoreHeader() {
           </Link>
 
           <div className="flex h-10 min-w-0 flex-col items-start justify-center">
-            <span className="truncate font-headline-md text-[13px] tracking-tight text-primary font-bold sm:text-[15px]">
+            <span className="truncate font-headline-md text-[15px] tracking-tight text-primary font-bold sm:text-[15px]">
               Srimanstore.in
             </span>
-            <span className="truncate max-w-full font-body-sm text-[10px] font-semibold leading-tight text-on-surface sm:text-[11px]">
+            <span className="truncate max-w-full font-body-sm text-[13px] font-semibold leading-tight text-on-surface sm:text-[11px]">
               {isLoading ? "Restoring..." : user?.name || "Guest"}
             </span>
           </div>
@@ -499,7 +559,7 @@ export function StoreHeader() {
             onClick={() => setIsAddressPickerOpen(true)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
-            className="absolute left-0 top-10.75 flex w-55 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[12px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
+            className="absolute left-0 top-10.75 flex w-55 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
           >
             <MapPin className="w-3 h-2.5 text-green-700"/>
             <span className="min-w-0 flex-1 truncate whitespace-nowrap">
@@ -511,7 +571,7 @@ export function StoreHeader() {
 
         {/* Global Search Bar */}
         {isSearchEnabledPage && (
-        <form onSubmit={handleSearch} className={`${isHeaderCompact ? "flex" : "hidden lg:flex"} flex-1 min-w-0 max-w-2xl mx-0 sm:mx-3`}>
+        <form onSubmit={handleSearch} className={`${isHeaderCompact ? "hidden md:flex" : "hidden lg:flex"} flex-1 min-w-0 max-w-2xl mx-0 sm:mx-3`}>
           <div className="flex items-center bg-surface-container-lowest rounded-full p-1 pl-space-md shadow-[0_2px_10px_-2px_rgba(15,23,42,0.08)] ring-1 ring-outline-variant/30 focus-within:ring-2 focus-within:ring-primary transition-all">
             <input
               type="text"
@@ -534,7 +594,7 @@ export function StoreHeader() {
         )}
 
         {/* Right Actions & Navigation */}
-        <div className={`${isHeaderCompact ? "hidden" : "flex"} items-center gap-0 sm:gap-space-md shrink-0`}>
+        <div className={`${isHeaderCompact ? "flex md:hidden" : "flex"} items-center gap-0 sm:gap-space-md shrink-0`}>
           {/* Notifications Bell */}
           <Link
             to="/notifications"
@@ -602,22 +662,79 @@ export function StoreHeader() {
         </div>
       </div>
 
-      {isAddressPickerOpen && (
+      {showMobileHeaderSearch && (
         <div
-          className="fixed inset-0 z-100 flex items-start justify-center bg-black/45 px-4 pt-24 sm:pt-32"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsAddressPickerOpen(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setIsAddressPickerOpen(false);
-          }}
+          data-testid="mobile-header-search-row"
+          className="border-t border-outline-variant/15 px-3 py-2 md:hidden"
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="address-picker-title"
-            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface-container-lowest text-on-surface shadow-2xl"
+          <form
+            onSubmit={handleSearch}
+            className="flex items-center gap-1 rounded-full bg-surface-container-low px-2 py-1 ring-1 ring-outline-variant/30 focus-within:ring-2 focus-within:ring-primary"
           >
+            <input
+              ref={mobileSearchInputRef}
+              id="store-header-mobile-search-input"
+              type="search"
+              value={searchQuery}
+              onFocus={() => setIsMobileSearchFocused(true)}
+              onBlur={() => setIsMobileSearchFocused(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setIsMobileSearchOpen(false);
+                  setIsMobileSearchFocused(false);
+                  mobileSearchInputRef.current?.blur();
+                }
+              }}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search products..."
+              aria-label="Search products"
+              className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-sm text-on-surface placeholder:text-outline focus:outline-none"
+            />
+            <VoiceSearchButton language={language} onTranscript={setSearchQuery} />
+            <button
+              type="submit"
+              aria-label="Submit search"
+              disabled={!searchQuery.trim()}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <span className="material-symbols-outlined text-[18px]">search</span>
+            </button>
+            {isMobileSearchOpen && (
+              <button
+                type="button"
+                aria-label="Close mobile search"
+                onClick={() => {
+                  setIsMobileSearchOpen(false);
+                  setIsMobileSearchFocused(false);
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </form>
+        </div>
+      )}
+
+      {isAddressPickerOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-testid="address-picker-backdrop"
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setIsAddressPickerOpen(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setIsAddressPickerOpen(false);
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="address-picker-title"
+              className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface-container-lowest text-on-surface shadow-2xl"
+            >
             <div className="bg-surface-container-low px-5 py-4 sm:px-6">
               <div className="mb-4 flex items-center justify-between">
                 <h2 id="address-picker-title" className="text-lg font-bold">
@@ -718,7 +835,10 @@ export function StoreHeader() {
               )}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <ScrollableListContainer
+              wrapperClassName="min-h-0 flex-1 flex flex-col"
+              className="min-h-0 flex-1"
+            >
               {filteredAddresses.length > 0 ? (
                 filteredAddresses.map((address) => (
                   <button
@@ -759,7 +879,7 @@ export function StoreHeader() {
                     : "You have no saved addresses yet."}
                 </p>
               )}
-            </div>
+            </ScrollableListContainer>
 
             <div className="border-t border-outline-variant/15 px-5 py-3 sm:px-6">
               <Link
@@ -771,8 +891,9 @@ export function StoreHeader() {
               </Link>
             </div>
           </section>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </header>
   );
 }

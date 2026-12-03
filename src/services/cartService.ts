@@ -95,9 +95,20 @@ export const cartService = {
     const snapshot = readGuestCartSnapshot();
     if (!snapshot.length) return [];
 
+    const snapshotFingerprint = guestCartFingerprint(snapshot);
     const refreshed = await this.refreshCartItemDetails(snapshot, isVIP);
-    writeGuestCartSnapshot(refreshed);
-    return refreshed;
+    const latestSnapshot = readGuestCartSnapshot();
+    if (guestCartFingerprint(latestSnapshot) === snapshotFingerprint) {
+      writeGuestCartSnapshot(refreshed);
+      return refreshed;
+    }
+
+    // Preserve concurrent guest cart mutations written while product details were loading.
+    const refreshedByKey = new Map(refreshed.map((item) => [cartItemKey(item), item]));
+    return latestSnapshot.map((item) => {
+      const updated = refreshedByKey.get(cartItemKey(item));
+      return updated ? { ...updated, quantity: item.quantity } : item;
+    });
   },
 
   async refreshCartItemDetails(items: CartItem[], isVIP = false): Promise<CartItem[]> {

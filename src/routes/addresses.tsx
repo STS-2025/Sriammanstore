@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
 import { LocationPinPicker } from "../components/location/LocationPinPicker";
 import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
+import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 
 export const Route = createFileRoute("/addresses")({
   validateSearch: (
@@ -492,8 +493,9 @@ export function AddressesPage() {
 
       {/* Add New Address Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-outline-variant/20 bg-surface-container-lowest shadow-2xl">
+            <ScrollableListContainer className="max-h-[90vh] p-6">
             <div className="flex items-center justify-between mb-4">
               <h4 className="font-headline-lg text-base font-bold text-on-surface">
                 {editingAddress ? "Edit Delivery Address" : "Add New Delivery Location"}
@@ -650,6 +652,7 @@ export function AddressesPage() {
                 </button>
               </div>
             </form>
+            </ScrollableListContainer>
           </div>
         </div>
       )}

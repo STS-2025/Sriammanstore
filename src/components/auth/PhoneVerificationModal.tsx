@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Loader2, AlertCircle, CheckCircle2, ShieldCheck, RefreshCw, X, ArrowLeft } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -337,12 +338,14 @@ export function PhoneVerificationModal({
     }
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="phone-verification-title"
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
       <div className="bg-surface-container-lowest rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl border border-outline-variant/15 animate-in zoom-in-95 duration-200 relative">
         {/* Close Button */}
@@ -604,7 +607,8 @@ export function PhoneVerificationModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

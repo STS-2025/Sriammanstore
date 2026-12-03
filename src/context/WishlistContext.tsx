@@ -1,4 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bookmark } from "lucide-react";
+import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { wishlistService } from "../services/wishlistService";
 import { useAuth } from "./AuthContext";
 import type { Wishlist, WishlistProduct, Product } from "../types";
@@ -135,6 +138,21 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     return created;
   };
 
+  const cancelCreateInPicker = () => {
+    setShowCreateInPicker(false);
+    setNewFolderTitle("");
+    setPickerError("");
+  };
+
+  const collectionProductCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of wishlistItems) {
+      if (item.isActive === false) continue;
+      counts.set(item.wishlistId, (counts.get(item.wishlistId) ?? 0) + 1);
+    }
+    return counts;
+  }, [wishlistItems]);
+
   const finishWishlistSelection = (added: boolean | undefined) => {
     pendingWishlistSave?.resolve(added);
     setPendingWishlistSave(null);
@@ -215,88 +233,118 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       moveAllInStockToCart, refreshWishlist,
     }}>
       {children}
-      {pendingWishlistSave && (
-        <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/50 p-4" role="presentation">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="wishlist-folder-picker-title"
-            className="w-full max-w-sm rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-2xl"
-          >
+      {pendingWishlistSave &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4" role="presentation">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="wishlist-folder-picker-title"
+              className="w-full max-w-sm rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-2xl"
+            >
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 id="wishlist-folder-picker-title" className="text-lg font-bold text-on-surface">Save to a collection</h2>
                 <p className="mt-1 text-sm text-on-surface-variant">Choose a collection for {pendingWishlistSave.product.name}.</p>
               </div>
               <button type="button" aria-label="Close" disabled={isSavingSelection} onClick={() => finishWishlistSelection(undefined)} className="text-outline hover:text-on-surface">
-                <span className="material-symbols-outlined">close</span>
+                <span aria-hidden="true" className="material-symbols-outlined">close</span>
               </button>
             </div>
 
             <div className="mb-3 flex items-center justify-between gap-3">
               <span className="text-sm font-semibold text-on-surface">Your collections</span>
-              <button
-                type="button"
-                disabled={isSavingSelection}
-                onClick={() => {
-                  setPickerError("");
-                  setShowCreateInPicker((current) => !current);
-                  setNewFolderTitle("");
-                }}
-                className="flex items-center gap-1 rounded-lg border border-primary/25 px-2.5 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
-              >
-                <span className="material-symbols-outlined text-[16px]">add</span>
-                Create collection
-              </button>
+              {!showCreateInPicker && (
+                <button
+                  type="button"
+                  disabled={isSavingSelection}
+                  onClick={() => {
+                    setPickerError("");
+                    setShowCreateInPicker(true);
+                    setNewFolderTitle("");
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-primary/25 px-2.5 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[16px]">add</span>
+                  Create collection
+                </button>
+              )}
             </div>
 
             {showCreateInPicker && (
               <div className="mb-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
                 <label htmlFor="wishlist-new-folder" className="mb-1 block text-xs font-bold text-on-surface">Collection name</label>
-                <div className="flex gap-2">
-                  <input
-                    id="wishlist-new-folder"
-                    value={newFolderTitle}
-                    maxLength={256}
-                    autoFocus
-                    onChange={(event) => setNewFolderTitle(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void createFolderAndSave(); } }}
-                    placeholder="e.g. Monthly essentials"
-                    className="min-w-0 flex-1 rounded-xl border border-outline-variant/40 bg-surface-container-lowest px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
+                <input
+                  id="wishlist-new-folder"
+                  value={newFolderTitle}
+                  maxLength={256}
+                  autoFocus
+                  onChange={(event) => setNewFolderTitle(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void createFolderAndSave();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelCreateInPicker();
+                    }
+                  }}
+                  placeholder="e.g. Monthly essentials"
+                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-container-lowest px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                <div className="mt-2.5 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    aria-label="Cancel creating collection"
+                    disabled={isSavingSelection}
+                    onClick={cancelCreateInPicker}
+                    className="rounded-lg border border-outline-variant/40 bg-surface-container-lowest px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-container disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
                   <button
                     type="button"
                     aria-label="Create collection"
                     title="Create collection"
                     disabled={!newFolderTitle.trim() || isSavingSelection}
                     onClick={() => void createFolderAndSave()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-white disabled:opacity-50"
+                    className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-50"
                   >
-                    <span className="material-symbols-outlined text-[20px]">add</span>
+                    <span aria-hidden="true" className="material-symbols-outlined text-[16px]">add</span>
+                    Create
                   </button>
                 </div>
               </div>
             )}
 
             {wishlists.length > 0 ? (
-              <div className="max-h-72 space-y-2 overflow-y-auto">
-                {wishlists.map((folder) => (
-                  <div key={folder.id} className="flex items-center gap-3 rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2.5">
-                    <span className="material-symbols-outlined text-[20px] text-primary">folder</span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-on-surface">{folder.title}</span>
-                    <button
-                      type="button"
-                      aria-label={`Save to ${folder.title}`}
-                      title={`Save to ${folder.title}`}
-                      disabled={isSavingSelection}
-                      onClick={() => void saveToSelectedFolder(folder.id)}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 text-primary hover:bg-primary/10 disabled:opacity-50"
-                    >
-                      <span className="material-symbols-outlined text-[20px]">save</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <ScrollableListContainer className="max-h-72 space-y-2">
+                {wishlists.map((folder) => {
+                  const productCount = collectionProductCounts.get(folder.id) ?? 0;
+                  return (
+                    <div key={folder.id} className="flex items-center gap-3 h-10 rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2.5">
+                      <span className="material-symbols-outlined text-[20px] text-primary">folder</span>
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-on-surface">{folder.title}</span>
+                        <span className="shrink-0 text-xs text-on-surface-variant">
+                          - {productCount} {productCount === 1 ? "product" : "products"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Save to ${folder.title}`}
+                        title={`Save to ${folder.title}`}
+                        disabled={isSavingSelection}
+                        onClick={() => void saveToSelectedFolder(folder.id)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center text-primary transition-opacity hover:opacity-75 disabled:opacity-50"
+                      >
+                        <Bookmark size={18} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </ScrollableListContainer>
             ) : (
               <div className="rounded-xl border border-dashed border-outline-variant/40 px-4 py-6 text-center text-sm text-on-surface-variant">
                 No collections available yet.
@@ -306,8 +354,9 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
             {pickerError && <p role="alert" className="mt-3 text-sm text-red-600">{pickerError}</p>}
             <button type="button" disabled={isSavingSelection} onClick={() => finishWishlistSelection(undefined)} className="mt-3 w-full py-2 text-sm font-semibold text-on-surface-variant">Cancel</button>
           </section>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </WishlistContext.Provider>
   );
 }

@@ -9,6 +9,7 @@ import { useNotifications } from "../context/NotificationContext";
 import type { NotificationItem, NotificationCategory } from "../types";
 import { toast } from "sonner";
 import { coinService } from "../services/coinService";
+import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 
 export const Route = createFileRoute("/notifications")({
   head: () => ({
@@ -96,7 +97,7 @@ export function NotificationsPage() {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
-  const [displayLimit, setDisplayLimit] = useState<number>(5);
+  const [displayLimit, setDisplayLimit] = useState<number>(10);
   const [showMobileActionsSidebar, setShowMobileActionsSidebar] = useState(false);
   const [showAlertSettingsModal, setShowAlertSettingsModal] = useState(false);
   const [selectedRewardNotification, setSelectedRewardNotification] = useState<NotificationItem | null>(null);
@@ -687,7 +688,7 @@ export function NotificationsPage() {
                 type="button"
                 onClick={() => {
                   setActiveTab(filter.id);
-                  setDisplayLimit(5);
+                  setDisplayLimit(10);
                 }}
                 aria-pressed={activeTab === filter.id}
                 className={`inline-flex min-h-10 items-center gap-2 rounded-2xl px-1 text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -846,7 +847,7 @@ export function NotificationsPage() {
 
       {showMobileActionsSidebar && (
         <div
-          className="fixed inset-0 z-[60] bg-black/45 md:hidden"
+          className="fixed inset-0 z-[110] bg-black/45 md:hidden"
           role="presentation"
           onClick={(event) => {
             if (event.target === event.currentTarget) setShowMobileActionsSidebar(false);
@@ -945,8 +946,12 @@ export function NotificationsPage() {
       {/* ALERT SETTINGS MODAL                                           */}
       {/* ============================================================== */}
       {showAlertSettingsModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-2xl sm:rounded-3xl w-full max-w-md">
+        <div className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl sm:rounded-3xl">
+            <ScrollableListContainer
+              className="max-h-[calc(100dvh-2rem)]"
+              fadeFromClassName="from-white"
+            >
             <div className="border-b border-outline-variant/20 bg-surface-container-low px-4 py-3 sm:px-6 sm:py-4">
               <h2 className="text-base font-black text-on-surface">Notification Settings</h2>
               <p className="mt-0.5 text-xs text-on-surface-variant">
@@ -1131,24 +1136,29 @@ export function NotificationsPage() {
                 Save Changes
               </button>
             </div>
+            </ScrollableListContainer>
           </div>
         </div>
       )}
 
       {selectedRewardNotification && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           role="presentation"
           onClick={(event) => {
             if (event.target === event.currentTarget) setSelectedRewardNotification(null);
           }}
         >
           <div
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-3xl border border-outline-variant/20 bg-white shadow-2xl"
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-outline-variant/20 bg-white shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="coin-reward-popup-title"
           >
+            <ScrollableListContainer
+              className="max-h-[calc(100dvh-2rem)]"
+              fadeFromClassName="from-white"
+            >
             {(() => {
               const notif = selectedRewardNotification;
               const presentation = getNotificationPresentation(notif);
@@ -1263,6 +1273,7 @@ export function NotificationsPage() {
                 </>
               );
             })()}
+            </ScrollableListContainer>
           </div>
         </div>
       )}

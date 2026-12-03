@@ -74,6 +74,17 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
+/** Extracts up to 6 OTP digits from clipboard or SMS text, preferring a 6-digit code token. */
+export function extractOtpDigits(raw: string): string {
+  const standaloneSixDigit = raw.match(/\b(\d{6})\b/)?.[1];
+  if (standaloneSixDigit) return standaloneSixDigit;
+
+  const groupedSixDigit = raw.match(/\b(\d{3})[\s-](\d{3})\b/);
+  if (groupedSixDigit) return `${groupedSixDigit[1]}${groupedSixDigit[2]}`;
+
+  return raw.replace(/\D/g, "").slice(0, 6);
+}
+
 function getPendingGoogleCredential(error: unknown): AuthCredential | null {
   if (!error || typeof error !== "object") return null;
   const candidate = error as { code?: unknown; pendingGoogleCredential?: unknown };
@@ -662,49 +673,94 @@ export function LoginPage() {
     await handleCompleteEmailLink(targetUrl, confirmationEmailInput);
   };
 
-  // Handle individual OTP digit change
-  const handleDigitChange = (index: number, val: string) => {
-    if (val.length > 1) {
-      const numeric = val.replace(/\D/g, "").slice(0, 6);
-      if (!numeric) return;
-      const newArr = [...otpDigits];
-      const startIdx = numeric.length === 6 ? 0 : index;
+  const applyOtpDigits = (index: number, rawValue: string): boolean => {
+    const numeric = extractOtpDigits(rawValue);
+    if (!numeric) return false;
+    const startIdx = numeric.length >= 6 ? 0 : index;
+    setOtpDigits((prev) => {
+      const newArr = [...prev];
       for (let i = 0; i < numeric.length && startIdx + i < 6; i++) {
         newArr[startIdx + i] = numeric[i] ?? "";
       }
-      setOtpDigits(newArr);
-      const nextFocus = Math.min(startIdx + numeric.length, 5);
-      inputRefs.current[nextFocus]?.focus();
+      return newArr;
+    });
+    const nextFocus = numeric.length >= 6 ? 5 : Math.min(startIdx + numeric.length, 5);
+    inputRefs.current[nextFocus]?.focus();
+    return true;
+  };
+
+  // Handle individual OTP digit change (including mobile autofill & IME multi-digit input)
+  const handleDigitChange = (index: number, val: string, inputType?: string) => {
+    const isPasteOrReplace =
+      inputType === "insertFromPaste" || inputType === "insertReplacementText";
+    const prevDigit = otpDigits[index] ?? "";
+
+    if (val.length > 1) {
+      if (!isPasteOrReplace && prevDigit && val.length === 2) {
+        // Handle single-digit typing on mobile virtual keyboards where keyDown reports "Unidentified"
+        const insertedChar = val.startsWith(prevDigit)
+          ? val.slice(1)
+          : val.endsWith(prevDigit)
+            ? val.slice(0, 1)
+            : val.slice(-1);
+        const cleanSingle = insertedChar.replace(/\D/g, "").slice(0, 1);
+        if (!cleanSingle) return;
+        setOtpDigits((prev) => {
+          const newArr = [...prev];
+          newArr[index] = cleanSingle;
+          return newArr;
+        });
+        if (index < 5) {
+          inputRefs.current[index + 1]?.focus();
+        }
+        return;
+      }
+
+      let candidate = val;
+      if (prevDigit && val.length > 6) {
+        if (val.startsWith(prevDigit) && extractOtpDigits(val.slice(1)).length >= 6) {
+          candidate = val.slice(1);
+        } else if (val.endsWith(prevDigit) && extractOtpDigits(val.slice(0, -1)).length >= 6) {
+          candidate = val.slice(0, -1);
+        }
+      }
+      applyOtpDigits(index, candidate);
       return;
     }
 
     const single = val.replace(/\D/g, "");
-    const newArr = [...otpDigits];
-    newArr[index] = single;
-    setOtpDigits(newArr);
+    setOtpDigits((prev) => {
+      const newArr = [...prev];
+      newArr[index] = single;
+      return newArr;
+    });
 
     if (single && index < 5) {
       inputRefs.current[index + 1]?.focus();
     }
   };
 
-  // Handle clipboard paste across the 6 OTP boxes even when maxLength={1} is set
+  // Catch multi-character paste/autofill before maxLength/DOM selection alters the value
+  const handleDigitBeforeInput = (index: number, e: React.FormEvent<HTMLInputElement>) => {
+    const nativeEvent = e.nativeEvent as Partial<InputEvent>;
+    const incoming = nativeEvent.data;
+    if (!incoming || incoming.length <= 1) return;
+    e.preventDefault();
+    applyOtpDigits(index, incoming);
+  };
+
+  // Handle clipboard paste across all 6 OTP boxes
   const handleDigitPaste = (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData?.getData("text") ?? "";
-    const numeric = pasted.replace(/\D/g, "").slice(0, 6);
-    if (!numeric) {
-      e.preventDefault();
+    const pasted =
+      e.clipboardData?.getData("text/plain") ||
+      e.clipboardData?.getData("text") ||
+      "";
+    if (!pasted) {
+      // Allow empty-clipboard mobile IME paste events to fall through to beforeinput/change.
       return;
     }
     e.preventDefault();
-    const newArr = [...otpDigits];
-    const startIdx = numeric.length === 6 ? 0 : index;
-    for (let i = 0; i < numeric.length && startIdx + i < 6; i++) {
-      newArr[startIdx + i] = numeric[i] ?? "";
-    }
-    setOtpDigits(newArr);
-    const nextFocus = Math.min(startIdx + numeric.length, 5);
-    inputRefs.current[nextFocus]?.focus();
+    applyOtpDigits(index, pasted);
   };
 
   // Handle backspace / arrow key navigation
@@ -750,7 +806,7 @@ export function LoginPage() {
   return (
     <div className="min-h-screen bg-surface text-on-surface antialiased">
       {unregisteredIdentity && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4" role="presentation">
           <section role="dialog" aria-modal="true" aria-labelledby="unregistered-title" className="w-full max-w-sm rounded-2xl bg-surface-container-lowest p-6 shadow-2xl">
             <h2 id="unregistered-title" className="text-lg font-bold text-on-surface">
               {unregisteredIdentity === "phone" ? "Phone number is not registered" : "Email is not registered"}
@@ -947,9 +1003,16 @@ export function LoginPage() {
                     pattern="[0-9]*"
                     autoComplete={idx === 0 ? "one-time-code" : "off"}
                     size={1}
-                    maxLength={1}
                     value={digit}
-                    onChange={(e) => handleDigitChange(idx, e.target.value)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onBeforeInput={(e) => handleDigitBeforeInput(idx, e)}
+                    onChange={(e) =>
+                      handleDigitChange(
+                        idx,
+                        e.target.value,
+                        (e.nativeEvent as Partial<InputEvent>).inputType
+                      )
+                    }
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     onPaste={(e) => handleDigitPaste(idx, e)}
                     aria-label={`OTP Digit ${idx + 1}`}

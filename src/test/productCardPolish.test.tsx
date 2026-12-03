@@ -1,14 +1,25 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ProductCard } from "../components/product/ProductCard";
 import {
   normalizedProductionProductFixtures,
   CHICKEN_MASALA_NEUTRAL_PLACEHOLDER,
   TURMERIC_POWDER_FIXTURE_IMAGE,
 } from "../fixtures/productionProductFixtures";
+import { buildCartKey } from "../lib/productUtils";
 import { normalizeLegacyProduct } from "../services/legacySchemaMapper";
 import type { Product } from "../types";
+
+const cartMock = vi.hoisted(() => {
+  const quantities = new Map<string, number>();
+  return {
+    quantities,
+    addToCart: vi.fn(),
+    updateQty: vi.fn(),
+    getItemQuantity: vi.fn((key: string) => quantities.get(key) ?? 0),
+  };
+});
 
 // Mock router Link to simple anchor
 vi.mock("@tanstack/react-router", () => ({
@@ -26,9 +37,9 @@ vi.mock("../context/AuthContext", () => ({
 
 vi.mock("../context/CartContext", () => ({
   useCart: () => ({
-    addToCart: vi.fn(),
-    updateQty: vi.fn(),
-    getItemQuantity: vi.fn(() => 0),
+    addToCart: cartMock.addToCart,
+    updateQty: cartMock.updateQty,
+    getItemQuantity: cartMock.getItemQuantity,
   }),
 }));
 
@@ -74,74 +85,75 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
     (p) => p.id === "prod-munn8cp3"
   )!;
 
+  const originalResizeObserver = globalThis.ResizeObserver;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    cartMock.quantities.clear();
+    cartMock.addToCart.mockResolvedValue(undefined);
+    cartMock.updateQty.mockResolvedValue(undefined);
+    cartMock.getItemQuantity.mockImplementation((key: string) => cartMock.quantities.get(key) ?? 0);
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = originalResizeObserver;
   });
 
   // ==========================================================================
-  // SUITE 1: Rating Display Invariants (Hide Unverified / Show Verified)
+  // SUITE 1: Rating Display Invariants (Default 4.5 / Live Firestore Ratings)
   // ==========================================================================
   describe("1. Rating Display Invariants", () => {
-    it("hides the rating row for Sakthi Turmeric Powder (prod-mumqpksq) since rating data is unverified (0)", () => {
+    it("replaces the brand name with the default star rating for Sakthi Turmeric Powder when Firestore rating is 0", () => {
       expect(turmericFixture.rating).toBe(0);
       expect(turmericFixture.reviewCount).toBe(0);
 
-      const { queryByTestId } = render(
-        <ProductCard product={turmericFixture} />
-      );
+      render(<ProductCard product={turmericFixture} />);
 
-      expect(queryByTestId("product-rating-row")).toBeNull();
+      const ratingRow = screen.getByTestId("product-rating-row");
+      expect(ratingRow).toBeInTheDocument();
+      expect(ratingRow).toHaveTextContent("4.5");
+      expect(screen.queryByText(turmericFixture.brand)).toBeNull();
       expect(screen.queryByText("0")).toBeNull();
     });
 
-    it("hides the rating row for Sakthi Chicken Masala (prod-munn8cp3) since rating data is unverified (0)", () => {
+    it("replaces the brand name with the default star rating for Sakthi Chicken Masala when Firestore rating is 0", () => {
       expect(chickenMasalaFixture.rating).toBe(0);
       expect(chickenMasalaFixture.reviewCount).toBe(0);
 
-      const { queryByTestId } = render(
-        <ProductCard product={chickenMasalaFixture} />
-      );
+      render(<ProductCard product={chickenMasalaFixture} />);
 
-      expect(queryByTestId("product-rating-row")).toBeNull();
-      expect(screen.queryByText("0")).toBeNull();
+      const ratingRow = screen.getByTestId("product-rating-row");
+      expect(ratingRow).toBeInTheDocument();
+      expect(ratingRow).toHaveTextContent("4.5");
+      expect(screen.queryByText(chickenMasalaFixture.brand)).toBeNull();
     });
 
-    it("hides rating row when rating is positive but reviewCount is 0", () => {
+    it("shows the Firestore rating without fake review count when rating is positive and reviewCount is 0", () => {
       const partialProduct: Product = {
         ...turmericFixture,
-        rating: 4.5,
+        rating: 4.3,
         reviewCount: 0,
       };
 
-      const { queryByTestId } = render(
-        <ProductCard product={partialProduct} />
-      );
+      render(<ProductCard product={partialProduct} />);
 
-      expect(queryByTestId("product-rating-row")).toBeNull();
+      const ratingRow = screen.getByTestId("product-rating-row");
+      expect(ratingRow).toHaveTextContent("4.3");
+      expect(ratingRow).not.toHaveTextContent("(0)");
     });
 
-    it("hides rating row when reviewCount is positive but rating is 0", () => {
-      const partialProduct: Product = {
-        ...turmericFixture,
-        rating: 0,
-        reviewCount: 15,
-      };
-
-      const { queryByTestId } = render(
-        <ProductCard product={partialProduct} />
-      );
-
-      expect(queryByTestId("product-rating-row")).toBeNull();
-    });
-
-    it("hides rating row when rating or reviewCount is undefined, null, NaN, or negative", () => {
+    it("shows default star rating when rating is 0, undefined, null, NaN, or negative", () => {
       const edgeCases: Partial<Product>[] = [
+        { rating: 0, reviewCount: 15 },
         { rating: undefined as any, reviewCount: undefined as any },
         { rating: null as any, reviewCount: null as any },
         { rating: Number.NaN, reviewCount: 10 },
-        { rating: 4.5, reviewCount: Number.NaN },
         { rating: -1, reviewCount: 10 },
-        { rating: 4.5, reviewCount: -5 },
         { rating: 0, reviewCount: 0 },
       ];
 
@@ -150,32 +162,12 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
           ...turmericFixture,
           ...edge,
         };
-        const { queryByTestId, unmount } = render(
+        const { getByTestId, unmount } = render(
           <ProductCard product={edgeProduct} />
         );
-        expect(queryByTestId("product-rating-row")).toBeNull();
+        expect(getByTestId("product-rating-row")).toHaveTextContent("4.5");
         unmount();
       }
-    });
-
-    it("ensures Turmeric fixture (prod-mumqpksq) has rating: 0 and reviewCount: 0 without rating row", () => {
-      expect(turmericFixture.rating).toBe(0);
-      expect(turmericFixture.reviewCount).toBe(0);
-
-      const { queryByTestId } = render(<ProductCard product={turmericFixture} />);
-      expect(queryByTestId("product-rating-row")).toBeNull();
-      expect(screen.queryByText("4.8")).toBeNull();
-      expect(screen.queryByText("(142)")).toBeNull();
-    });
-
-    it("ensures Chicken Masala fixture (prod-munn8cp3) has rating: 0 and reviewCount: 0 without rating row", () => {
-      expect(chickenMasalaFixture.rating).toBe(0);
-      expect(chickenMasalaFixture.reviewCount).toBe(0);
-
-      const { queryByTestId } = render(<ProductCard product={chickenMasalaFixture} />);
-      expect(queryByTestId("product-rating-row")).toBeNull();
-      expect(screen.queryByText("4.7")).toBeNull();
-      expect(screen.queryByText("(98)")).toBeNull();
     });
 
     it("renders genuine star rating and review count when both rating > 0 and reviewCount > 0", () => {
@@ -187,6 +179,49 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
       expect(ratingRow).toBeInTheDocument();
       expect(getByText("4.9")).toBeInTheDocument();
       expect(getByText("(1842)")).toBeInTheDocument();
+      expect(screen.queryByText(verifiedMockProduct.brand)).toBeNull();
+    });
+
+    it("replaces product-tag-scroller with [count]+variants when multiple variants exist", () => {
+      const taggedMultiVariant: Product = {
+        ...verifiedMockProduct,
+        isNew: true,
+        isBestSeller: true,
+        isFeatured: true,
+        isOffer: true,
+        options: [
+          { unit: "ml", unitSize: "250", mrp: 160, offerPrice: 135, stock: 20 },
+          { unit: "L", unitSize: "1", mrp: 299, offerPrice: 245, stock: 50 },
+          { unit: "L", unitSize: "5", mrp: 1420, offerPrice: 1150, stock: 10 },
+        ],
+      };
+
+      const { container } = render(<ProductCard product={taggedMultiVariant} />);
+
+      expect(container.querySelector(".product-tag-scroller")).toBeNull();
+      const ratingRow = screen.getByTestId("product-rating-row");
+      const variantSummary = screen.getByTestId("product-variant-summary");
+      expect(variantSummary).toHaveTextContent("3 variants");
+      expect(variantSummary.parentElement).toBe(ratingRow.parentElement);
+    });
+
+    it("shows the single variant pack size and unit when only one option exists", () => {
+      const singleVariantProduct: Product = {
+        ...turmericFixture,
+        isNew: true,
+        options: [
+          { unit: "g", unitSize: "250", mrp: 90, offerPrice: 75, stock: 30 },
+        ],
+      };
+
+      const { container } = render(<ProductCard product={singleVariantProduct} />);
+
+      expect(container.querySelector(".product-tag-scroller")).toBeNull();
+      const ratingRow = screen.getByTestId("product-rating-row");
+      const variantSummary = screen.getByTestId("product-variant-summary");
+      expect(variantSummary).toHaveTextContent("250g");
+      expect(variantSummary).not.toHaveTextContent("+variants");
+      expect(variantSummary.parentElement).toBe(ratingRow.parentElement);
     });
   });
 
@@ -337,6 +372,209 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
         "aria-label",
         "Non-vegetarian product"
       );
+    });
+  });
+
+  // ==========================================================================
+  // SUITE 6: Variant Selection Popup on Add to Cart
+  // ==========================================================================
+  describe("6. Variant Selection Popup on Add to Cart", () => {
+    it("opens centered 'Select your option' popup without bottom submit button and updates cart live via quantity controls", async () => {
+      cartMock.addToCart.mockImplementation(async (prod: Product, optionIdx: number, qty = 1) => {
+        const option = prod.options[optionIdx];
+        if (!option) return;
+        const key = buildCartKey(prod.id, optionIdx, option.unit, option.unitSize);
+        cartMock.quantities.set(key, (cartMock.quantities.get(key) ?? 0) + qty);
+      });
+      cartMock.updateQty.mockImplementation(async (key: string, nextQty: number) => {
+        if (nextQty <= 0) {
+          cartMock.quantities.delete(key);
+        } else {
+          cartMock.quantities.set(key, nextQty);
+        }
+      });
+
+      const { rerender } = render(<ProductCard product={verifiedMockProduct} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /add to cart/i }));
+
+      expect(cartMock.addToCart).not.toHaveBeenCalled();
+
+      const backdrop = screen.getByTestId("variant-dialog-backdrop");
+      expect(backdrop.className).toContain("items-center");
+      expect(backdrop.className).toContain("justify-center");
+
+      const dialog = screen.getByRole("dialog", { name: "Select your option" });
+      expect(dialog).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Select your option" })).toBeInTheDocument();
+
+      expect(screen.queryByRole("button", { name: /add to your cart/i })).toBeNull();
+
+      expect(screen.getByTestId("variant-option-subtotal-0")).toHaveTextContent("₹0");
+      expect(screen.getByTestId("variant-option-subtotal-1")).toHaveTextContent("₹0");
+      expect(screen.getByTestId("variant-dialog-subtotal")).toHaveTextContent("₹0");
+
+      // Select 5L -> immediately calls addToCart(product, 1, 1)
+      fireEvent.click(screen.getByRole("button", { name: "Add 5L" }));
+
+      await waitFor(() => {
+        expect(cartMock.addToCart).toHaveBeenCalledWith(verifiedMockProduct, 1, 1);
+      });
+      rerender(<ProductCard product={verifiedMockProduct} />);
+
+      expect(screen.getByTestId("variant-option-qty-1")).toHaveTextContent("1");
+      expect(screen.getByTestId("variant-option-subtotal-1")).toHaveTextContent("₹1150");
+      expect(screen.getByTestId("variant-dialog-subtotal")).toHaveTextContent("₹1150");
+
+      // Increment 5L -> immediately calls updateQty(..., 2), and add 1L -> addToCart(product, 0, 1)
+      fireEvent.click(screen.getByRole("button", { name: "Increase 5L quantity" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add 1L" }));
+
+      await waitFor(() => {
+        expect(cartMock.updateQty).toHaveBeenCalledWith(
+          buildCartKey(verifiedMockProduct.id, 1, "L", "5"),
+          2
+        );
+        expect(cartMock.addToCart).toHaveBeenCalledWith(verifiedMockProduct, 0, 1);
+      });
+      rerender(<ProductCard product={verifiedMockProduct} />);
+
+      expect(screen.getByTestId("variant-option-qty-0")).toHaveTextContent("1");
+      expect(screen.getByTestId("variant-option-qty-1")).toHaveTextContent("2");
+      expect(screen.getByTestId("variant-option-subtotal-0")).toHaveTextContent("₹245");
+      expect(screen.getByTestId("variant-option-subtotal-1")).toHaveTextContent("₹2300");
+      expect(screen.getByTestId("variant-dialog-subtotal")).toHaveTextContent("₹2545");
+
+      // Decrement 1L -> immediately deducts from main cart via updateQty(..., 0)
+      fireEvent.click(screen.getByRole("button", { name: "Decrease 1L quantity" }));
+
+      await waitFor(() => {
+        expect(cartMock.updateQty).toHaveBeenCalledWith(
+          buildCartKey(verifiedMockProduct.id, 0, "L", "1"),
+          0
+        );
+      });
+      rerender(<ProductCard product={verifiedMockProduct} />);
+
+      expect(screen.getByTestId("variant-option-subtotal-0")).toHaveTextContent("₹0");
+      expect(screen.getByTestId("variant-dialog-subtotal")).toHaveTextContent("₹2300");
+    });
+
+    it("closes the popup via Escape while keeping live cart changes intact", async () => {
+      cartMock.addToCart.mockImplementation(async (prod: Product, optionIdx: number, qty = 1) => {
+        const option = prod.options[optionIdx];
+        if (!option) return;
+        const key = buildCartKey(prod.id, optionIdx, option.unit, option.unitSize);
+        cartMock.quantities.set(key, (cartMock.quantities.get(key) ?? 0) + qty);
+      });
+
+      const { rerender } = render(<ProductCard product={verifiedMockProduct} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /add to cart/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Add 5L" }));
+
+      await waitFor(() => {
+        expect(cartMock.addToCart).toHaveBeenCalledWith(verifiedMockProduct, 1, 1);
+      });
+      rerender(<ProductCard product={verifiedMockProduct} />);
+      expect(screen.getByTestId("variant-dialog-subtotal")).toHaveTextContent("₹1150");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Select your option" })).toBeNull();
+      });
+      expect(cartMock.quantities.get(buildCartKey(verifiedMockProduct.id, 1, "L", "5"))).toBe(1);
+    });
+
+    it("adds directly to cart without opening popup when only one variant exists", async () => {
+      const singleVariantProduct: Product = {
+        ...turmericFixture,
+        options: [
+          { unit: "g", unitSize: "250", mrp: 90, offerPrice: 75, stock: 25 },
+        ],
+      };
+
+      render(<ProductCard product={singleVariantProduct} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /add to cart/i }));
+
+      await waitFor(() => {
+        expect(cartMock.addToCart).toHaveBeenCalledWith(singleVariantProduct, 0, 1);
+      });
+      expect(screen.queryByRole("dialog", { name: "Select your option" })).toBeNull();
+    });
+
+    it("sorts variant rows by ascending pack size while preserving original option index for cart keys", async () => {
+      const unsortedProduct: Product = {
+        ...verifiedMockProduct,
+        id: "prod_unsorted_spices",
+        name: "Sakthi Sambar Powder",
+        options: [
+          { unit: "g", unitSize: "50", mrp: 24, offerPrice: 20, stock: 20 },
+          { unit: "kg", unitSize: "1", mrp: 350, offerPrice: 310, stock: 10 },
+          { unit: "g", unitSize: "20", mrp: 16, offerPrice: 10, stock: 30 },
+        ],
+      };
+
+      render(<ProductCard product={unsortedProduct} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /add to cart/i }));
+
+      const rows = screen.getAllByTestId(/^variant-option-row-/);
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toHaveTextContent("20g");
+      expect(rows[1]).toHaveTextContent("50g");
+      expect(rows[2]).toHaveTextContent("1kg");
+
+      // Selecting 20g (original index 2) immediately passes original index 2 to addToCart
+      fireEvent.click(screen.getByRole("button", { name: "Add 20g" }));
+
+      await waitFor(() => {
+        expect(cartMock.addToCart).toHaveBeenCalledWith(unsortedProduct, 2, 1);
+      });
+    });
+
+    it("reflects total cart count across all variants on the card and allows reopening 'Select your option' anytime", async () => {
+      cartMock.addToCart.mockImplementation(async (prod: Product, optionIdx: number, qty = 1) => {
+        const option = prod.options[optionIdx];
+        if (!option) return;
+        const key = buildCartKey(prod.id, optionIdx, option.unit, option.unitSize);
+        cartMock.quantities.set(key, (cartMock.quantities.get(key) ?? 0) + qty);
+      });
+      cartMock.updateQty.mockImplementation(async (key: string, nextQty: number) => {
+        if (nextQty <= 0) {
+          cartMock.quantities.delete(key);
+        } else {
+          cartMock.quantities.set(key, nextQty);
+        }
+      });
+
+      const key0 = buildCartKey(verifiedMockProduct.id, 0, "L", "1");
+      const key1 = buildCartKey(verifiedMockProduct.id, 1, "L", "5");
+      cartMock.quantities.set(key0, 1);
+      cartMock.quantities.set(key1, 2);
+
+      // Even on a fresh mount with optIndex === 0, card shows total count (3) across variants
+      const { rerender } = render(<ProductCard product={verifiedMockProduct} />);
+      const trigger = screen.getByTestId("variant-cart-summary-trigger");
+      expect(trigger).toHaveTextContent("3");
+
+      // Clicking total count button or '2 variants' summary opens popup pre-filled with cart quantities
+      fireEvent.click(trigger);
+      expect(screen.getByRole("dialog", { name: "Select your option" })).toBeInTheDocument();
+      expect(screen.getByTestId("variant-option-qty-0")).toHaveTextContent("1");
+      expect(screen.getByTestId("variant-option-qty-1")).toHaveTextContent("2");
+
+      // Decrement 1L to 0 directly -> immediately calls updateQty(key0, 0)
+      fireEvent.click(screen.getByRole("button", { name: "Decrease 1L quantity" }));
+
+      await waitFor(() => {
+        expect(cartMock.updateQty).toHaveBeenCalledWith(key0, 0);
+      });
+
+      rerender(<ProductCard product={verifiedMockProduct} />);
+      expect(screen.getByTestId("variant-cart-summary-trigger")).toHaveTextContent("2");
     });
   });
 });

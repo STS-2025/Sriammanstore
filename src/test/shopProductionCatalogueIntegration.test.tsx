@@ -325,12 +325,14 @@ describe("Phase 4: Shop UI & Production Catalogue Integration", () => {
       expect(titleLink?.getAttribute("href")).toContain("catalogMode=production-readonly");
     });
 
-    it("hides rating row for production products since ratings are unverified (rating: 0)", () => {
+    it("shows default star rating in place of brand when production products have rating 0", () => {
       render(<ProductCard product={turmericProduct} readOnly={true} />);
-      expect(screen.queryByTestId("product-rating-row")).toBeNull();
+      expect(screen.getByTestId("product-rating-row")).toHaveTextContent("4.5");
+      expect(screen.queryByText(turmericProduct.brand)).toBeNull();
 
-      render(<ProductCard product={chickenProduct} readOnly={true} />);
-      expect(screen.queryByTestId("product-rating-row")).toBeNull();
+      const { unmount } = render(<ProductCard product={chickenProduct} readOnly={true} />);
+      expect(screen.getAllByTestId("product-rating-row").length).toBeGreaterThanOrEqual(2);
+      unmount();
     });
 
     it("displays valid prices, MRP, and pack option unit sizes", () => {

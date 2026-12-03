@@ -18,8 +18,9 @@ import {
   type LegacyCheckoutSettings,
 } from "../services/settingsService";
 import { useAuth } from "./AuthContext";
+import { activateMobileViewCartOverlay } from "../hooks/useMobileViewCartOverlay";
 import { toast } from "sonner";
-import type { CartItem, Product } from "../types";
+import type { Address, CartItem, Product } from "../types";
 
 function getStored<T>(key: string, defaultValue: T): T {
   if (typeof window === "undefined") return defaultValue;
@@ -73,13 +74,16 @@ interface CartContextType {
   deliverySettingsError: string | null;
   checkoutSettings: LegacyCheckoutSettings;
   isExpressDeliveryAvailable: boolean;
+  setIsExpressAddressEligible: (eligible: boolean) => void;
   finalTotal: number;
   selectedAddressId: string;
+  pinnedAddress: Address | null;
   selectedSlotId: string;
   paymentMethod: "upi" | "card" | "netbanking" | "cod";
   selectedUpiId: string;
   setDeliverySpeed: (speed: "standard" | "express") => void;
   setSelectedAddressId: (id: string) => void;
+  setPinnedAddress: (address: Address | null) => void;
   setSelectedSlotId: (id: string) => void;
   setPaymentMethod: (method: "upi" | "card" | "netbanking" | "cod") => void;
   setSelectedUpiId: (id: string) => void;
@@ -101,6 +105,23 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const [items, setItems] = useState<CartItem[]>([]);
+  const itemsRef = useRef<CartItem[]>(items);
+  const updateItemsState = useCallback(
+    (nextOrUpdater: CartItem[] | ((prev: CartItem[]) => CartItem[])) => {
+      setItems((prev) => {
+        const next =
+          typeof nextOrUpdater === "function"
+            ? (nextOrUpdater as (prev: CartItem[]) => CartItem[])(prev)
+            : nextOrUpdater;
+        itemsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   const [isLoading, setIsLoading] = useState(true);
   const [cartError, setCartError] = useState<string | null>(null);
   const [isSyncingGuestCart, setIsSyncingGuestCart] = useState(false);
@@ -115,6 +136,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const coinsKey = `sri_amman_cart_coins_${storageUserKey}`;
   const speedKey = `sri_amman_cart_speed_${storageUserKey}`;
   const addressKey = `sri_amman_cart_address_${storageUserKey}`;
+  const pinnedAddressKey = `sri_amman_cart_pinned_address_${storageUserKey}`;
   const slotKey = `sri_amman_cart_slot_${storageUserKey}`;
   const paymentKey = `sri_amman_cart_payment_${storageUserKey}`;
   const upiKey = `sri_amman_cart_upi_${storageUserKey}`;
@@ -147,8 +169,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [deliverySettingsError, setDeliverySettingsError] = useState<string | null>(null);
   const [checkoutSettingsLoaded, setCheckoutSettingsLoaded] = useState(false);
   const [coinsAvailable, setCoinsAvailable] = useState(0);
+  const [isExpressAddressEligible, setIsExpressAddressEligible] = useState(true);
   const currentHour = new Date().getHours();
-  const isExpressDeliveryAvailable = isLegacyExpressAvailable(currentHour, legacyCheckoutSettings);
+  const isExpressDeliveryAvailable =
+    isLegacyExpressAvailable(currentHour, legacyCheckoutSettings) && isExpressAddressEligible;
 
   useEffect(() => {
     let active = true;
@@ -191,6 +215,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     getStored(addressKey, "")
   );
 
+  const [pinnedAddress, setPinnedAddressState] = useState<Address | null>(() =>
+    getStored<Address | null>(pinnedAddressKey, null)
+  );
+
   const [selectedSlotId, setSelectedSlotIdState] = useState<string>(() =>
     getStored(slotKey, "slot_exp")
   );
@@ -205,6 +233,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setSelectedAddressIdState(getStored(addressKey, ""));
+    setPinnedAddressState(getStored<Address | null>(pinnedAddressKey, null));
     setSelectedSlotIdState(getStored(slotKey, "slot_exp"));
     setPaymentMethodState(getStored(paymentKey, "upi"));
     setSelectedUpiIdState(getStored(upiKey, ""));
@@ -239,6 +268,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setStored(addressKey, id);
     },
     [addressKey]
+  );
+
+  const setPinnedAddress = useCallback(
+    (address: Address | null) => {
+      setPinnedAddressState(address);
+      if (address) {
+        setStored(pinnedAddressKey, address);
+      } else {
+        removeStored(pinnedAddressKey);
+      }
+    },
+    [pinnedAddressKey]
   );
 
   const setSelectedSlotId = useCallback(
@@ -335,18 +376,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     optionIndex: number = 0,
     quantity: number = 1
   ) => {
-    const currentQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+    const currentQuantity = itemsRef.current.reduce((sum, item) => sum + item.quantity, 0);
     if (currentQuantity + quantity > legacyCheckoutSettings.maxItemsPerOrder) {
       toast.error(
         `Your order can contain up to ${legacyCheckoutSettings.maxItemsPerOrder} items.`
       );
       return;
     }
+    if (quantityWriteQueuesRef.current.size > 0) {
+      await Promise.all([...quantityWriteQueuesRef.current.values()]).catch(() => undefined);
+    }
     const isVIP = !!user?.isVIP;
     const cartOwnerId = guestCartSyncError ? "guest_session" : user?.id;
     const updatedItem = await cartService.addToCart(product, optionIndex, quantity, cartOwnerId, isVIP);
     cartMutationVersionRef.current += 1;
-    setItems((currentItems) => {
+    updateItemsState((currentItems) => {
       const existingIndex = currentItems.findIndex(
         (item) => (item.cartKey || item.id) === (updatedItem.cartKey || updatedItem.id),
       );
@@ -355,13 +399,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         index === existingIndex ? { ...item, ...updatedItem } : item,
       );
     });
+    activateMobileViewCartOverlay();
     setCartError(null);
     setIsLoading(false);
   };
 
   const updateQty = async (cartKey: string, quantity: number) => {
-    const previousItem = items.find((item) => item.id === cartKey || item.cartKey === cartKey);
-    const otherQuantity = items.reduce(
+    const latestItems = itemsRef.current;
+    const previousItem = latestItems.find((item) => item.id === cartKey || item.cartKey === cartKey);
+    const otherQuantity = latestItems.reduce(
       (sum, item) =>
         item.id === cartKey || item.cartKey === cartKey
           ? sum
@@ -380,12 +426,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const nextVersion = (quantityMutationVersionsRef.current.get(cartKey) || 0) + 1;
     quantityMutationVersionsRef.current.set(cartKey, nextVersion);
     cartMutationVersionRef.current += 1;
-    setItems((currentItems) => {
+    updateItemsState((currentItems) => {
       if (quantity <= 0) return currentItems.filter((item) => item.id !== cartKey && item.cartKey !== cartKey);
       return currentItems.map((item) =>
         item.id === cartKey || item.cartKey === cartKey ? { ...item, quantity } : item,
       );
     });
+    if (quantity > previousItem.quantity) {
+      activateMobileViewCartOverlay();
+    }
     setCartError(null);
     setIsLoading(false);
 
@@ -399,7 +448,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         );
 
         if (quantityMutationVersionsRef.current.get(cartKey) === nextVersion) {
-          setItems((currentItems) => {
+          updateItemsState((currentItems) => {
             if (!updatedItem) {
               return currentItems.filter((item) => item.id !== cartKey && item.cartKey !== cartKey);
             }
@@ -413,7 +462,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (error) {
         if (quantityMutationVersionsRef.current.get(cartKey) === nextVersion) {
-          setItems((currentItems) => {
+          updateItemsState((currentItems) => {
             const exists = currentItems.some(
               (item) => item.id === cartKey || item.cartKey === cartKey,
             );
@@ -646,15 +695,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         deliverySettingsError,
         checkoutSettings: legacyCheckoutSettings,
         isExpressDeliveryAvailable,
+        setIsExpressAddressEligible,
         standardDeliveryFee,
         expressDeliveryFee,
         finalTotal,
         selectedAddressId,
+        pinnedAddress,
         selectedSlotId,
         paymentMethod,
         selectedUpiId,
         setDeliverySpeed,
         setSelectedAddressId,
+        setPinnedAddress,
         setSelectedSlotId,
         setPaymentMethod,
         setSelectedUpiId,

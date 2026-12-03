@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Mail, MessageCircle } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import type { Product } from "../../types";
@@ -6,10 +7,12 @@ import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../context/CartContext";
 import { useWishlist } from "../../context/WishlistContext";
 import { useLanguage } from "../../context/LanguageContext";
-import { buildCartKey } from "../../lib/productUtils";
+import { buildCartKey, sortProductOptions } from "../../lib/productUtils";
+import { saveProductReturnTarget } from "../../lib/productScrollRestoration";
 import { CART_ADD_ANIMATION_EVENT, type CartAddAnimationDetail } from "../../hooks/useCartFlyAnimation";
 import { WishlistHeartButton } from "./WishlistHeartButton";
 import { ProductNameSlider } from "./ProductNameSlider";
+import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import { toast } from "sonner";
 
 interface ProductCardProps {
@@ -18,6 +21,53 @@ interface ProductCardProps {
   readOnly?: boolean;
   compact?: boolean;
   compactAddToCart?: boolean;
+}
+
+const DEFAULT_PRODUCT_RATING = 4.5;
+
+function StarRatingIcons({ rating, idPrefix }: { rating: number; idPrefix: string }) {
+  const clamped = Math.max(0, Math.min(5, rating));
+  return (
+    <span className="inline-flex items-center gap-0.25 shrink-0" aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((starIndex) => {
+        const fillRatio = Math.max(0, Math.min(1, clamped - (starIndex - 1)));
+        const isHalf = fillRatio >= 0.25 && fillRatio < 0.75;
+        const isFull = fillRatio >= 0.75;
+        const clipId = `${idPrefix}-star-${starIndex}`;
+        return (
+          <svg
+            key={starIndex}
+            viewBox="0 0 20 20"
+            className="h-2.5 w-2.5 sm:h-3 sm:w-3 shrink-0"
+          >
+            {isHalf ? (
+              <>
+                <defs>
+                  <clipPath id={clipId}>
+                    <rect x="0" y="0" width="10" height="20" />
+                  </clipPath>
+                </defs>
+                <path
+                  d="M10 1.5l2.47 5.01 5.53.8-4 3.9.94 5.51L10 14.12l-4.94 2.6.94-5.51-4-3.9 5.53-.8L10 1.5z"
+                  fill="#e2e8f0"
+                />
+                <path
+                  d="M10 1.5l2.47 5.01 5.53.8-4 3.9.94 5.51L10 14.12l-4.94 2.6.94-5.51-4-3.9 5.53-.8L10 1.5z"
+                  fill="#f59e0b"
+                  clipPath={`url(#${clipId})`}
+                />
+              </>
+            ) : (
+              <path
+                d="M10 1.5l2.47 5.01 5.53.8-4 3.9.94 5.51L10 14.12l-4.94 2.6.94-5.51-4-3.9 5.53-.8L10 1.5z"
+                fill={isFull ? "#f59e0b" : "#e2e8f0"}
+              />
+            )}
+          </svg>
+        );
+      })}
+    </span>
+  );
 }
 
 function ShareOptionIcon({ name }: { name: string }) {
@@ -75,6 +125,9 @@ export function ProductCard({
   compactAddToCart = false,
 }: ProductCardProps) {
   const shareDialogTitleId = useId();
+  const variantDialogTitleId = useId();
+  const ratingStarClipId = useId();
+  const cardRootRef = useRef<HTMLDivElement>(null);
   const { user, isLoading: isAuthLoading } = useAuth();
   const { addToCart, updateQty, getItemQuantity } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
@@ -84,9 +137,28 @@ export function ProductCard({
   const [imageError, setImageError] = useState(false);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [showShareDialog, setShowShareDialog] = useState(false);
+  const [showVariantDialog, setShowVariantDialog] = useState(false);
+  const [pendingOptionIndex, setPendingOptionIndex] = useState<number | null>(null);
   const [shareUrl, setShareUrl] = useState("");
   const currentOption = product.options[optIndex] || product.options[0];
+
+  useEffect(() => {
+    if (!showVariantDialog) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowVariantDialog(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showVariantDialog]);
+
   if (!currentOption) return null;
+
+  const hasVariants = product.options.length > 1;
+  const isCardOutOfStock = hasVariants
+    ? product.options.every((opt) => opt.stock <= 0)
+    : currentOption.stock <= 0;
 
   const cartKey = buildCartKey(
     product.id,
@@ -96,45 +168,85 @@ export function ProductCard({
   );
 
   const quantity = getItemQuantity(cartKey);
+  const activeVariantEntries = product.options
+    .map((opt, idx) => {
+      const key = buildCartKey(product.id, idx, opt.unit, opt.unitSize);
+      return { opt, idx, cartKey: key, qty: getItemQuantity(key) };
+    })
+    .filter((entry) => entry.qty > 0);
+  const totalVariantCartQty = activeVariantEntries.reduce((sum, entry) => sum + entry.qty, 0);
+  const singleActiveVariant =
+    activeVariantEntries.length === 1 ? activeVariantEntries[0] : undefined;
   const wishlisted = isWishlisted(product.id);
 
-  const handleAddToCart = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const productImageArea = e.currentTarget
-      .closest<HTMLElement>("[data-product-card-root]")
-      ?.querySelector<HTMLElement>("[data-product-image-container]");
+  const triggerCartFlyAnimation = () => {
+    const productImageArea = cardRootRef.current?.querySelector<HTMLElement>(
+      "[data-product-image-container]"
+    );
     const imageRect = productImageArea?.getBoundingClientRect();
-    try {
-      await addToCart(product, optIndex, 1);
-      if (imageRect && product.imageUrl) {
-        const detail: CartAddAnimationDetail = {
-          imageUrl: product.imageUrl,
-          origin: { x: imageRect.left + imageRect.width / 2, y: imageRect.top + imageRect.height / 2 },
-        };
-        window.dispatchEvent(new CustomEvent(CART_ADD_ANIMATION_EVENT, { detail }));
-      }
-      toast.success(`Added ${product.name} to cart`);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to add to cart");
+    if (imageRect && product.imageUrl) {
+      const detail: CartAddAnimationDetail = {
+        imageUrl: product.imageUrl,
+        origin: { x: imageRect.left + imageRect.width / 2, y: imageRect.top + imageRect.height / 2 },
+      };
+      window.dispatchEvent(new CustomEvent(CART_ADD_ANIMATION_EVENT, { detail }));
     }
   };
 
-  const handleIncrement = async (e: React.MouseEvent) => {
+  const handleAddOptionToCart = async (e: React.MouseEvent<HTMLElement>, targetOptIndex: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (pendingOptionIndex === targetOptIndex) return;
+    setPendingOptionIndex(targetOptIndex);
+    try {
+      await addToCart(product, targetOptIndex, 1);
+      setOptIndex(targetOptIndex);
+      triggerCartFlyAnimation();
+      toast.success(`Added ${product.name} to cart`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to add to cart");
+    } finally {
+      setPendingOptionIndex((prev) => (prev === targetOptIndex ? null : prev));
+    }
+  };
+
+  const openVariantSelectionDialog = () => {
+    setShowVariantDialog(true);
+  };
+
+  const handleCardAddToCartClick = (e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (hasVariants) {
+      openVariantSelectionDialog();
+      return;
+    }
+    void handleAddOptionToCart(e, optIndex);
+  };
+
+  const handleIncrementOption = async (
+    e: React.MouseEvent<HTMLElement>,
+    targetCartKey: string,
+    currentQty: number
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     try {
-      await updateQty(cartKey, quantity + 1);
+      await updateQty(targetCartKey, currentQty + 1);
     } catch (err: any) {
       toast.error(err.message || "Could not update quantity");
     }
   };
 
-  const handleDecrement = async (e: React.MouseEvent) => {
+  const handleDecrementOption = async (
+    e: React.MouseEvent<HTMLElement>,
+    targetCartKey: string,
+    currentQty: number
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     try {
-      await updateQty(cartKey, quantity - 1);
+      await updateQty(targetCartKey, currentQty - 1);
     } catch (err: any) {
       toast.error(err.message || "Could not update quantity");
     }
@@ -196,13 +308,10 @@ export function ProductCard({
   const isVipCustomer = !!user?.isVIP;
   const showVipPrice =
     currentOption.specialPrice && currentOption.specialPrice < currentOption.offerPrice;
-  const mobileProductTags = [
-    ...(readOnly ? [{ label: "Preview", color: "bg-amber-600 tracking-wide" }] : []),
-    ...(product.isNew === true ? [{ label: "New", color: "bg-sky-600" }] : []),
-    ...(product.isBestSeller === true ? [{ label: "Best Seller", color: "bg-amber-500" }] : []),
-    ...(product.isFeatured === true ? [{ label: "Featured", color: "bg-violet-600" }] : []),
-    ...(product.isOffer === true ? [{ label: "Offer", color: "bg-emerald-700 tracking-wide" }] : []),
-  ];
+  const variantSummaryLabel =
+    product.options.length > 1
+      ? `${product.options.length} variants`
+      : `${currentOption.unitSize ?? ""}${currentOption.unit ?? ""}`.trim();
 
   const hasGenuineRating =
     typeof product.rating === "number" &&
@@ -212,9 +321,27 @@ export function ProductCard({
     !Number.isNaN(product.rating) &&
     !Number.isNaN(product.reviewCount);
 
+  const hasValidRatingScore =
+    typeof product.rating === "number" &&
+    product.rating > 0 &&
+    product.rating <= 5 &&
+    !Number.isNaN(product.rating);
+
+  const displayRating = hasGenuineRating
+    ? Math.min(5, product.rating)
+    : hasValidRatingScore
+      ? product.rating
+      : DEFAULT_PRODUCT_RATING;
+
+  const formattedRating = Number.isInteger(displayRating)
+    ? displayRating.toFixed(1)
+    : String(Number(displayRating.toFixed(1)));
+
   return (
     <div
+      ref={cardRootRef}
       data-product-card-root
+      data-product-id={product.id}
       className={`rounded-2xl ${compact ? "p-1.5 sm:p-space-md" : "p-2 sm:p-space-md"} flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow relative group border border-outline-variant/15 ${className}`}
     >
       {!readOnly && (
@@ -253,7 +380,12 @@ export function ProductCard({
                 />
               </div>
             ) : (
-              <Link to="/product" search={{ id: product.id } as any} className="absolute inset-0 flex items-center justify-center sm:inset-3">
+              <Link
+                to="/product"
+                search={{ id: product.id } as any}
+                onClick={() => saveProductReturnTarget(product.id)}
+                className="absolute inset-0 flex items-center justify-center sm:inset-3"
+              >
                 <img
                   src={product.imageUrl}
                   alt={product.name}
@@ -292,12 +424,12 @@ export function ProductCard({
               role="img"
               aria-label={product.productType === "veg" ? "Vegetarian product" : "Non-vegetarian product"}
               title={product.productType === "veg" ? "Vegetarian" : "Non-Vegetarian"}
-              className={`absolute bottom-1.5 right-1.5 z-10 flex h-4 w-4 items-center justify-center border bg-white shadow-sm sm:bottom-3 sm:right-3 sm:h-11 sm:w-11 ${
+              className={`absolute bottom-1.5 right-1.5 z-10 flex h-4 w-4 items-center justify-center border bg-white shadow-sm sm:bottom-3 sm:right-3 sm:h-5 sm:w-5 ${
                 product.productType === "veg" ? "border-[#138a36]" : "border-[#a63c22]"
               }`}
             >
               {product.productType === "veg" ? (
-                <span className="h-2.5 w-2.5 rounded-full bg-[#138a36] sm:h-6 sm:w-6" aria-hidden="true" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#138a36] sm:h-3 sm:w-3" aria-hidden="true" />
               ) : (
                 <span
                   className="h-2.5 w-2.5 bg-[#a63c22] sm:h-6 sm:w-6"
@@ -334,25 +466,6 @@ export function ProductCard({
           </div>
         )}
 
-        {/* Rating (Hidden when genuine rating data is unavailable) */}
-        {hasGenuineRating && (
-          <div
-            data-testid="product-rating-row"
-            className="flex items-center gap-1 text-secondary text-body-sm font-semibold mb-1"
-          >
-            <span
-              className="material-symbols-outlined text-[16px]"
-              style={{ fontVariationSettings: "'FILL' 1" }}
-            >
-              star
-            </span>
-            <span className="text-xs font-bold">{product.rating}</span>
-            <span className="text-on-surface-variant text-[11px]">
-              ({product.reviewCount})
-            </span>
-          </div>
-        )}
-
         {/* Title */}
         <Link
           to="/product"
@@ -360,46 +473,56 @@ export function ProductCard({
             id: product.id,
             ...(readOnly ? { catalogMode: "production-readonly" } : {}),
           } as any}
+          onClick={() => saveProductReturnTarget(product.id)}
           className="block min-w-0 overflow-hidden"
         >
           <h3 className="font-headline-sm text-label-button min-w-0 font-bold text-on-surface group-hover:text-primary transition-colors text-xs sm:text-sm">
             <ProductNameSlider name={t(product.name, product.tamilName)} />
           </h3>
         </Link>
-        <div className="mb-1 grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 sm:mb-space-sm sm:flex">
-          <p className="min-w-0 truncate font-body-sm text-[10px] text-on-surface-variant sm:flex-1 sm:text-xs">
-            {product.brand}
-          </p>
-          {mobileProductTags.length > 0 && (
-            <div
-              role="group"
-              aria-label="Product tags"
-              className="product-tag-scroller min-w-0 overflow-hidden whitespace-nowrap pb-0.5 sm:hidden"
-            >
-              <div className="product-tag-track">
-                {[false, true].map((isDuplicate) => (
-                  <span
-                    key={isDuplicate ? "duplicate" : "original"}
-                    aria-hidden={isDuplicate || undefined}
-                    className="product-tag-set"
-                  >
-                    {mobileProductTags.map((tag) => (
-                      <span
-                        key={tag.label}
-                        className={`product-tag-shimmer shrink-0 rounded-full px-1.5 py-0.5 text-[7px] font-bold uppercase text-white shadow-sm ${tag.color}`}
-                      >
-                        {tag.label}
-                      </span>
-                    ))}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="mb-1 flex min-w-0 items-center justify-between gap-1.5 sm:mb-space-sm">
+          <div
+            data-testid="product-rating-row"
+            aria-label={`Rated ${formattedRating} out of 5${hasGenuineRating ? ` from ${product.reviewCount} reviews` : ""}`}
+            className="flex shrink-0 items-center gap-1 text-on-surface"
+          >
+            <StarRatingIcons rating={displayRating} idPrefix={ratingStarClipId} />
+            <span className="text-[10px] font-bold leading-none sm:text-xs">
+              {formattedRating}
+            </span>
+            {hasGenuineRating && (
+              <span className="text-[9px] leading-none text-on-surface-variant sm:text-[11px]">
+                ({product.reviewCount})
+              </span>
+            )}
+          </div>
+          {variantSummaryLabel &&
+            (hasVariants && !readOnly ? (
+              <button
+                type="button"
+                data-testid="product-variant-summary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openVariantSelectionDialog();
+                }}
+                aria-label={`Select from ${variantSummaryLabel}`}
+                className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-primary underline decoration-primary/40 underline-offset-2 hover:text-primary-container sm:text-xs cursor-pointer"
+              >
+                {variantSummaryLabel}
+              </button>
+            ) : (
+              <span
+                data-testid="product-variant-summary"
+                className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-on-surface-variant sm:text-xs"
+              >
+                {variantSummaryLabel}
+              </span>
+            ))}
         </div>
 
         {/* Variant / Option Selector Pills (if product has multiple options) */}
-        {product.options.length > 1 && (
+        {/* {product.options.length > 1 && (
           <div className="flex items-center gap-1 mb-space-sm overflow-x-auto scrollbar-none pb-0.5">
             {product.options.map((opt, idx) => (
               <button
@@ -417,7 +540,7 @@ export function ProductCard({
               </button>
             ))}
           </div>
-        )}
+        )} */}
 
         {/* VIP Price Banner */}
         {showVipPrice && (
@@ -448,7 +571,7 @@ export function ProductCard({
             </span>
           )}
           {currentOption.mrp > currentOption.offerPrice && (
-            <span className="font-body-sm text-[11px] text-primary font-bold ml-auto">
+            <span className="font-body-sm text-[9px] text-primary font-bold ml-auto">
               Save ₹{currentOption.mrp - currentOption.offerPrice}
             </span>
           )}
@@ -462,16 +585,82 @@ export function ProductCard({
             <span className="material-symbols-outlined text-[16px]">visibility</span>
             <span>Read-Only Preview</span>
           </div>
-        ) : currentOption.stock <= 0 ? (
+        ) : isCardOutOfStock ? (
           <button
             disabled
             className="w-full py-2 px-space-md bg-surface-container text-outline rounded-xl font-label-button text-xs font-bold flex items-center justify-center gap-1 cursor-not-allowed"
           >
             Out of Stock
           </button>
+        ) : hasVariants ? (
+          totalVariantCartQty === 0 ? (
+            <button
+              type="button"
+              onClick={handleCardAddToCartClick}
+              className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95`}
+            >
+              <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
+              <span>Add to Cart</span>
+            </button>
+          ) : (
+            <div className="w-full flex items-center justify-between bg-primary text-on-primary rounded-xl p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (singleActiveVariant) {
+                    void handleDecrementOption(e, singleActiveVariant.cartKey, singleActiveVariant.qty);
+                  } else {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openVariantSelectionDialog();
+                  }
+                }}
+                className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all cursor-pointer sm:h-8 sm:w-8"
+                title={singleActiveVariant ? "Decrease quantity" : "Manage variants in cart"}
+                aria-label={singleActiveVariant ? "Decrease quantity" : "Manage variants in cart"}
+              >
+                <span className="material-symbols-outlined text-[18px]">remove</span>
+              </button>
+              <button
+                type="button"
+                data-testid="variant-cart-summary-trigger"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openVariantSelectionDialog();
+                }}
+                title="Select your option"
+                aria-label={`Select your option (${totalVariantCartQty} in cart)`}
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-0.5 px-1 font-headline-sm text-sm font-black text-white cursor-pointer"
+              >
+                <span>{totalVariantCartQty}</span>
+                <span className="material-symbols-outlined text-[15px] opacity-90" aria-hidden="true">
+                  expand_more
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (singleActiveVariant) {
+                    void handleIncrementOption(e, singleActiveVariant.cartKey, singleActiveVariant.qty);
+                  } else {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openVariantSelectionDialog();
+                  }
+                }}
+                className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all cursor-pointer sm:h-8 sm:w-8"
+                title={singleActiveVariant ? "Increase quantity" : "Add or edit variants"}
+                aria-label={singleActiveVariant ? "Increase quantity" : "Add or edit variants"}
+              >
+                <span className="material-symbols-outlined text-[18px]">add</span>
+              </button>
+            </div>
+          )
         ) : quantity === 0 ? (
           <button
-            onClick={handleAddToCart}
+            type="button"
+            onClick={handleCardAddToCartClick}
             className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95`}
           >
             <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
@@ -480,7 +669,8 @@ export function ProductCard({
         ) : (
           <div className="w-full flex items-center justify-between bg-primary text-on-primary rounded-xl p-1 shadow-sm">
             <button
-              onClick={handleDecrement}
+              type="button"
+              onClick={(e) => void handleDecrementOption(e, cartKey, quantity)}
               className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all cursor-pointer sm:h-8 sm:w-8"
               title="Decrease quantity"
             >
@@ -490,7 +680,8 @@ export function ProductCard({
               {quantity}
             </span>
             <button
-              onClick={handleIncrement}
+              type="button"
+              onClick={(e) => void handleIncrementOption(e, cartKey, quantity)}
               className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all cursor-pointer sm:h-8 sm:w-8"
               title="Increase quantity"
             >
@@ -500,116 +691,294 @@ export function ProductCard({
         )}
       </div>
 
-      {showLoginPrompt && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 px-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowLoginPrompt(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setShowLoginPrompt(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="wishlist-login-title"
-            className="w-full max-w-sm rounded-2xl bg-surface-container-lowest p-6 text-center text-on-surface shadow-2xl"
+      {showLoginPrompt &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 px-4 py-6"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setShowLoginPrompt(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setShowLoginPrompt(false);
+            }}
           >
-            <span className="material-symbols-outlined text-4xl text-primary">favorite</span>
-            <h2 id="wishlist-login-title" className="mt-3 text-lg font-bold">
-              Login to add your favourite products
-            </h2>
-            <p className="mt-2 text-sm text-on-surface-variant">
-              Sign in to save products to your wishlist.
-            </p>
-            <div className="mt-6 flex justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowLoginPrompt(false)}
-                className="rounded-xl border border-outline-variant/40 px-4 py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container-low"
-              >
-                Cancel
-              </button>
-              <Link
-                to="/login"
-                onClick={() => setShowLoginPrompt(false)}
-                className="rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-on-primary hover:bg-primary/90"
-              >
-                Go to Login
-              </Link>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {showShareDialog && (
-        <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 px-4 py-6"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowShareDialog(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setShowShareDialog(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={shareDialogTitleId}
-            className="w-full max-w-sm rounded-3xl bg-surface-container-lowest p-5 text-on-surface shadow-2xl sm:p-6"
-          >
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 id={shareDialogTitleId} className="text-lg font-bold">
-                  Share product
-                </h2>
-                <p className="mt-1 truncate text-sm text-on-surface-variant">{product.name}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowShareDialog(false)}
-                aria-label="Close share options"
-                className="-mr-1 -mt-1 rounded-full p-2 text-on-surface-variant hover:bg-surface-container-low"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {shareOptions.map((option) => (
-                <a
-                  key={option.name}
-                  href={option.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setShowShareDialog(false);
-                  }}
-                  className="flex min-h-12 items-center gap-2.5 rounded-xl border border-outline-variant/25 px-3 py-2.5 text-sm font-semibold transition-colors hover:bg-surface-container-low"
-                >
-                  <ShareOptionIcon name={option.name} />
-                  {option.name}
-                </a>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                void handleCopyShareLink();
-              }}
-              className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold text-on-primary transition-colors hover:bg-primary/90"
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="wishlist-login-title"
+              className="w-full max-w-sm rounded-2xl bg-surface-container-lowest p-6 text-center text-on-surface shadow-2xl"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">content_copy</span>
-              Copy link
-            </button>
-          </section>
-        </div>
-      )}
+              <span className="material-symbols-outlined text-4xl text-primary">favorite</span>
+              <h2 id="wishlist-login-title" className="mt-3 text-lg font-bold">
+                Login to add your favourite products
+              </h2>
+              <p className="mt-2 text-sm text-on-surface-variant">
+                Sign in to save products to your wishlist.
+              </p>
+              <div className="mt-6 flex justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPrompt(false)}
+                  className="rounded-xl border border-outline-variant/40 px-4 py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container-low"
+                >
+                  Cancel
+                </button>
+                <Link
+                  to="/login"
+                  onClick={() => setShowLoginPrompt(false)}
+                  className="rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-on-primary hover:bg-primary/90"
+                >
+                  Go to Login
+                </Link>
+              </div>
+            </section>
+          </div>,
+          document.body
+        )}
+
+      {showShareDialog &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 px-4 py-6"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setShowShareDialog(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setShowShareDialog(false);
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={shareDialogTitleId}
+              className="w-full max-w-sm rounded-3xl bg-surface-container-lowest p-5 text-on-surface shadow-2xl sm:p-6"
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 id={shareDialogTitleId} className="text-lg font-bold">
+                    Share product
+                  </h2>
+                  <p className="mt-1 truncate text-sm text-on-surface-variant">{product.name}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowShareDialog(false)}
+                  aria-label="Close share options"
+                  className="-mr-1 -mt-1 rounded-full p-2 text-on-surface-variant hover:bg-surface-container-low"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {shareOptions.map((option) => (
+                  <a
+                    key={option.name}
+                    href={option.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setShowShareDialog(false);
+                    }}
+                    className="flex min-h-12 items-center gap-2.5 rounded-xl border border-outline-variant/25 px-3 py-2.5 text-sm font-semibold transition-colors hover:bg-surface-container-low"
+                  >
+                    <ShareOptionIcon name={option.name} />
+                    {option.name}
+                  </a>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void handleCopyShareLink();
+                }}
+                className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold text-on-primary transition-colors hover:bg-primary/90"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">content_copy</span>
+                Copy link
+              </button>
+            </section>
+          </div>,
+          document.body
+        )}
+
+      {showVariantDialog &&
+        typeof document !== "undefined" &&
+        (() => {
+          const sortedOptions = sortProductOptions(product.options);
+          let totalPopupQty = 0;
+          let totalPopupSubtotal = 0;
+
+          sortedOptions.forEach(({ option: opt, originalIndex }) => {
+            const optionKey = buildCartKey(product.id, originalIndex, opt.unit, opt.unitSize);
+            const optionQty = getItemQuantity(optionKey);
+            const displayPrice =
+              isVipCustomer && opt.specialPrice ? opt.specialPrice : opt.offerPrice;
+            totalPopupQty += optionQty;
+            totalPopupSubtotal += displayPrice * optionQty;
+          });
+
+          return createPortal(
+            <div
+              data-testid="variant-dialog-backdrop"
+              className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 px-4 py-6"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  setShowVariantDialog(false);
+                }
+              }}
+            >
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={variantDialogTitleId}
+                className="w-full max-w-md rounded-3xl bg-surface-container-lowest p-5 text-on-surface shadow-2xl sm:p-6"
+              >
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 id={variantDialogTitleId} className="text-lg font-bold">
+                      Select your option
+                    </h2>
+                    <p className="mt-1 truncate text-sm text-on-surface-variant">
+                      {t(product.name, product.tamilName)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowVariantDialog(false)}
+                    aria-label="Close options"
+                    className="-mr-1 -mt-1 rounded-full p-2 text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">close</span>
+                  </button>
+                </div>
+
+                <ScrollableListContainer className="max-h-72 space-y-2.5 pr-0.5">
+                  {sortedOptions.map(({ option: opt, originalIndex }) => {
+                    const optionCartKey = buildCartKey(
+                      product.id,
+                      originalIndex,
+                      opt.unit,
+                      opt.unitSize
+                    );
+                    const optionQty = getItemQuantity(optionCartKey);
+                    const unitLabel = `${opt.unitSize}${opt.unit}`;
+                    const displayPrice =
+                      isVipCustomer && opt.specialPrice ? opt.specialPrice : opt.offerPrice;
+                    const savings = opt.mrp > opt.offerPrice ? opt.mrp - opt.offerPrice : 0;
+                    const rowSubtotal = displayPrice * optionQty;
+
+                    return (
+                      <div
+                        key={`${optionCartKey}-${originalIndex}`}
+                        data-testid={`variant-option-row-${originalIndex}`}
+                        className="flex items-center justify-between gap-2.5 rounded-2xl border border-outline-variant/25 bg-surface-container-low/50 px-3 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-on-surface">{unitLabel}</div>
+                          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                            <span className="font-price-card text-sm font-black text-on-surface">
+                              ₹{displayPrice}
+                            </span>
+                            {opt.mrp > opt.offerPrice && (
+                              <span className="font-price-mrp text-xs text-outline line-through">
+                                ₹{opt.mrp}
+                              </span>
+                            )}
+                            {savings > 0 && (
+                              <span className="text-[11px] font-bold text-primary">
+                                Save ₹{savings}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            data-testid={`variant-option-subtotal-${originalIndex}`}
+                            className={`min-w-[2.75rem] text-right text-xs font-bold ${
+                              optionQty > 0 ? "text-on-surface" : "text-on-surface-variant/70"
+                            }`}
+                          >
+                            ₹{rowSubtotal}
+                          </span>
+                          {opt.stock <= 0 ? (
+                            <span className="inline-flex min-w-[88px] items-center justify-center rounded-xl bg-surface-container px-2.5 py-2 text-xs font-bold text-outline">
+                              Out of Stock
+                            </span>
+                          ) : optionQty === 0 ? (
+                            <button
+                              type="button"
+                              disabled={pendingOptionIndex === originalIndex}
+                              onClick={(e) => void handleAddOptionToCart(e, originalIndex)}
+                              aria-label={`Add ${unitLabel}`}
+                              className="min-w-[88px] rounded-xl bg-primary-fixed px-4 py-2 text-xs font-bold text-on-primary-fixed shadow-sm transition-colors hover:bg-primary-fixed-dim active:scale-95 disabled:opacity-60 cursor-pointer"
+                            >
+                              Add
+                            </button>
+                          ) : (
+                            <div className="flex min-w-[88px] items-center justify-between rounded-xl bg-primary p-1 text-on-primary shadow-sm">
+                              <button
+                                type="button"
+                                onClick={(e) =>
+                                  void handleDecrementOption(e, optionCartKey, optionQty)
+                                }
+                                aria-label={`Decrease ${unitLabel} quantity`}
+                                title={`Decrease ${unitLabel} quantity`}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg transition-all hover:bg-white/10 active:scale-95 cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[16px]">
+                                  remove
+                                </span>
+                              </button>
+                              <span
+                                data-testid={`variant-option-qty-${originalIndex}`}
+                                className="px-1.5 text-xs font-black text-white"
+                              >
+                                {optionQty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={optionQty >= opt.stock}
+                                onClick={(e) =>
+                                  void handleIncrementOption(e, optionCartKey, optionQty)
+                                }
+                                aria-label={`Increase ${unitLabel} quantity`}
+                                title={`Increase ${unitLabel} quantity`}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg transition-all hover:bg-white/10 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[16px]">add</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </ScrollableListContainer>
+
+                <div className="mt-4 flex items-center justify-between border-t border-outline-variant/20 pt-3.5 text-sm">
+                  <span className="font-medium text-on-surface-variant">
+                    Subtotal ({totalPopupQty} {totalPopupQty === 1 ? "item" : "items"})
+                  </span>
+                  <span
+                    data-testid="variant-dialog-subtotal"
+                    className="text-base font-black text-on-surface"
+                  >
+                    ₹{totalPopupSubtotal}
+                  </span>
+                </div>
+              </section>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 }

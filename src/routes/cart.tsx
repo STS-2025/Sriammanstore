@@ -5,6 +5,7 @@ import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
+import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { CheckoutProgressBar } from "../components/checkout/CheckoutProgressBar";
 import { OrderBillSummary } from "../components/checkout/OrderBillSummary";
 import { CartDiscountControls } from "../components/checkout/CartDiscountControls";
@@ -13,10 +14,14 @@ import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useLanguage } from "../context/LanguageContext";
 import { productService } from "../services/productService";
+import { addressService } from "../services/addressService";
 import { authManager } from "../services/authAdapter";
 import { settingsService, DEFAULT_DELIVERY_SETTINGS, type StoreDeliverySettings } from "../services/settingsService";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
-import type { DeliverySlot, Product } from "../types";
+import { LocationPinPicker, type LocationCoordinates } from "../components/location/LocationPinPicker";
+import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
+import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
+import type { Address, DeliverySlot, Product } from "../types";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/cart")({
@@ -44,9 +49,14 @@ export function CartPage() {
     standardDeliveryFee,
     expressDeliveryFee,
     isExpressDeliveryAvailable,
+    setIsExpressAddressEligible,
     checkoutSettings,
+    selectedAddressId,
+    pinnedAddress,
     selectedSlotId,
     setDeliverySpeed,
+    setSelectedAddressId,
+    setPinnedAddress,
     setSelectedSlotId,
     updateQty,
     removeFromCart,
@@ -67,6 +77,9 @@ export function CartPage() {
   const navigate = useNavigate();
 
   const [quickAddProducts, setQuickAddProducts] = useState<Product[]>([]);
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [isAddressesLoading, setIsAddressesLoading] = useState(false);
+  const [addressesLoadedForUser, setAddressesLoadedForUser] = useState<string | null>(null);
   const [configuredDeliverySlots, setConfiguredDeliverySlots] = useState<DeliverySlot[]>([]);
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const [deliveryConfig, setDeliveryConfig] = useState<StoreDeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
@@ -74,6 +87,293 @@ export function CartPage() {
     () => getBookableDeliverySlots(configuredDeliverySlots, currentTime),
     [configuredDeliverySlots, currentTime],
   );
+
+  // Add/Edit Address & Pin-Pointed Location Modal State
+  const [showAddressModal, setShowAddressModal] = useState(false);
+  const [editingAddress, setEditingAddress] = useState<Address | null>(null);
+  const [newTag, setNewTag] = useState<"Home" | "Work" | "Other">("Home");
+  const [newName, setNewName] = useState(user?.name || "");
+  const [newPhone, setNewPhone] = useState(user?.phone || "");
+  const [newHouseNo, setNewHouseNo] = useState("");
+  const [newStreet, setNewStreet] = useState("");
+  const [newLandmark, setNewLandmark] = useState("");
+  const [newCity, setNewCity] = useState("");
+  const [newPincode, setNewPincode] = useState("");
+  const [newLat, setNewLat] = useState(0);
+  const [newLng, setNewLng] = useState(0);
+  const [showPinnedAddressPicker, setShowPinnedAddressPicker] = useState(false);
+  const [pinnedAddressStage, setPinnedAddressStage] = useState<"choice" | "map">("choice");
+  const [pinnedCoordinates, setPinnedCoordinates] = useState<LocationCoordinates | null>(null);
+  const [pinnedLocationAccuracyMeters, setPinnedLocationAccuracyMeters] = useState<number | null>(null);
+  const [isGettingPinnedLocation, setIsGettingPinnedLocation] = useState(false);
+  const [isApplyingPinnedAddress, setIsApplyingPinnedAddress] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (authLoading || isResolvingIdentity) return () => { active = false; };
+    if (!user?.id) {
+      setAddresses([]);
+      setIsAddressesLoading(false);
+      setAddressesLoadedForUser(null);
+      return () => { active = false; };
+    }
+    setIsAddressesLoading(true);
+    addressService
+      .getAddresses(user.id, user.legacySassId)
+      .then((addrList) => {
+        if (!active) return;
+        setAddresses(addrList || []);
+        setAddressesLoadedForUser(user.id);
+      })
+      .catch((error) => {
+        console.error("Failed to load saved delivery addresses for cart:", error);
+        if (!active) return;
+        setAddresses([]);
+        setAddressesLoadedForUser(user.id);
+      })
+      .finally(() => {
+        if (active) setIsAddressesLoading(false);
+      });
+    return () => { active = false; };
+  }, [user?.id, user?.legacySassId, authLoading, isResolvingIdentity]);
+
+  useEffect(() => {
+    if (pinnedAddress && (!selectedAddressId || selectedAddressId === pinnedAddress.id)) return;
+    if (addresses.length === 0) return;
+    if (!selectedAddressId || !addresses.some((addr) => addr.id === selectedAddressId)) {
+      const fallback = addresses.find((addr) => addr.isDefault) || addresses[0];
+      if (fallback) setSelectedAddressId?.(fallback.id);
+    }
+  }, [addresses, pinnedAddress, selectedAddressId, setSelectedAddressId]);
+
+  const selectedAddress = useMemo(() => {
+    if (pinnedAddress && (selectedAddressId === pinnedAddress.id || addresses.length === 0)) {
+      return pinnedAddress;
+    }
+    if (addresses.length === 0) return null;
+    return (
+      addresses.find((addr) => addr.id === selectedAddressId) ||
+      addresses.find((addr) => addr.isDefault) ||
+      addresses[0] ||
+      null
+    );
+  }, [addresses, pinnedAddress, selectedAddressId]);
+
+  const addressServiceability = useMemo(() => {
+    if (!selectedAddress) return null;
+    return addressService.validateDeliveryServiceability(selectedAddress, deliveryConfig);
+  }, [selectedAddress, deliveryConfig]);
+
+  const expressEligibility = useMemo(
+    () => addressService.validateExpressDeliveryEligibility(selectedAddress, deliveryConfig),
+    [selectedAddress, deliveryConfig]
+  );
+
+  const isAddressStateSettled = user?.id
+    ? !isAddressesLoading && addressesLoadedForUser === user.id
+    : !authLoading && !isResolvingIdentity;
+
+  useEffect(() => {
+    if (!isAddressStateSettled) return;
+    setIsExpressAddressEligible?.(expressEligibility.eligible);
+    if (!expressEligibility.eligible && deliverySpeed === "express") {
+      setDeliverySpeed?.("standard");
+    }
+  }, [
+    isAddressStateSettled,
+    expressEligibility.eligible,
+    deliverySpeed,
+    setIsExpressAddressEligible,
+    setDeliverySpeed,
+  ]);
+
+  const isExpressOptionAvailable =
+    (isExpressDeliveryAvailable ?? true) && expressEligibility.eligible;
+
+  const pinnedLocationServiceability = useMemo(() => {
+    if (!pinnedCoordinates) return null;
+    return addressService.validateDeliveryServiceability(pinnedCoordinates, deliveryConfig);
+  }, [pinnedCoordinates, deliveryConfig]);
+
+  const pinnedLocationExpressEligibility = useMemo(() => {
+    if (!pinnedCoordinates) return null;
+    return addressService.validateExpressDeliveryEligibility(pinnedCoordinates, deliveryConfig);
+  }, [pinnedCoordinates, deliveryConfig]);
+
+  const handleOpenNewAddressModal = () => {
+    setEditingAddress(null);
+    if (!newName && user?.name) setNewName(user.name);
+    if (!newPhone && user?.phone) setNewPhone(user.phone);
+    setNewHouseNo("");
+    setNewStreet("");
+    setNewLandmark("");
+    setNewCity(deliveryConfig.serviceAreaDistrict);
+    setNewPincode("");
+    setNewLat(0);
+    setNewLng(0);
+    setShowAddressModal(true);
+  };
+
+  const handleEditAddress = (address: Address) => {
+    setEditingAddress(address);
+    setNewTag(address.tag);
+    setNewName(address.name);
+    setNewPhone(address.phone);
+    setNewHouseNo(address.houseNo);
+    setNewStreet(address.street);
+    setNewLandmark(address.landmark || "");
+    setNewCity(address.city);
+    setNewPincode(address.pincode);
+    setNewLat(address.lat || 0);
+    setNewLng(address.lng || 0);
+    setShowAddressModal(true);
+  };
+
+  const handleNewStreetChange = (value: string) => {
+    setNewStreet(value);
+    const location = findDeliveryLocation(value, deliveryConfig.deliveryZones);
+    if (location) {
+      setNewCity(location.city);
+      setNewPincode(location.pincode);
+    }
+  };
+
+  const handleSaveAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.id) {
+      toast.info("Please sign in to save delivery addresses.");
+      return;
+    }
+    if (!newHouseNo.trim() || !newStreet.trim()) {
+      toast.error("Please fill in house number and street name");
+      return;
+    }
+    try {
+      const addressData = {
+        tag: newTag,
+        name: newName.trim() || user.name || "Customer",
+        phone: newPhone.trim() || user.phone || "",
+        houseNo: newHouseNo.trim(),
+        street: newStreet.trim(),
+        landmark: newLandmark.trim(),
+        city: newCity.trim(),
+        pincode: newPincode.trim(),
+        lat: newLat,
+        lng: newLng,
+      };
+
+      if (editingAddress) {
+        const updated = await addressService.updateAddress(editingAddress.id, {
+          ...addressData,
+          userId: user.id,
+        });
+        setAddresses((prev) => prev.map((address) => (address.id === updated.id ? updated : address)));
+        setPinnedAddress?.(null);
+        setSelectedAddressId?.(updated.id);
+        toast.success("Delivery address updated!");
+      } else {
+        const added = await addressService.addAddress({
+          ...addressData,
+          userId: user.id,
+          isDefault: true,
+        });
+        setAddresses((prev) => [added, ...prev]);
+        setPinnedAddress?.(null);
+        setSelectedAddressId?.(added.id);
+        toast.success("New delivery address saved!");
+      }
+
+      setShowAddressModal(false);
+      setEditingAddress(null);
+      setNewHouseNo("");
+      setNewStreet("");
+      setNewLandmark("");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save address");
+    }
+  };
+
+  const openPinnedAddressPicker = () => {
+    setPinnedCoordinates(null);
+    setPinnedLocationAccuracyMeters(null);
+    setPinnedAddressStage("choice");
+    setShowPinnedAddressPicker(true);
+  };
+
+  const chooseCurrentPinnedLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error("This browser does not provide location access.");
+      return;
+    }
+
+    setIsGettingPinnedLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setPinnedCoordinates({ lat: coords.latitude, lng: coords.longitude });
+        setPinnedLocationAccuracyMeters(coords.accuracy);
+        setPinnedAddressStage("map");
+        setIsGettingPinnedLocation(false);
+      },
+      (error) => {
+        setIsGettingPinnedLocation(false);
+        toast.error(
+          error.code === error.PERMISSION_DENIED
+            ? "Allow location access to use your current location."
+            : "Could not get your location. You can mark it on the map instead.",
+        );
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    );
+  };
+
+  const openPinMap = () => {
+    setPinnedCoordinates(null);
+    setPinnedLocationAccuracyMeters(null);
+    setPinnedAddressStage("map");
+  };
+
+  const handlePinnedCoordinatesChange = (coordinates: LocationCoordinates) => {
+    setPinnedCoordinates(coordinates);
+    setPinnedLocationAccuracyMeters(null);
+  };
+
+  const applyPinnedDeliveryAddress = async () => {
+    if (!pinnedCoordinates) {
+      toast.info("Choose your delivery point on the map first.");
+      return;
+    }
+
+    setIsApplyingPinnedAddress(true);
+    let postalAddress = null;
+    try {
+      postalAddress = await reverseGeocodeCoordinates(pinnedCoordinates);
+    } catch {
+      // Pin coordinates remain authoritative if reverse lookup is unavailable.
+    }
+
+    const coordinatesText = `${pinnedCoordinates.lat.toFixed(6)}, ${pinnedCoordinates.lng.toFixed(6)}`;
+    const nextPinnedAddress: Address = {
+      id: `pinned-delivery-${Date.now()}`,
+      userId: user?.id || "",
+      tag: "Other",
+      name: user?.name || "Pinned delivery location",
+      phone: user?.phone || "",
+      houseNo: postalAddress?.houseNo || "Pinned location",
+      street: postalAddress?.street || "Pinned map location",
+      landmark: `Pinned coordinates: ${coordinatesText}`,
+      city: postalAddress?.city || deliveryConfig.serviceAreaDistrict,
+      pincode: postalAddress?.pincode || "",
+      lat: pinnedCoordinates.lat,
+      lng: pinnedCoordinates.lng,
+      isDefault: false,
+    };
+
+    setPinnedAddress?.(nextPinnedAddress);
+    setSelectedAddressId?.(nextPinnedAddress.id);
+    setIsApplyingPinnedAddress(false);
+    setShowPinnedAddressPicker(false);
+    toast.success("Pinned delivery location selected");
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
@@ -161,6 +461,21 @@ export function CartPage() {
       return;
     }
     if (guestCartSyncError && !(await syncGuestCart())) return;
+    if (!selectedAddress) {
+      toast.info("Please select or add a delivery address to proceed.");
+      document.getElementById("cart-delivery-address")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+      return;
+    }
+    if (!addressServiceability?.eligible) {
+      toast.error(
+        addressServiceability?.reason ||
+          `Selected address is outside our ${deliveryConfig.deliveryRadiusKm}km delivery boundary.`
+      );
+      return;
+    }
     navigate({
       to: "/checkout",
       search: { step: 2 } as any,
@@ -255,6 +570,16 @@ export function CartPage() {
                       {cartCount} ITEMS
                     </span>
                   )}
+                  {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearCart}
+                  className="inline-flex justify-end items-center gap-1 self-end rounded-lg px-2 py-1 ml-10 text-xs font-bold text-error hover:bg-error/10 transition-colors cursor-pointer md:self-auto"
+                >
+                  <span className="material-symbols-outlined text-[16px]">delete_sweep</span>
+                  <span>Clear Cart</span>
+                </button>
+              )}
                 </div>
                 <p className="text-xs text-on-surface-variant hidden min-[500px]:block mt-0.5">
                   Carefully packed from Gobichettipalayam Hub
@@ -263,29 +588,30 @@ export function CartPage() {
             </div>
 
             {/* Checkout Progress Bar (Cart Step) */}
-            <div className="flex w-full h-3.75 flex-col items-end md:w-auto md:flex-row md:items-center md:gap-4">
-              {items.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearCart}
-                  className="inline-flex items-center gap-1 self-end rounded-lg px-2 py-1 text-xs font-bold text-error hover:bg-error/10 transition-colors cursor-pointer md:self-auto"
-                >
-                  <span className="material-symbols-outlined text-[16px]">delete_sweep</span>
-                  <span>Clear Cart</span>
-                </button>
-              )}
+            <div className="flex w-full h-3.75 flex-col items-end hidden md:block md:w-auto md:flex-row md:items-center md:gap-4">
               {items.length > 0 && (
                 <div className="hidden md:block">
                   <CheckoutProgressBar
                     currentStep={1}
+                    combinedCheckout
                     cartItemCount={cartCount}
-                    selectedAddressText="Choose delivery details in step 2"
+                    selectedAddressText={
+                      selectedAddress
+                        ? `${selectedAddress.city}, ${selectedAddress.pincode}`
+                        : "Choose delivery address below"
+                    }
                     onStepClick={(step) => {
                       if (step === 2) void handleProceedToCheckout();
                     }}
                     canNavigateToStep={(step) =>
                       step === 1 ||
-                      (step === 2 && items.length > 0 && !!user && !isGuestCartSyncing && !guestCartSyncError)
+                      (step === 2 &&
+                        items.length > 0 &&
+                        !!user &&
+                        !!selectedAddress &&
+                        !!addressServiceability?.eligible &&
+                        !isGuestCartSyncing &&
+                        !guestCartSyncError)
                     }
                   />
                 </div>
@@ -418,7 +744,7 @@ export function CartPage() {
 
                           {/* Third column: quantity + total on one line, wishlist + bin below */}
                           <div className="col-start-3 row-start-1 flex w-34 flex-col items-end gap-2 sm:w-45 sm:gap-3">
-                            <div className="flex w-full items-center justify-end gap-1.5 sm:justify-end sm:gap-3">
+                            <div className="flex w-[30px] items-center justify-end gap-1.5 sm:justify-end sm:gap-3">
                               <div className="flex shrink-0 items-center bg-surface-container-low rounded-lg p-0.5 border border-outline-variant/20">
                                 <button
                                   type="button"
@@ -482,7 +808,7 @@ export function CartPage() {
                   </Link>
 
                   {/* Subtotal Banner inside Cart Card */}
-                  {/* <div className="mt-6 pt-4 border-t border-outline-variant/15 flex flex-col items-start justify-between gap-2 text-xs bg-surface-container-low/50 p-3.5 rounded-2xl sm:flex-row sm:items-center">
+                  <div className="pt-4 border-t border-outline-variant/15 flex flex-col items-start justify-between gap-2 text-xs bg-surface-container-low/50 p-3.5 rounded-2xl sm:flex-row sm:items-center">
                     <span className="font-headline-sm font-bold text-on-surface flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-primary text-[18px]">
                         shopping_bag
@@ -494,7 +820,7 @@ export function CartPage() {
                         Catalog Savings: ₹{(cartTotalSavings ?? 0).toLocaleString("en-IN")} saved
                       </span>
                     )}
-                  </div> */}
+                  </div>
                 </div>
 
                 {/* 4. Saved for Later & Quick Add */}
@@ -575,8 +901,384 @@ export function CartPage() {
               {/* RIGHT COLUMN: Coupon, Smart Coins, Bill Summary, Quality Promise */}
               <div className="contents lg:block lg:col-span-4 lg:space-y-6">
                 <CartDiscountControls className="hidden lg:block order-5" />
+                {/* Delivery address sits immediately before delivery speed & slot so express availability reflects the address. */}
+                <section id="cart-delivery-address" className="order-2 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 shadow-sm sm:p-6">
+                  <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="material-symbols-outlined text-[20px] text-primary shrink-0">location_on</span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h2 className="font-headline-sm text-[15px] font-extrabold text-on-surface sm:text-base">
+                            Delivery Address
+                          </h2>
+                          {selectedAddress && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-primary/10 text-primary">
+                              {selectedAddress.tag || "HOME"}
+                            </span>
+                          )}
+                        </div>
+                        <p className="hidden sm:block text-[11px] text-on-surface-variant truncate">
+                          {selectedAddress && addressServiceability ? (
+                            deliveryConfig.deliveryZones.length > 0
+                              ? `${deliveryConfig.storeName} · ${addressServiceability.eligible ? "inside service area" : "outside service area"}`
+                              : `Delivering from ${deliveryConfig.storeName} (${addressServiceability.distanceKm} km)`
+                          ) : (
+                            deliveryConfig.deliveryZones.length > 0
+                              ? `Service zones: ${deliveryConfig.deliveryZones.join(", ")}`
+                              : `${deliveryConfig.storeName} · Service Radius: ${deliveryConfig.deliveryRadiusKm} KM`
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    {user && !isAddressesLoading && (
+                      <button
+                        type="button"
+                        onClick={handleOpenNewAddressModal}
+                        className="shrink-0 whitespace-nowrap text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">add</span>
+                        <span>{addresses.length === 0 ? "Add Address" : "Add"}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {!user ? (
+                    <div className="space-y-2.5">
+                      <div
+                        data-testid="guest-address-cart-banner"
+                        className="flex flex-col gap-3 rounded-2xl border border-dashed border-outline-variant/30 bg-surface-container-low/50 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <p className="text-[11px] leading-relaxed text-on-surface-variant">
+                          Sign in to select a saved address or pin your delivery location below to check Express 60-Min eligibility.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate({
+                              to: "/login",
+                              search: { redirect: "/cart" } as any,
+                            } as any)
+                          }
+                          className="shrink-0 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-primary-container cursor-pointer"
+                        >
+                          Sign In
+                        </button>
+                      </div>
+
+                      {pinnedAddress && (
+                        <div
+                          data-testid="pinned-address-cart-card"
+                          className="rounded-2xl border border-primary bg-primary/5 p-3.5 text-xs shadow-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-on-surface flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[16px] text-primary">location_on</span>
+                              Pinned delivery location
+                            </span>
+                            <span
+                              data-testid="cart-address-delivery-badge"
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                !addressServiceability?.eligible
+                                  ? "bg-error/10 text-error"
+                                  : expressEligibility.eligible
+                                    ? "bg-primary/10 text-primary"
+                                    : "bg-amber-500/15 text-amber-800"
+                              }`}
+                            >
+                              {!addressServiceability?.eligible
+                                ? "Outside Delivery Area"
+                                : expressEligibility.eligible
+                                  ? "Express & Standard"
+                                  : "Standard Delivery Only"}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-on-surface-variant">
+                            {pinnedAddress.street}, {pinnedAddress.city} {pinnedAddress.pincode}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-on-surface-variant">
+                            {pinnedAddress.landmark}
+                          </p>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={openPinnedAddressPicker}
+                        className="flex w-full items-start gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-3.5 text-left transition-colors hover:bg-primary/10 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-primary text-[20px]">pin_drop</span>
+                        <span>
+                          <span className="block text-xs font-bold text-primary">
+                            Use pin pointed address for delivery
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-on-surface-variant">
+                            Use your current location or mark the delivery point on a map.
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  ) : isAddressesLoading ? (
+                    <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3.5 text-xs text-on-surface-variant">
+                      Checking saved delivery addresses…
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {addresses.length === 0 && !pinnedAddress ? (
+                        <div
+                          data-testid="no-address-cart-banner"
+                          className="rounded-2xl border border-dashed border-primary/30 bg-primary/5 p-4 text-center flex flex-col items-center justify-center gap-2.5"
+                        >
+                          <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center">
+                            <span className="material-symbols-outlined text-[20px]">add_location_alt</span>
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-on-surface">No Delivery Address Found</p>
+                            <p className="mt-0.5 text-[11px] text-on-surface-variant">
+                              Please add a delivery address or pin your location to continue.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap justify-center">
+                            <button
+                              type="button"
+                              onClick={handleOpenNewAddressModal}
+                              className="bg-primary hover:bg-primary-container text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">add</span>
+                              <span>Add New Address</span>
+                            </button>
+                            <Link
+                              to="/addresses"
+                              search={{ redirect: "/cart", action: "new" } as any}
+                              className="bg-surface-container-low text-on-surface border border-outline-variant/30 hover:bg-surface-container px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1"
+                            >
+                              <span>Saved Addresses</span>
+                              <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+                            </Link>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {selectedAddress && (
+                            <div
+                              data-testid="delivery-address-cart-banner"
+                              className="rounded-2xl border border-primary/25 bg-primary/5 p-3.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold text-on-surface">
+                                  Delivering to {selectedAddress.tag || "Home"}
+                                </span>
+                                {!addressServiceability?.eligible ? (
+                                  <span
+                                    data-testid="cart-address-delivery-badge"
+                                    className="inline-flex items-center gap-1 rounded-full bg-error/10 px-2 py-0.5 text-[10px] font-bold text-error"
+                                  >
+                                    <span className="material-symbols-outlined text-[12px]">error</span>
+                                    Outside Delivery Area
+                                  </span>
+                                ) : expressEligibility.eligible ? (
+                                  <span
+                                    data-testid="cart-address-delivery-badge"
+                                    className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary"
+                                  >
+                                    <span className="material-symbols-outlined text-[12px]">bolt</span>
+                                    Express &amp; Standard
+                                  </span>
+                                ) : (
+                                  <span
+                                    data-testid="cart-address-delivery-badge"
+                                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800"
+                                  >
+                                    <span className="material-symbols-outlined text-[12px]">local_shipping</span>
+                                    Standard Delivery Only
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1.5 text-[11px] leading-relaxed text-on-surface-variant">
+                                {selectedAddress.name} — {selectedAddress.houseNo}, {selectedAddress.street}
+                                {selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""},{" "}
+                                {selectedAddress.city} {selectedAddress.pincode}
+                              </p>
+                              {!expressEligibility.eligible && expressEligibility.reason && (
+                                <p className="mt-1.5 text-[11px] font-semibold text-on-surface-variant">
+                                  {expressEligibility.reason}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {addresses.length > 0 && (
+                            <ScrollableListContainer className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                              {addresses.map((addr) => {
+                                const addrExpress = addressService.validateExpressDeliveryEligibility(
+                                  addr,
+                                  deliveryConfig
+                                );
+                                const addrServiceable = addressService.validateDeliveryServiceability(
+                                  addr,
+                                  deliveryConfig
+                                );
+                                const isSelected = selectedAddress?.id === addr.id;
+                                return (
+                                  <label
+                                    key={addr.id}
+                                    data-testid={`address-card-${addr.id}`}
+                                    className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-xs transition-all ${
+                                      isSelected
+                                        ? "border-primary bg-primary/5 shadow-xs"
+                                        : "border-outline-variant/20 bg-surface-container-low/40 hover:border-primary/40"
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name="cart_delivery_address"
+                                      aria-label={`${addr.tag || "Home"} - ${addr.city} ${addr.pincode}`}
+                                      checked={isSelected}
+                                      onChange={() => {
+                                        setPinnedAddress?.(null);
+                                        setSelectedAddressId?.(addr.id);
+                                      }}
+                                      className="mt-0.5 accent-primary cursor-pointer"
+                                    />
+                                    <span className="min-w-0 flex-1">
+                                      <span className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className="font-bold text-on-surface">
+                                          {addr.name} · {addr.tag || "Home"}
+                                        </span>
+                                        {isSelected && (
+                                          <button
+                                            type="button"
+                                            aria-label="Edit selected delivery address"
+                                            onClick={(event) => {
+                                              event.preventDefault();
+                                              event.stopPropagation();
+                                              handleEditAddress(addr);
+                                            }}
+                                            className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary hover:bg-primary/10"
+                                          >
+                                            <span className="material-symbols-outlined text-[13px]">edit</span>
+                                            Edit
+                                          </button>
+                                        )}
+                                      </span>
+                                      <span className="mt-0.5 block text-[11px] text-on-surface-variant">
+                                        #{addr.houseNo}, {addr.street}
+                                        {addr.landmark ? `, ${addr.landmark}` : ""}, {addr.city} - {addr.pincode}
+                                      </span>
+                                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        {addr.isDefault && (
+                                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-black text-primary">
+                                            Selected Default
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                                            !addrServiceable.eligible
+                                              ? "bg-error/10 text-error"
+                                              : addrExpress.eligible
+                                                ? "bg-primary/10 text-primary"
+                                                : "bg-amber-500/15 text-amber-800"
+                                          }`}
+                                        >
+                                          {!addrServiceable.eligible
+                                            ? `Outside ${deliveryConfig.deliveryRadiusKm} km (${addrServiceable.distanceKm} km)`
+                                            : addrExpress.eligible
+                                              ? "Express eligible"
+                                              : "Standard only"}
+                                        </span>
+                                      </span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </ScrollableListContainer>
+                          )}
+                        </>
+                      )}
+
+                      {pinnedAddress && (
+                        <label
+                          data-testid="pinned-address-cart-card"
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-xs transition-all ${
+                            selectedAddress?.id === pinnedAddress.id
+                              ? "border-primary bg-primary/5 shadow-xs"
+                              : "border-outline-variant/20 bg-surface-container-low/40 hover:border-primary/40"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="cart_delivery_address"
+                            checked={selectedAddress?.id === pinnedAddress.id}
+                            onChange={() => setSelectedAddressId?.(pinnedAddress.id)}
+                            className="mt-0.5 accent-primary"
+                          />
+                          <span className="material-symbols-outlined text-primary text-[18px]">location_on</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-bold text-on-surface">
+                              Pinned delivery location
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-relaxed text-on-surface-variant">
+                              {pinnedAddress.street}, {pinnedAddress.city} {pinnedAddress.pincode}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] text-on-surface-variant">
+                              {pinnedAddress.landmark}
+                            </span>
+                            {selectedAddress?.id === pinnedAddress.id && addressServiceability && (
+                              <span
+                                className={`mt-1 block text-[10px] font-semibold ${
+                                  addressServiceability.eligible ? "text-primary" : "text-error"
+                                }`}
+                              >
+                                {addressServiceability.eligible
+                                  ? `${addressServiceability.distanceKm} km from ${deliveryConfig.storeName} · ${
+                                      expressEligibility.eligible
+                                        ? "Express & Standard eligible"
+                                        : "Standard delivery only"
+                                    }`
+                                  : addressServiceability.reason}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={openPinnedAddressPicker}
+                        className="flex w-full items-start gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-3.5 text-left transition-colors hover:bg-primary/10 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-primary text-[20px]">pin_drop</span>
+                        <span>
+                          <span className="block text-xs font-bold text-primary">
+                            Use pin pointed address for delivery
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-on-surface-variant">
+                            Use your current location or mark the delivery point on a map.
+                          </span>
+                        </span>
+                      </button>
+
+                      {selectedAddress && addressServiceability && !addressServiceability.eligible && (
+                        <div
+                          data-testid="not-deliverable-banner"
+                          className="p-3.5 rounded-2xl bg-error/10 border border-error/30 text-error flex items-start gap-2.5 shadow-xs"
+                        >
+                          <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">error</span>
+                          <div>
+                            <h4 className="font-headline-sm text-xs font-bold">Address Not Deliverable</h4>
+                            <p className="text-[11px] mt-0.5 leading-relaxed text-error/90">
+                              {addressServiceability.reason ||
+                                (deliveryConfig.deliveryZones.length > 0
+                                  ? `Delivery is available in ${deliveryConfig.deliveryZones.join(", ")}. Please include your neighborhood in the address.`
+                                  : `Delivery is unavailable outside ${deliveryConfig.deliveryRadiusKm} km of ${deliveryConfig.storeAddress}.`)}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
                 {/* Delivery selection sits immediately before the bill summary. */}
-                <section id="cart-delivery-slot" className="order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 shadow-sm sm:p-6">
+                <section id="cart-delivery-slot" className="order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 pt-0 shadow-sm sm:p-6">
                   <div className="mb-3 flex items-center gap-2 sm:mb-4">
                     <span className="material-symbols-outlined text-[20px] text-secondary">bolt</span>
                     <h2 className="font-headline-sm text-[15px] font-extrabold text-on-surface sm:text-base">
@@ -584,15 +1286,15 @@ export function CartPage() {
                     </h2>
                   </div>
                   <p className="mb-3 hidden text-[11px] font-semibold text-on-surface-variant sm:block">
-                    Orders for today must be placed by {checkoutSettings.orderCutoffTime}.
+                    Orders for today must be placed by {checkoutSettings?.orderCutoffTime ?? "20:00"}.
                   </p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
-                    <label className={`flex cursor-pointer items-start gap-2 rounded-2xl border p-3 transition-colors ${deliverySpeed === "express" ? "border-primary bg-primary/5" : "border-outline-variant/20 bg-surface-container-low/40"} ${!isExpressDeliveryAvailable ? "cursor-not-allowed opacity-50" : ""}`}>
+                    <label className={`flex cursor-pointer items-start gap-2 rounded-2xl border p-3 transition-colors ${deliverySpeed === "express" && isExpressOptionAvailable ? "border-primary bg-primary/5" : "border-outline-variant/20 bg-surface-container-low/40"} ${!isExpressOptionAvailable ? "cursor-not-allowed opacity-50" : ""}`}>
                       <input
                         type="radio"
                         name="cart_delivery_speed"
-                        checked={deliverySpeed === "express"}
-                        disabled={!isExpressDeliveryAvailable}
+                        checked={deliverySpeed === "express" && isExpressOptionAvailable}
+                        disabled={!isExpressOptionAvailable}
                         onChange={() => setDeliverySpeed("express")}
                         className="mt-1 accent-primary"
                       />
@@ -602,9 +1304,15 @@ export function CartPage() {
                           <span>{expressDeliveryFee > 0 ? `₹${expressDeliveryFee}` : "FREE"}</span>
                         </span>
                         <span className="mt-1 block text-[11px] text-on-surface-variant">
-                          Arrives in 45–60 min
-                          {!isExpressDeliveryAvailable && (
-                            <> · Available daily from {checkoutSettings.expressStartHour}:00 to {checkoutSettings.expressEndHour}:00</>
+                          {isExpressOptionAvailable ? (
+                            "Arrives in 45–60 min"
+                          ) : !expressEligibility.eligible ? (
+                            expressEligibility.reason
+                          ) : (
+                            <>
+                              Available daily from {checkoutSettings?.expressStartHour ?? 6}:00 to{" "}
+                              {checkoutSettings?.expressEndHour ?? 21}:00
+                            </>
                           )}
                         </span>
                       </span>
@@ -644,7 +1352,7 @@ export function CartPage() {
                 </section>
                 {/* Bill Summary Card */}
                 <OrderBillSummary
-                  className="order-4"
+                  className="order-4 pt-0"
                   mode="cart"
                   ctaText="Proceed to Checkout"
                   disabled={items.length === 0}
@@ -655,6 +1363,317 @@ export function CartPage() {
             </div>
           )}
         </div>
+
+        {showPinnedAddressPicker && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pinned-delivery-title"
+              className="w-full max-w-lg overflow-hidden rounded-3xl bg-surface-container-lowest shadow-2xl"
+            >
+              <ScrollableListContainer className="max-h-[90vh] p-5 sm:p-6">
+                <div className="mb-5 flex items-center justify-between border-b border-outline-variant/15 pb-3">
+                  <div>
+                    <h2 id="pinned-delivery-title" className="font-headline-sm text-base font-extrabold text-on-surface">
+                      Pin your delivery location
+                    </h2>
+                    <p className="mt-1 text-xs text-on-surface-variant">
+                      Your order will include the exact map coordinates and check Express availability.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinnedAddressPicker(false)}
+                    aria-label="Close pinned delivery location"
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-outline hover:bg-surface-container"
+                  >
+                    <span className="material-symbols-outlined">close</span>
+                  </button>
+                </div>
+
+                {pinnedAddressStage === "choice" ? (
+                  <div className="space-y-3">
+                    <p className="mb-4 text-sm text-on-surface-variant">
+                      Choose how to mark the place where your delivery should arrive.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={chooseCurrentPinnedLocation}
+                      disabled={isGettingPinnedLocation}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-4 text-left hover:bg-primary/10 disabled:opacity-60 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-primary">my_location</span>
+                      <span>
+                        <span className="block text-sm font-bold text-on-surface">
+                          {isGettingPinnedLocation ? "Finding your location…" : "Track current location"}
+                        </span>
+                        <span className="mt-1 block text-xs text-on-surface-variant">
+                          Allow location access, then review the pin on the map.
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openPinMap}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-outline-variant/30 p-4 text-left hover:border-primary/40 hover:bg-surface-container-low cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-primary">add_location_alt</span>
+                      <span>
+                        <span className="block text-sm font-bold text-on-surface">Mark your area with a pin</span>
+                        <span className="mt-1 block text-xs text-on-surface-variant">
+                          Tap the map or drag the marker to the delivery point.
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <button
+                      type="button"
+                      onClick={() => setPinnedAddressStage("choice")}
+                      className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                    >
+                      Change location method
+                    </button>
+                    <LocationPinPicker
+                      position={pinnedCoordinates}
+                      onChange={handlePinnedCoordinatesChange}
+                      accuracyMeters={pinnedLocationAccuracyMeters}
+                    />
+                    {pinnedLocationServiceability && (
+                      <div className="space-y-1">
+                        <p
+                          className={`text-xs font-semibold ${
+                            pinnedLocationServiceability.eligible ? "text-primary" : "text-error"
+                          }`}
+                        >
+                          {pinnedLocationServiceability.eligible
+                            ? `${pinnedLocationServiceability.distanceKm} km from ${deliveryConfig.storeName} · within delivery area`
+                            : pinnedLocationServiceability.reason}
+                        </p>
+                        {pinnedLocationServiceability.eligible && pinnedLocationExpressEligibility && (
+                          <p
+                            className={`text-[11px] font-semibold ${
+                              pinnedLocationExpressEligibility.eligible ? "text-primary" : "text-amber-800"
+                            }`}
+                          >
+                            {pinnedLocationExpressEligibility.eligible
+                              ? "Express 60-Min & Standard delivery available at this pin"
+                              : pinnedLocationExpressEligibility.reason}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowPinnedAddressPicker(false)}
+                        className="rounded-xl border border-outline-variant/30 px-4 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-low"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void applyPinnedDeliveryAddress()}
+                        disabled={
+                          !pinnedCoordinates ||
+                          !pinnedLocationServiceability?.eligible ||
+                          isApplyingPinnedAddress
+                        }
+                        className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isApplyingPinnedAddress ? "Setting location…" : "Use this delivery point"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </ScrollableListContainer>
+            </section>
+          </div>
+        )}
+
+        {showAddressModal && (
+          <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-md overflow-hidden rounded-3xl bg-surface-container-lowest shadow-2xl animate-in fade-in zoom-in-95 duration-200">
+              <ScrollableListContainer className="max-h-[90vh] p-6">
+                <div className="flex items-center justify-between mb-4 pb-2 border-b border-outline-variant/15">
+                  <h3 className="font-headline-sm text-base font-extrabold text-on-surface">
+                    {editingAddress ? "Edit Delivery Address" : "Add New Delivery Address"}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddressModal(false)}
+                    className="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-outline cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveAddress} className="space-y-4">
+                  <LocationPinPicker
+                    position={newLat !== 0 || newLng !== 0 ? { lat: newLat, lng: newLng } : null}
+                    onChange={(position) => {
+                      setNewLat(position.lat);
+                      setNewLng(position.lng);
+                    }}
+                    onAddressResolved={(address) => {
+                      if (address.city) setNewCity(address.city);
+                      if (address.pincode) setNewPincode(address.pincode);
+                    }}
+                  />
+
+                  <div className="flex gap-2">
+                    {(["Home", "Work", "Other"] as const).map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setNewTag(tag)}
+                        className={`flex-1 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                          newTag === tag
+                            ? "bg-primary text-white border-primary"
+                            : "bg-surface-container-low text-on-surface-variant border-outline-variant/20 hover:border-primary"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                        Recipient Name
+                      </label>
+                      <input
+                        type="text"
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="Full Name"
+                        className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                        Phone Number
+                      </label>
+                      <input
+                        type="text"
+                        value={newPhone}
+                        onChange={(e) => setNewPhone(e.target.value)}
+                        placeholder="+91..."
+                        className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                      House / Flat / Door No. *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newHouseNo}
+                      onChange={(e) => setNewHouseNo(e.target.value)}
+                      placeholder="e.g. Plot 14, Door 2B"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                      Street & Area *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newStreet}
+                      onChange={(e) => handleNewStreetChange(e.target.value)}
+                      list="cart-delivery-areas"
+                      placeholder="Type or choose a nearby area"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <datalist id="cart-delivery-areas">
+                      {getDeliveryAreaSuggestions(deliveryConfig.deliveryZones).map((area) => (
+                        <option key={area} value={area} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                      Landmark (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={newLandmark}
+                      onChange={(e) => setNewLandmark(e.target.value)}
+                      placeholder="e.g. Near Amman Kovil"
+                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                        City
+                      </label>
+                      <input
+                        type="text"
+                        value={newCity}
+                        onChange={(e) => setNewCity(e.target.value)}
+                        placeholder={deliveryConfig.serviceAreaDistrict}
+                        className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                        PIN Code
+                      </label>
+                      <input
+                        type="text"
+                        value={newPincode}
+                        onChange={(e) => setNewPincode(e.target.value)}
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="Suggested from area"
+                        className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddressModal(false)}
+                      className="flex-1 py-2.5 rounded-xl border border-outline-variant/30 text-xs font-bold text-outline hover:bg-surface-container transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-2.5 rounded-xl bg-primary text-white font-headline-sm text-xs font-bold hover:bg-primary-container transition-colors shadow-md cursor-pointer"
+                    >
+                      {editingAddress ? "Save Changes" : "Save Address"}
+                    </button>
+                  </div>
+
+                  <div className="text-center pt-1 border-t border-outline-variant/10">
+                    <Link
+                      to="/addresses"
+                      search={{ redirect: "/cart", action: "new" } as any}
+                      className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Manage all saved addresses in Address Book</span>
+                      <span className="material-symbols-outlined text-[13px]">open_in_new</span>
+                    </Link>
+                  </div>
+                </form>
+              </ScrollableListContainer>
+            </div>
+          </div>
+        )}
       </main>
 
       <StoreFooter />

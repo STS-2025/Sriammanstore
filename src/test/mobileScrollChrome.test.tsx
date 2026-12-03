@@ -1,0 +1,332 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import { StoreHeader } from "../components/layout/StoreHeader";
+import { BottomNav } from "../components/layout/BottomNav";
+import {
+  MOBILE_SCROLL_SHOW_DELAY_MS,
+  resetMobileScrollHide,
+  shouldEnableMobileScrollHide,
+} from "../hooks/useMobileScrollHide";
+
+let mockPathname = "/";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to, ...props }: any) => (
+    <a href={typeof to === "string" ? to : "/"} {...props}>
+      {children}
+    </a>
+  ),
+  useNavigate: () => vi.fn(),
+  useRouterState: () => ({ location: { pathname: mockPathname } }),
+}));
+
+vi.mock("../context/AuthContext", () => ({
+  useAuth: () => ({ user: null, isLoading: false }),
+}));
+
+vi.mock("../context/CartContext", () => ({
+  useCart: () => ({ cartCount: 2, cartSubtotal: 199 }),
+}));
+
+vi.mock("../context/NotificationContext", () => ({
+  useNotifications: () => ({ unreadCount: 0 }),
+}));
+
+vi.mock("../context/LanguageContext", () => ({
+  useLanguage: () => ({
+    language: "en",
+    toggleLanguage: vi.fn(),
+    t: (en: string) => en,
+  }),
+}));
+
+vi.mock("../hooks/useCartFlyAnimation", () => ({
+  useCartFlyAnimation: () => false,
+}));
+
+vi.mock("../services/productService", () => ({
+  productService: {
+    getHomepageCategories: vi.fn(async () => []),
+    getCategories: vi.fn(async () => []),
+  },
+}));
+
+vi.mock("../services/addressService", () => ({
+  addressService: {
+    getAddresses: vi.fn(async () => []),
+    validateDeliveryServiceability: vi.fn(() => ({ serviceable: true })),
+  },
+}));
+
+vi.mock("../services/settingsService", () => ({
+  DEFAULT_DELIVERY_SETTINGS: {
+    storeLatitude: 0,
+    storeLongitude: 0,
+    maxDeliveryRadiusKm: 10,
+  },
+  settingsService: {
+    getDeliveryConfiguration: vi.fn(async () => ({
+      storeLatitude: 0,
+      storeLongitude: 0,
+      maxDeliveryRadiusKm: 10,
+    })),
+  },
+}));
+
+describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockPathname = "/";
+    window.history.replaceState({}, "", "/");
+    Object.defineProperty(window, "scrollY", { value: 0, writable: true, configurable: true });
+    resetMobileScrollHide();
+  });
+
+  afterEach(() => {
+    resetMobileScrollHide();
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("hides both StoreHeader and BottomNav while scrolling on enabled pages and shows them after stopping", () => {
+    mockPathname = "/product";
+    window.history.replaceState({}, "", "/product");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 240, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+
+    const firstPauseMs = Math.max(50, Math.floor(MOBILE_SCROLL_SHOW_DELAY_MS * 0.6));
+    const secondPauseMs = Math.max(50, Math.floor(MOBILE_SCROLL_SHOW_DELAY_MS * 0.8));
+
+    act(() => {
+      vi.advanceTimersByTime(firstPauseMs);
+    });
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+
+    // Continuing to scroll resets the idle timeout.
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 380, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(secondPauseMs);
+    });
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+
+    act(() => {
+      vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS - secondPauseMs);
+    });
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+  });
+
+  it("reacts to scrollable product list containers and ignores horizontal carousels", () => {
+    mockPathname = "/shop";
+    window.history.replaceState({}, "", "/shop");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    const horizontalRow = document.createElement("div");
+    Object.defineProperty(horizontalRow, "scrollHeight", { value: 200 });
+    Object.defineProperty(horizontalRow, "clientHeight", { value: 200 });
+    Object.defineProperty(horizontalRow, "scrollTop", { value: 0 });
+    document.body.appendChild(horizontalRow);
+
+    act(() => {
+      horizontalRow.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+    horizontalRow.remove();
+
+    const shopScrollSection = document.createElement("section");
+    Object.defineProperty(shopScrollSection, "scrollHeight", { value: 1200 });
+    Object.defineProperty(shopScrollSection, "clientHeight", { value: 450 });
+    Object.defineProperty(shopScrollSection, "scrollTop", { value: 180, writable: true });
+    document.body.appendChild(shopScrollSection);
+
+    act(() => {
+      shopScrollSection.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-0");
+    expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+
+    // Waiting after scroll pause on /shop still keeps StoreHeader hidden and BottomNav visible
+    act(() => {
+      vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS);
+    });
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-0");
+
+    // Partial upward scroll before reaching top end keeps StoreHeader hidden on /shop
+    act(() => {
+      Object.defineProperty(shopScrollSection, "scrollTop", { value: 90, writable: true });
+      shopScrollSection.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-0");
+
+    // Reaching top end restores StoreHeader and keeps BottomNav visible
+    act(() => {
+      Object.defineProperty(shopScrollSection, "scrollTop", { value: 0, writable: true });
+      shopScrollSection.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+    shopScrollSection.remove();
+  });
+
+  it("keeps StoreHeader and BottomNav visible on transactional and form pages", () => {
+    expect(shouldEnableMobileScrollHide("/checkout")).toBe(false);
+    expect(shouldEnableMobileScrollHide("/cart")).toBe(false);
+    expect(shouldEnableMobileScrollHide("/login")).toBe(false);
+
+    mockPathname = "/checkout";
+    window.history.replaceState({}, "", "/checkout");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 300, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+  });
+
+  it("shows header search bar on Home only when scrolling upwards (or at top), while BottomNav returns after idle delay", () => {
+    mockPathname = "/";
+    window.history.replaceState({}, "", "/");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+
+    // Scroll down on Home -> both header and BottomNav hide
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 260, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+    expect(screen.getByTestId("mobile-header-search-row")).toBeInTheDocument();
+
+    // After idle delay without scrolling upwards -> BottomNav reappears, but Home header stays hidden
+    act(() => {
+      vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS);
+    });
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-0");
+
+    // Scroll upwards -> Home header reveals immediately and stays visible even after idle
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 200, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("translate-y-0");
+    expect(screen.getByTestId("mobile-header-search-row")).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS);
+    });
+    expect(header.className).toContain("translate-y-0");
+
+    // Scroll down again -> Home header hides immediately
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 320, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("-translate-y-full");
+
+    // Returning to top restores header and hides scrolled search row
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 0, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("translate-y-0");
+    expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+  });
+
+  it("opens header search in place when BottomNav Search is clicked without scrolling to top", () => {
+    const scrollToSpy = vi.fn();
+    window.scrollTo = scrollToSpy;
+
+    mockPathname = "/product";
+    window.history.replaceState({}, "", "/product");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 420, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    const header = container.querySelector("header")!;
+    expect(header.className).toContain("-translate-y-full");
+
+    const searchTabBtn = screen.getByRole("button", { name: /Browse all products/i });
+    fireEvent.click(searchTabBtn);
+
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect(header.className).toContain("translate-y-0");
+    const headerInput = document.getElementById("store-header-mobile-search-input");
+    expect(headerInput).toBeInTheDocument();
+    expect(document.activeElement).toBe(headerInput);
+  });
+});

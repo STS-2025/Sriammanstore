@@ -24,10 +24,7 @@ import { apiClient } from "../services/apiClient";
 import type { Address, DeliverySlot } from "../types";
 import { toast } from "sonner";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
-import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
-import { LocationPinPicker, type LocationCoordinates } from "../components/location/LocationPinPicker";
-import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
 
 /**
  * Safely normalizes and humanizes checkout errors so that internal Firestore
@@ -105,17 +102,15 @@ export const Route = createFileRoute("/checkout")({
   validateSearch: (
     search: Record<string, unknown>
   ): {
-    step?: 2 | 3 | 4 | undefined;
-    newAddress?: boolean | undefined;
+    step?: 2 | 3 | undefined;
   } => {
     const raw = search["step"];
-    let step: 2 | 3 | 4 = 2;
-    // Step 3 is the final visible checkout step. Keep accepting step 4 for
-    // older checkout links and normalize it to the same confirmation screen.
-    if (raw === 3 || raw === "3" || raw === "confirm" || raw === 4 || raw === "4" || raw === "payment") step = 4;
+    let step: 2 | 3 = 2;
+    if (raw === 3 || raw === "3" || raw === 4 || raw === "4" || raw === "payment") {
+      step = 3;
+    }
     return {
       step,
-      newAddress: search["newAddress"] === true || search["newAddress"] === "true",
     };
   },
   head: () => ({
@@ -147,8 +142,11 @@ export function CheckoutPage() {
     deliveryFee,
     deliverySettingsError,
     checkoutSettings,
+    setDeliverySpeed,
+    setIsExpressAddressEligible,
     finalTotal,
     selectedAddressId,
+    pinnedAddress,
     selectedSlotId,
     paymentMethod,
     selectedUpiId,
@@ -173,19 +171,25 @@ export function CheckoutPage() {
   } = useAuth();
   const { refreshNotifications } = useNotifications();
 
-  const currentStep: 2 | 3 | 4 = searchParams.step === 4 ? 4 : searchParams.step === 3 ? 3 : 2;
-  const progressStep: 2 | 3 = currentStep === 2 ? 2 : 3;
+  const currentStep: 2 | 3 = searchParams.step === 3 ? 3 : 2;
+  const progressStep: 2 | 3 = currentStep;
 
   useEffect(() => {
     const rawStep = new URLSearchParams(window.location.search).get("step");
-    if (rawStep === "4" || rawStep === "confirm" || rawStep === "payment") {
+    if (rawStep === "4" || rawStep === "payment") {
       navigate({
         to: "/checkout",
-        search: { step: 3, newAddress: searchParams.newAddress || undefined } as any,
+        search: { step: 3 } as any,
+        replace: true,
+      });
+    } else if (rawStep === "confirm") {
+      navigate({
+        to: "/checkout",
+        search: { step: 2 } as any,
         replace: true,
       });
     }
-  }, [navigate, searchParams.newAddress]);
+  }, [navigate]);
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [configuredDeliverySlots, setConfiguredDeliverySlots] = useState<DeliverySlot[]>([]);
@@ -196,7 +200,7 @@ export function CheckoutPage() {
   );
   const [deliveryConfig, setDeliveryConfig] = useState<StoreDeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
   const [paymentConfig, setPaymentConfig] = useState<StorePaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const codAmountLimit = paymentConfig.maxCodAmount ?? DEFAULT_PAYMENT_SETTINGS.maxCodAmount;
+  const codAmountLimit = paymentConfig.maxCodAmount ?? DEFAULT_PAYMENT_SETTINGS.maxCodAmount ?? 3000;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
@@ -206,28 +210,7 @@ export function CheckoutPage() {
   const [gstinNumber, setGstinNumber] = useState("");
   const [cardCvv, setCardCvv] = useState("");
   const [upiVerified, setUpiVerified] = useState(true);
-
-  // New Address Modal state
-  const [showAddressModal, setShowAddressModal] = useState(false);
-  const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [showPhoneVerificationModal, setShowPhoneVerificationModal] = useState(false);
-  const [newTag, setNewTag] = useState<"Home" | "Work" | "Other">("Home");
-  const [newName, setNewName] = useState(user?.name || "");
-  const [newPhone, setNewPhone] = useState(user?.phone || "");
-  const [newHouseNo, setNewHouseNo] = useState("");
-  const [newStreet, setNewStreet] = useState("");
-  const [newLandmark, setNewLandmark] = useState("");
-  const [newCity, setNewCity] = useState("");
-  const [newPincode, setNewPincode] = useState("");
-  const [newLat, setNewLat] = useState(0);
-  const [newLng, setNewLng] = useState(0);
-  const [pinnedAddress, setPinnedAddress] = useState<Address | null>(null);
-  const [showPinnedAddressPicker, setShowPinnedAddressPicker] = useState(false);
-  const [pinnedAddressStage, setPinnedAddressStage] = useState<"choice" | "map">("choice");
-  const [pinnedCoordinates, setPinnedCoordinates] = useState<LocationCoordinates | null>(null);
-  const [pinnedLocationAccuracyMeters, setPinnedLocationAccuracyMeters] = useState<number | null>(null);
-  const [isGettingPinnedLocation, setIsGettingPinnedLocation] = useState(false);
-  const [isApplyingPinnedAddress, setIsApplyingPinnedAddress] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
@@ -252,7 +235,6 @@ export function CheckoutPage() {
         setAddresses(addrList || []);
         if (dConfig) {
           setDeliveryConfig(dConfig);
-          setNewCity(dConfig.serviceAreaDistrict);
         }
         if (pConfig) setPaymentConfig(pConfig);
 
@@ -337,12 +319,27 @@ export function CheckoutPage() {
     return addressService.validateDeliveryServiceability(selectedAddress, deliveryConfig);
   }, [selectedAddress, deliveryConfig]);
 
-  const pinnedLocationServiceability = useMemo(() => {
-    if (!pinnedCoordinates) return null;
-    return addressService.validateDeliveryServiceability(pinnedCoordinates, deliveryConfig);
-  }, [pinnedCoordinates, deliveryConfig]);
+  const expressEligibility = useMemo(
+    () => addressService.validateExpressDeliveryEligibility(selectedAddress, deliveryConfig),
+    [selectedAddress, deliveryConfig]
+  );
 
-  // Step 2 collects the cart and delivery choices; Step 4 confirms and pays.
+  useEffect(() => {
+    if (loading || !user?.id) return;
+    setIsExpressAddressEligible?.(expressEligibility.eligible);
+    if (!expressEligibility.eligible && deliverySpeed === "express") {
+      setDeliverySpeed?.("standard");
+    }
+  }, [
+    loading,
+    user?.id,
+    expressEligibility.eligible,
+    deliverySpeed,
+    setIsExpressAddressEligible,
+    setDeliverySpeed,
+  ]);
+
+  // Step 2 confirms delivery details and items; Step 3 completes payment.
   const canGoToPayment = useMemo(() => {
     return selectedAddress !== null && geofenceStatus.eligible && items.length > 0 && isDeliveryPhoneVerified;
   }, [selectedAddress, geofenceStatus.eligible, items.length, isDeliveryPhoneVerified]);
@@ -354,54 +351,32 @@ export function CheckoutPage() {
       !isOrderCutoffPassed(checkoutSettings.orderCutoffTime);
   }, [canGoToPayment, cartSubtotal, cartCount, checkoutSettings.minimumOrderAmount, checkoutSettings.maxItemsPerOrder, checkoutSettings.orderCutoffTime]);
 
-  const handleOpenNewAddressModal = () => {
-    setEditingAddress(null);
-    if (!newName && user?.name) setNewName(user.name);
-    if (!newPhone && user?.phone) setNewPhone(user.phone);
-    setNewHouseNo("");
-    setNewStreet("");
-    setNewLandmark("");
-    setNewCity(deliveryConfig.serviceAreaDistrict);
-    setNewPincode("");
-    setNewLat(0);
-    setNewLng(0);
-    setShowAddressModal(true);
+  const scrollToCartSection = (sectionId: string) => {
+    navigate({ to: "/cart" });
+    let attempts = 0;
+    const scrollToTarget = () => {
+      const section = document.getElementById(sectionId);
+      if (section) {
+        section.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (attempts++ < 40) {
+        window.setTimeout(scrollToTarget, 50);
+      }
+    };
+    window.setTimeout(scrollToTarget, 100);
   };
 
-  const handleEditAddress = (address: Address) => {
-    setEditingAddress(address);
-    setNewTag(address.tag);
-    setNewName(address.name);
-    setNewPhone(address.phone);
-    setNewHouseNo(address.houseNo);
-    setNewStreet(address.street);
-    setNewLandmark(address.landmark || "");
-    setNewCity(address.city);
-    setNewPincode(address.pincode);
-    setNewLat(address.lat || 0);
-    setNewLng(address.lng || 0);
-    setShowAddressModal(true);
+  const handleChangeAddress = () => {
+    scrollToCartSection("cart-delivery-address");
   };
 
-  const handleNewStreetChange = (value: string) => {
-    setNewStreet(value);
-    const location = findDeliveryLocation(value, deliveryConfig.deliveryZones);
-    if (location) {
-      setNewCity(location.city);
-      setNewPincode(location.pincode);
-    }
+  const handleChangeDeliverySlot = () => {
+    scrollToCartSection("cart-delivery-slot");
   };
-
-  useEffect(() => {
-    if (searchParams.newAddress) {
-      handleOpenNewAddressModal();
-    }
-  }, [searchParams.newAddress, user]);
 
   const validateDeliveryDetails = () => {
     if (!selectedAddress) {
-      handleOpenNewAddressModal();
-      toast.info("Please add a delivery address to proceed.");
+      toast.info("Please select or add a delivery address on the cart page.");
+      handleChangeAddress();
       return false;
     }
     if (!geofenceStatus.eligible) {
@@ -435,12 +410,6 @@ export function CheckoutPage() {
     return true;
   };
 
-  const handleContinueToConfirmDetails = () => {
-    if (!validateDeliveryDetails() || !validateOrderLimits()) return;
-    navigate({ to: "/checkout", search: { step: 3 } as any });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
   const handleContinueToPayment = () => {
     if (!validateDeliveryDetails() || !validateOrderLimits()) return;
     navigate({ to: "/checkout", search: { step: 3 } as any });
@@ -457,156 +426,9 @@ export function CheckoutPage() {
       return;
     }
     if (targetStep === 3 || targetStep === 4) {
-      void handleContinueToConfirmDetails();
+      void handleContinueToPayment();
       return;
     }
-  };
-
-  const handleChangeDeliverySlot = () => {
-    navigate({ to: "/cart" });
-    let attempts = 0;
-    const scrollToDeliverySlot = () => {
-      const section = document.getElementById("cart-delivery-slot");
-      if (section) {
-        section.scrollIntoView({ behavior: "smooth", block: "center" });
-      } else if (attempts++ < 40) {
-        window.setTimeout(scrollToDeliverySlot, 50);
-      }
-    };
-    window.setTimeout(scrollToDeliverySlot, 100);
-  };
-  const handleSaveAddress = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newHouseNo.trim() || !newStreet.trim()) {
-      toast.error("Please fill in house number and street name");
-      return;
-    }
-    try {
-      const addressData = {
-        tag: newTag,
-        name: newName.trim() || user!.name || "Customer",
-        phone: newPhone.trim() || user!.phone || "",
-        houseNo: newHouseNo.trim(),
-        street: newStreet.trim(),
-        landmark: newLandmark.trim(),
-        city: newCity.trim(),
-        pincode: newPincode.trim(),
-        lat: newLat,
-        lng: newLng,
-      };
-
-      if (editingAddress) {
-        const updated = await addressService.updateAddress(editingAddress.id, {
-          ...addressData,
-          userId: user!.id,
-        });
-        setAddresses((prev) => prev.map((address) => address.id === updated.id ? updated : address));
-        setPinnedAddress(null);
-        setSelectedAddressId(updated.id);
-        toast.success("Delivery address updated!");
-      } else {
-        const added = await addressService.addAddress({
-          ...addressData,
-          userId: user!.id,
-          isDefault: true,
-        });
-        setAddresses((prev) => [added, ...prev]);
-        setPinnedAddress(null);
-        setSelectedAddressId(added.id);
-        toast.success("New delivery address saved!");
-      }
-
-      setShowAddressModal(false);
-      setEditingAddress(null);
-      setNewHouseNo("");
-      setNewStreet("");
-      setNewLandmark("");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save address");
-    }
-  };
-
-  const openPinnedAddressPicker = () => {
-    setPinnedCoordinates(null);
-    setPinnedLocationAccuracyMeters(null);
-    setPinnedAddressStage("choice");
-    setShowPinnedAddressPicker(true);
-  };
-
-  const chooseCurrentPinnedLocation = () => {
-    if (!navigator.geolocation) {
-      toast.error("This browser does not provide location access.");
-      return;
-    }
-
-    setIsGettingPinnedLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setPinnedCoordinates({ lat: coords.latitude, lng: coords.longitude });
-        setPinnedLocationAccuracyMeters(coords.accuracy);
-        setPinnedAddressStage("map");
-        setIsGettingPinnedLocation(false);
-      },
-      (error) => {
-        setIsGettingPinnedLocation(false);
-        toast.error(
-          error.code === error.PERMISSION_DENIED
-            ? "Allow location access to use your current location."
-            : "Could not get your location. You can mark it on the map instead.",
-        );
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
-    );
-  };
-
-  const openPinMap = () => {
-    // Start manual placement without reusing possibly stale coordinates from the selected address.
-    setPinnedCoordinates(null);
-    setPinnedLocationAccuracyMeters(null);
-    setPinnedAddressStage("map");
-  };
-
-  const handlePinnedCoordinatesChange = (coordinates: LocationCoordinates) => {
-    setPinnedCoordinates(coordinates);
-    setPinnedLocationAccuracyMeters(null);
-  };
-
-  const applyPinnedDeliveryAddress = async () => {
-    if (!pinnedCoordinates) {
-      toast.info("Choose your delivery point on the map first.");
-      return;
-    }
-
-    setIsApplyingPinnedAddress(true);
-    let postalAddress = null;
-    try {
-      postalAddress = await reverseGeocodeCoordinates(pinnedCoordinates);
-    } catch {
-      // The pin coordinates remain the authoritative delivery destination if lookup is unavailable.
-    }
-
-    const coordinatesText = `${pinnedCoordinates.lat.toFixed(6)}, ${pinnedCoordinates.lng.toFixed(6)}`;
-    const nextPinnedAddress: Address = {
-      id: `pinned-delivery-${Date.now()}`,
-      userId: user?.id || "",
-      tag: "Other",
-      name: user?.name || "Pinned delivery location",
-      phone: user?.phone || "",
-      houseNo: postalAddress?.houseNo || "Pinned location",
-      street: postalAddress?.street || "Pinned map location",
-      landmark: `Pinned coordinates: ${coordinatesText}`,
-      city: postalAddress?.city || deliveryConfig.serviceAreaDistrict,
-      pincode: postalAddress?.pincode || "",
-      lat: pinnedCoordinates.lat,
-      lng: pinnedCoordinates.lng,
-      isDefault: false,
-    };
-
-    setPinnedAddress(nextPinnedAddress);
-    setSelectedAddressId(nextPinnedAddress.id);
-    setIsApplyingPinnedAddress(false);
-    setShowPinnedAddressPicker(false);
-    toast.success("Pinned delivery location selected");
   };
 
   const handlePlaceOrder = async () => {
@@ -630,8 +452,8 @@ export function CheckoutPage() {
     }
 
     if (!selectedAddress) {
-      toast.error("Please select a delivery address");
-      navigate({ to: "/checkout", search: { step: 2 } as any });
+      toast.error("Please select a delivery address on the cart page");
+      handleChangeAddress();
       return;
     }
 
@@ -640,7 +462,7 @@ export function CheckoutPage() {
         geofenceStatus.reason ||
         `Selected address is outside our ${deliveryConfig.deliveryRadiusKm}km delivery boundary (${geofenceStatus.distanceKm}km away).`
       );
-      navigate({ to: "/checkout", search: { step: 2 } as any });
+      handleChangeAddress();
       return;
     }
 
@@ -990,364 +812,64 @@ export function CheckoutPage() {
 
           {/* Desktop Two-Column Checkout Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Step 2: Cart, address and delivery. Step 4: confirmation and payment. */}
+            {/* Step 2: Confirm Details. Step 3: Payment. */}
             <div className="lg:col-span-8 space-y-6">
-              {currentStep === 2 ? (
-                /* ================= STEP 2: ADDRESS & SLOT ================= */
-                <>
-                  {/* Mandatory Phone Verification Banner */}
-                  {(!user?.phoneVerified || (selectedAddress && !isDeliveryPhoneVerified)) && (
-                    <div
-                      data-testid="checkout-phone-verification-banner"
-                      className="bg-amber-500/10 border border-amber-500/30 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-900 flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined text-[22px]">verified_user</span>
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-headline-sm text-sm font-extrabold text-amber-950">
-                              {user?.phoneVerified
-                                ? "Verify the delivery phone number to continue with checkout."
-                                : "Verify your mobile number to continue with checkout."}
-                            </h3>
-                            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-500/20 text-amber-900">
-                              REQUIRED
-                            </span>
-                          </div>
-                          <p className="text-xs text-amber-900/80 mt-0.5">
-                            {user?.phoneVerified
-                              ? "This delivery contact differs from your verified number. Verify it with OTP before continuing."
-                              : "Order updates, live doorstep dispatch, and delivery security require a verified contact number."}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowPhoneVerificationModal(true)}
-                        className="font-headline-sm text-xs font-bold px-4 py-2 rounded-xl bg-[#005f3f] text-white hover:bg-[#004d32] transition-colors shrink-0 shadow-sm cursor-pointer"
-                      >
-                        {user?.phoneVerified ? "Verify Delivery Number" : "Verify Mobile Number"}
-                      </button>
+              {/* Mandatory Phone Verification Banner */}
+              {(!user?.phoneVerified || (selectedAddress && !isDeliveryPhoneVerified)) && (
+                <div
+                  data-testid="checkout-phone-verification-banner"
+                  className="bg-amber-500/10 border border-amber-500/30 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-900 flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-[22px]">verified_user</span>
                     </div>
-                  )}
-
-                  {/* Cart review */}
-                  {/* <section className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm">
-                    <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
                       <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary text-[22px]">shopping_bag</span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">Review Cart ({cartCount})</h2>
-                      </div>
-                      <Link to="/cart" className="shrink-0 text-primary text-xs font-bold hover:underline">Edit cart</Link>
-                    </div>
-                    <div className="divide-y divide-outline-variant/15">
-                      {items.map((item) => (
-                        <div key={item.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-                          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1.5">
-                            <img src={item.image} alt={item.name} className="h-full w-full object-contain" loading="lazy" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="break-words text-xs font-bold text-on-surface">{item.name}</p>
-                            <p className="text-[10px] text-on-surface-variant">{item.unitSize} {item.unit} · Qty: {item.quantity}</p>
-                          </div>
-                          <span className="shrink-0 text-xs font-extrabold text-on-surface">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </section> */}
-
-                  {/* Delivery Address Section */}
-                  <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm">
-                    <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
-                      <div className="min-w-0 flex items-start gap-2">
-                        <span className="material-symbols-outlined text-primary text-[22px] mt-0.5">
-                          location_on
+                        <h3 className="font-headline-sm text-sm font-extrabold text-amber-950">
+                          {user?.phoneVerified
+                            ? "Verify the delivery phone number to continue with checkout."
+                            : "Verify your mobile number to continue with checkout."}
+                        </h3>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-500/20 text-amber-900">
+                          REQUIRED
                         </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <h2 className="font-headline-sm !text-[15px] leading-4 sm:!text-base sm:leading-normal font-extrabold text-on-surface">
-                              Delivery Address
-                            </h2>
-                            {selectedAddress && (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-primary/10 text-primary">
-                                {selectedAddress.tag || "HOME"}
-                              </span>
-                            )}
-                          </div>
-                          <p className="hidden sm:block text-[11px] text-on-surface-variant">
-                            {selectedAddress ? (
-                              <>
-                                {deliveryConfig.deliveryZones.length > 0
-                                  ? `${deliveryConfig.storeName} · ${geofenceStatus.eligible ? "inside service area" : "outside service area"}`
-                                  : `Delivering from ${deliveryConfig.storeName} (${geofenceStatus.distanceKm} km)`}
-                              </>
-                            ) : (
-                              deliveryConfig.deliveryZones.length > 0
-                                ? `Service zones: ${deliveryConfig.deliveryZones.join(", ")}`
-                                : `${deliveryConfig.storeName} · Service Radius: ${deliveryConfig.deliveryRadiusKm} KM`
-                            )}
-                          </p>
-                        </div>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={handleOpenNewAddressModal}
-                        className="shrink-0 whitespace-nowrap text-primary hover:text-primary-container font-headline-sm text-[10px] sm:text-xs font-bold flex items-center gap-1 cursor-pointer hover:underline"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">add</span>
-                        <span>Add</span>
-                      </button>
-                    </div>
-
-                    {/* Address Cards List */}
-                    <div className="space-y-3">
-                      {addresses.length === 0 ? (
-                        <div
-                          data-testid="no-address-empty-state"
-                          className="p-6 rounded-2xl border border-dashed border-primary/30 bg-primary/5 text-center flex flex-col items-center justify-center gap-3"
-                        >
-                          <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center">
-                            <span className="material-symbols-outlined text-[24px]">
-                              add_location_alt
-                            </span>
-                          </div>
-                          <div>
-                            <h3 className="font-headline-sm text-sm font-bold text-on-surface">
-                              No Delivery Address Found
-                            </h3>
-                            <p className="text-xs text-on-surface-variant mt-1">
-                              Please add your delivery address to proceed to payment.
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 mt-1 flex-wrap justify-center">
-                            <button
-                              type="button"
-                              onClick={handleOpenNewAddressModal}
-                              className="bg-primary hover:bg-primary-container text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5"
-                            >
-                              <span className="material-symbols-outlined text-[16px]">add</span>
-                              <span>Add New Address</span>
-                            </button>
-                            <Link
-                              to="/addresses"
-                              search={{ redirect: "/checkout?step=2", action: "new" } as any}
-                              className="bg-surface-container-low text-on-surface border border-outline-variant/30 hover:bg-surface-container px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5"
-                            >
-                              <span>Saved Addresses Page</span>
-                              <span className="material-symbols-outlined text-[14px]">
-                                open_in_new
-                              </span>
-                            </Link>
-                          </div>
-                        </div>
-                      ) : (
-                        addresses.map((addr) => {
-                        const geo = addressService.validateDeliveryServiceability(addr, deliveryConfig);
-                        const isSelected = selectedAddress?.id === addr.id;
-
-                        return (
-                          <div
-                            key={addr.id}
-                            data-testid={`address-card-${addr.id}`}
-                            onClick={() => {
-                              setPinnedAddress(null);
-                              setSelectedAddressId(addr.id);
-                            }}
-                            className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-start gap-3.5 ${
-                              isSelected
-                                ? "border-primary bg-primary/5 shadow-sm"
-                                : "border-outline-variant/20 hover:border-primary/40 bg-surface-container-low/40"
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="selected_address"
-                              checked={isSelected}
-                              onChange={() => {
-                                setPinnedAddress(null);
-                                setSelectedAddressId(addr.id);
-                              }}
-                              className="mt-1 accent-primary cursor-pointer"
-                            />
-
-                            <div className="flex-1">
-                              <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                <span className="font-headline-sm text-[14px] font-bold text-on-surface">{addr.name}</span>
-                                {isSelected && (
-                                  <button
-                                    type="button"
-                                    aria-label="Edit selected delivery address"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      handleEditAddress(addr);
-                                    }}
-                                    className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-primary hover:bg-primary/10"
-                                  >
-                                    <span className="material-symbols-outlined text-[15px]">edit</span>
-                                    Edit
-                                  </button>
-                                )}
-                              </div>
-                              <span className="text-[14px] font-medium text-on-surface-variant">{addr.phone}</span>
-                              <p className="text-[12px] text-on-surface-variant leading-relaxed">
-                                #{addr.houseNo}, {addr.street}
-                                {addr.landmark ? `, ${addr.landmark}` : ""}, {addr.city} -{" "}
-                                {addr.pincode}
-                              </p>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                {addr.isDefault && (
-                                  <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-black text-primary sm:text-[10px]">Selected Default</span>
-                                )}
-                                {geo.eligible ? (
-                                  <span className="flex items-center gap-0.5 rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-bold text-primary sm:text-[10px]">
-                                    <span className="material-symbols-outlined text-[12px]">check_circle</span>
-                                    Within zone
-                                  </span>
-                                ) : (
-                                  <span className="flex items-center gap-0.5 rounded-full bg-error/10 px-2 py-0.5 text-[9px] font-bold text-error sm:text-[10px]">
-                                    <span className="material-symbols-outlined text-[12px]">warning</span>
-                                    Outside {deliveryConfig.deliveryRadiusKm} km ({geo.distanceKm} km)
-                                  </span>
-                                )}
-                              </div>
-
-                                <div className="hidden sm:flex items-center gap-4 mt-2 text-[10px] text-outline font-semibold">
-                                <span className="flex items-center gap-1">
-                                  <span className="material-symbols-outlined text-[13px] text-primary">
-                                    verified
-                                  </span>
-                                  Standard Access Verified
-                                </span>
-                                <span className="flex items-center gap-1">
-                                  <span className="material-symbols-outlined text-[13px] text-primary">
-                                    elevator
-                                  </span>
-                                  Elevator Available
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      }))}
-
-                      {pinnedAddress && (
-                        <label
-                          className={`flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 transition-all ${
-                            selectedAddressId === pinnedAddress.id
-                              ? "border-primary bg-primary/5 shadow-sm"
-                              : "border-outline-variant/20 bg-surface-container-low/40 hover:border-primary/40"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="selected_address"
-                            checked={selectedAddressId === pinnedAddress.id}
-                            onChange={() => setSelectedAddressId(pinnedAddress.id)}
-                            className="mt-1 accent-primary"
-                          />
-                          <span className="material-symbols-outlined text-primary">location_on</span>
-                          <span className="min-w-0">
-                            <span className="block text-sm font-bold text-on-surface">
-                              Pinned delivery location
-                            </span>
-                            <span className="mt-1 block text-xs leading-relaxed text-on-surface-variant">
-                              {pinnedAddress.street}, {pinnedAddress.city} {pinnedAddress.pincode}
-                            </span>
-                            <span className="mt-1 block text-[10px] text-on-surface-variant">
-                              {pinnedAddress.landmark}
-                            </span>
-                            {selectedAddressId === pinnedAddress.id && (
-                              <span
-                                className={`mt-1 block text-[10px] font-semibold ${
-                                  geofenceStatus.eligible ? "text-primary" : "text-error"
-                                }`}
-                              >
-                                {geofenceStatus.eligible
-                                  ? `${geofenceStatus.distanceKm} km from ${deliveryConfig.storeName} · within delivery area`
-                                  : geofenceStatus.reason}
-                              </span>
-                            )}
-                          </span>
-                        </label>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={openPinnedAddressPicker}
-                        className="flex w-full items-start gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-4 text-left transition-colors hover:bg-primary/10"
-                      >
-                        <span className="material-symbols-outlined text-primary">pin_drop</span>
-                        <span>
-                          <span className="block text-sm font-bold text-primary">
-                            Use pin pointed address for delivery
-                          </span>
-                          <span className="mt-1 block text-xs text-on-surface-variant">
-                            Use your current location or mark the delivery point on a map.
-                          </span>
-                        </span>
-                      </button>
-
-                      {/* Clear Out-of-Zone Explanation Banner */}
-                      {!geofenceStatus.eligible && selectedAddress && (
-                        <div
-                          data-testid="not-deliverable-banner"
-                          className="p-4 rounded-2xl bg-error/10 border border-error/30 text-error flex items-start gap-3 mt-3 shadow-xs"
-                        >
-                          <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5">error</span>
-                          <div>
-                            <h4 className="font-headline-sm text-xs font-bold">Address Not Deliverable</h4>
-                            <p className="text-[11px] mt-0.5 leading-relaxed text-error/90">
-                              {geofenceStatus.reason ||
-                                (deliveryConfig.deliveryZones.length > 0
-                                  ? `Delivery is available in ${deliveryConfig.deliveryZones.join(", ")}. Please include your neighborhood in the address.`
-                                  : `Delivery is unavailable outside ${deliveryConfig.deliveryRadiusKm} km of ${deliveryConfig.storeAddress}.`)}
-                            </p>
-                          </div>
-                        </div>
-                      )}
+                      <p className="text-xs text-amber-900/80 mt-0.5">
+                        {user?.phoneVerified
+                          ? "This delivery contact differs from your verified number. Verify it with OTP before continuing."
+                          : "Order updates, live doorstep dispatch, and delivery security require a verified contact number."}
+                      </p>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPhoneVerificationModal(true)}
+                    className="font-headline-sm text-xs font-bold px-4 py-2 rounded-xl bg-[#005f3f] text-white hover:bg-[#004d32] transition-colors shrink-0 shadow-sm cursor-pointer"
+                  >
+                    {user?.phoneVerified ? "Verify Delivery Number" : "Verify Mobile Number"}
+                  </button>
+                </div>
+              )}
 
-                  {/* Step 2 Bottom Navigation Actions */}
-
-
-                  <div className="flex items-center justify-between gap-3 pt-2">
-                    <Link
-                      to="/cart"
-                      className="whitespace-nowrap px-3 sm:px-5 py-2.5 rounded-2xl border border-outline-variant/30 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-                      <span>Back to Cart</span>
-                    </Link>
-
-                    <button
-                      type="button"
-                      onClick={handleContinueToConfirmDetails}
-                      className="whitespace-nowrap px-4 sm:px-6 py-3 rounded-2xl bg-primary text-white font-headline-sm text-xs font-bold hover:bg-primary-container transition-all flex items-center gap-2 shadow-md cursor-pointer"
-                    >
-                      <span>Continue to Confirm & Payment</span>
-                      <span className="material-symbols-outlined text-[16px]">
-                        arrow_forward
-                      </span>
-                    </button>
-                  </div>
-                </>
-              ) : currentStep === 3 ? (
-                /* ================= STEP 3: CONFIRM DETAILS ================= */
+              {currentStep === 2 ? (
+                /* ================= STEP 2: CONFIRM DETAILS ================= */
                 <>
-                  <section className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm">
+                  <section
+                    data-testid="confirm-details-section"
+                    className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm"
+                  >
                     <div className="flex items-center justify-between gap-3 mb-4">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-[22px]">location_on</span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">Delivery Address</h2>
+                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
+                          Delivery Address &amp; Slot
+                        </h2>
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleStepNavigation(2)}
-                        className="shrink-0 text-primary text-xs font-bold hover:underline"
+                        onClick={handleChangeAddress}
+                        className="shrink-0 text-primary text-xs font-bold hover:underline cursor-pointer"
                       >
                         Change
                       </button>
@@ -1356,24 +878,64 @@ export function CheckoutPage() {
                       <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3 sm:p-4">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-headline-sm text-sm font-bold text-on-surface">{selectedAddress.name}</span>
-                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">{selectedAddress.tag || "Home"}</span>
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                            {selectedAddress.tag || "Home"}
+                          </span>
                         </div>
                         <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
-                          {selectedAddress.houseNo}, {selectedAddress.street}{selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""}, {selectedAddress.city} {selectedAddress.pincode}
+                          {selectedAddress.houseNo}, {selectedAddress.street}
+                          {selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""},{" "}
+                          {selectedAddress.city} {selectedAddress.pincode}
                         </p>
-                        <p className="mt-1 text-[11px] text-on-surface-variant">{selectedAddress.phone}</p>
+                        {selectedAddress.phone && (
+                          <p className="mt-1 text-[11px] text-on-surface-variant">{selectedAddress.phone}</p>
+                        )}
+                        {!geofenceStatus.eligible && (
+                          <div
+                            data-testid="not-deliverable-banner"
+                            className="mt-3 p-3 rounded-xl bg-error/10 border border-error/30 text-error text-[11px] flex items-start gap-2"
+                          >
+                            <span className="material-symbols-outlined text-[16px] shrink-0">error</span>
+                            <span>
+                              {geofenceStatus.reason ||
+                                `Selected address is outside our ${deliveryConfig.deliveryRadiusKm} km delivery zone.`}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      <p className="text-xs text-error">Select a delivery address to continue.</p>
+                      <div
+                        data-testid="no-address-empty-state"
+                        className="rounded-2xl border border-dashed border-primary/30 bg-primary/5 p-4 text-center"
+                      >
+                        <p className="text-xs font-bold text-on-surface">No Delivery Address Selected</p>
+                        <p className="mt-1 text-[11px] text-on-surface-variant">
+                          Select or pin your delivery address on the cart page before payment.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleChangeAddress}
+                          className="mt-3 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-primary-container cursor-pointer"
+                        >
+                          Choose Address in Cart
+                        </button>
+                      </div>
                     )}
                     <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3">
                       <div className="min-w-0">
                         <p className="font-headline-sm text-xs font-bold text-on-surface">{selectedSlot.title}</p>
                         <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                          {deliverySpeed === "express" ? "Express delivery" : "Standard delivery"} · {deliveryFee > 0 ? `Delivery fee ₹${deliveryFee}` : "Free delivery"}
+                          {deliverySpeed === "express" ? "Express delivery" : "Standard delivery"} ·{" "}
+                          {deliveryFee > 0 ? `Delivery fee ₹${deliveryFee}` : "Free delivery"}
                         </p>
                       </div>
-                      <button type="button" onClick={handleChangeDeliverySlot} className="shrink-0 text-primary text-xs font-bold hover:underline">Change</button>
+                      <button
+                        type="button"
+                        onClick={handleChangeDeliverySlot}
+                        className="shrink-0 text-primary text-xs font-bold hover:underline cursor-pointer"
+                      >
+                        Change
+                      </button>
                     </div>
                   </section>
 
@@ -1381,9 +943,13 @@ export function CheckoutPage() {
                     <div className="mb-4 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-[22px]">shopping_bag</span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">Confirm Items ({cartCount})</h2>
+                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
+                          Confirm Items ({cartCount})
+                        </h2>
                       </div>
-                      <Link to="/cart" className="shrink-0 text-primary text-xs font-bold hover:underline">Edit Cart</Link>
+                      <Link to="/cart" className="shrink-0 text-primary text-xs font-bold hover:underline">
+                        Edit Cart
+                      </Link>
                     </div>
                     <div className="divide-y divide-outline-variant/15">
                       {items.map((item) => (
@@ -1393,9 +959,13 @@ export function CheckoutPage() {
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="break-words text-xs font-bold text-on-surface">{item.name}</p>
-                            <p className="text-[10px] text-on-surface-variant">{item.unitSize} {item.unit} · Qty: {item.quantity}</p>
+                            <p className="text-[10px] text-on-surface-variant">
+                              {item.unitSize} {item.unit} · Qty: {item.quantity}
+                            </p>
                           </div>
-                          <span className="shrink-0 text-xs font-extrabold text-on-surface">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
+                          <span className="shrink-0 text-xs font-extrabold text-on-surface">
+                            ₹{(item.price * item.quantity).toLocaleString("en-IN")}
+                          </span>
                         </div>
                       ))}
                     </div>
@@ -1429,74 +999,26 @@ export function CheckoutPage() {
                   </section>
 
                   <div className="flex items-center justify-between gap-3 pt-2">
-                    <button type="button" onClick={() => handleStepNavigation(2)} className="shrink-0 whitespace-nowrap rounded-2xl border border-outline-variant/30 px-3 sm:px-5 py-2.5 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors">
-                      <span className="sm:hidden">Back</span><span className="hidden sm:inline">Back to Address & Delivery</span>
-                    </button>
-                    <button type="button" onClick={handleContinueToPayment} disabled={!canContinueToPayment} className="flex-1 rounded-2xl bg-primary px-3 sm:px-6 py-3 text-xs font-bold text-white shadow-md transition-all hover:bg-primary-container disabled:cursor-not-allowed disabled:bg-surface-container-high disabled:text-outline">
+                    <Link
+                      to="/cart"
+                      className="shrink-0 whitespace-nowrap rounded-2xl border border-outline-variant/30 px-3 sm:px-5 py-2.5 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+                      <span>Back to Cart</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleContinueToPayment}
+                      className="flex-1 rounded-2xl bg-primary px-3 sm:px-6 py-3 text-xs font-bold text-white shadow-md transition-all hover:bg-primary-container cursor-pointer"
+                    >
                       Continue to Payment <span className="material-symbols-outlined ml-1 align-middle text-[16px]">arrow_forward</span>
                     </button>
                   </div>
                 </>
               ) : (
-                /* ================= STEP 4: CONFIRM DETAILS & PAYMENT ================= */
+                /* ================= STEP 3: PAYMENT ONLY ================= */
                 <>
-                  <section className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm">
-                    <div className="mb-4 flex items-center gap-2">
-                      <span className="material-symbols-outlined text-primary text-[22px]">fact_check</span>
-                      <h2 className="font-headline-sm text-base font-extrabold text-on-surface">Confirm Details</h2>
-                    </div>
-                    <div className="mb-3 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3">
-                      <div className="mb-2 flex items-center justify-between gap-3">
-                        <h3 className="text-xs font-bold text-on-surface">Items ({cartCount})</h3>
-                        <Link to="/cart" className="text-[11px] font-bold text-primary hover:underline">Edit cart</Link>
-                      </div>
-                      <div className="divide-y divide-outline-variant/15">
-                        {items.map((item) => (
-                          <div key={item.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                            <p className="min-w-0 text-xs font-semibold text-on-surface">{item.name} <span className="font-normal text-on-surface-variant">× {item.quantity}</span></p>
-                            <span className="shrink-0 text-xs font-bold text-on-surface">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="mt-3">
-                      <div className="mb-2 flex items-center justify-between gap-3">
-                        <h3 className="text-xs font-bold text-on-surface">Delivery Address</h3>
-                        <button type="button" onClick={() => handleStepNavigation(2)} className="text-[11px] font-bold text-primary hover:underline">Change</button>
-                      </div>
-                      {selectedAddress ? (
-                        <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3 sm:p-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-headline-sm text-sm font-bold text-on-surface">{selectedAddress.name}</span>
-                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">{selectedAddress.tag || "Home"}</span>
-                          </div>
-                          <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
-                            {selectedAddress.houseNo}, {selectedAddress.street}{selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""}, {selectedAddress.city} {selectedAddress.pincode}
-                          </p>
-                          <p className="mt-1 text-[11px] text-on-surface-variant">{selectedAddress.phone}</p>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-error">Select a delivery address to continue.</p>
-                      )}
-                    </div>
-                    <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3">
-                      <div className="min-w-0">
-                        <p className="font-headline-sm text-xs font-bold text-on-surface">{selectedSlot.title}</p>
-                        <p className="mt-0.5 text-[11px] text-on-surface-variant">
-                          {deliverySpeed === "express" ? "Express delivery" : "Standard delivery"} · {deliveryFee > 0 ? `Delivery fee ₹${deliveryFee}` : "Free delivery"}
-                        </p>
-                      </div>
-                      <button type="button" onClick={handleChangeDeliverySlot} className="shrink-0 text-primary text-xs font-bold hover:underline">Change</button>
-                    </div>
-                    <label className="mt-4 flex items-start gap-2.5 rounded-2xl border border-outline-variant/15 p-3">
-                      <input type="checkbox" checked={includeGstin} onChange={(event) => setIncludeGstin(event.target.checked)} className="mt-0.5 accent-primary" />
-                      <span className="min-w-0 flex-1 text-xs font-bold text-on-surface">Include GSTIN for Business Purchase
-                        {includeGstin && <input type="text" value={gstinNumber} onChange={(event) => setGstinNumber(event.target.value.toUpperCase())} placeholder="Enter 15-digit GSTIN" className="mt-2 block w-full max-w-sm rounded-xl border border-outline-variant/20 bg-surface px-3 py-2 text-xs font-bold uppercase focus:outline-none focus:ring-1 focus:ring-primary" />}
-                      </span>
-                    </label>
-                  </section>
-
-                  {/* Payment Method Section (Screenshot 4) */}
+                  {/* Payment Method Section */}
                   <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm space-y-3 sm:space-y-4">
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
@@ -1811,7 +1333,7 @@ export function CheckoutPage() {
 
                   <CartDiscountControls className="lg:hidden" accordionOnMobile />
 
-                  {/* Step 4 Bottom Navigation Actions */}
+                  {/* Step 3 Bottom Navigation Actions */}
                   <div className="flex items-center justify-between gap-2 pt-2">
                     <button
                       type="button"
@@ -1820,7 +1342,7 @@ export function CheckoutPage() {
                     >
                       <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                       <span className="sm:hidden">Back</span>
-                      <span className="hidden sm:inline">Back to Cart & Delivery</span>
+                      <span className="hidden sm:inline">Back to Confirm Details</span>
                     </button>
 
                     <button
@@ -1876,32 +1398,28 @@ export function CheckoutPage() {
                   Today's order cutoff ({checkoutSettings.orderCutoffTime}) has passed.
                 </p>
               )}
-              {currentStep !== 2 && <OrderBillSummary
+              <OrderBillSummary
                 mode="checkout"
                 hideCtaOnMobile
                 ctaText={
                   currentStep === 2
-                    ? "Continue to Confirm & Payment"
-                    : currentStep === 3
                     ? "Continue to Payment"
                     : `Pay ${String.fromCharCode(8377)}${finalTotal.toLocaleString("en-IN")} & Place Order`
                 }
                 onCtaClick={
                   currentStep === 2
-                    ? handleContinueToConfirmDetails
-                    : currentStep === 3
                     ? handleContinueToPayment
                     : handlePlaceOrder
                 }
                 isSubmitting={isSubmitting}
-                disabled={currentStep === 2 ? items.length === 0 || isSubmitting : !canContinueToPayment || isSubmitting}
-              />}
+                disabled={items.length === 0 || isSubmitting || (currentStep === 3 && !canContinueToPayment)}
+              />
             </div>
           </div>
         </div>
 
         {placedOrderId && (
-          <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
             <section
               role="dialog"
               aria-modal="true"
@@ -1927,302 +1445,6 @@ export function CheckoutPage() {
                 View my order
               </button>
             </section>
-          </div>
-        )}
-
-        {showPinnedAddressPicker && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="pinned-delivery-title"
-              className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-surface-container-lowest p-5 shadow-2xl sm:p-6"
-            >
-              <div className="mb-5 flex items-center justify-between border-b border-outline-variant/15 pb-3">
-                <div>
-                  <h2 id="pinned-delivery-title" className="font-headline-sm text-base font-extrabold text-on-surface">
-                    Pin your delivery location
-                  </h2>
-                  <p className="mt-1 text-xs text-on-surface-variant">
-                    Your order will include the exact map coordinates.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowPinnedAddressPicker(false)}
-                  aria-label="Close pinned delivery location"
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-outline hover:bg-surface-container"
-                >
-                  <span className="material-symbols-outlined">close</span>
-                </button>
-              </div>
-
-              {pinnedAddressStage === "choice" ? (
-                <div className="space-y-3">
-                  <p className="mb-4 text-sm text-on-surface-variant">
-                    Choose how to mark the place where your delivery should arrive.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={chooseCurrentPinnedLocation}
-                    disabled={isGettingPinnedLocation}
-                    className="flex w-full items-center gap-3 rounded-2xl border border-primary/30 bg-primary/5 p-4 text-left hover:bg-primary/10 disabled:opacity-60"
-                  >
-                    <span className="material-symbols-outlined text-primary">my_location</span>
-                    <span>
-                      <span className="block text-sm font-bold text-on-surface">
-                        {isGettingPinnedLocation ? "Finding your location…" : "Track current location"}
-                      </span>
-                      <span className="mt-1 block text-xs text-on-surface-variant">
-                        Allow location access, then review the pin on the map.
-                      </span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openPinMap}
-                    className="flex w-full items-center gap-3 rounded-2xl border border-outline-variant/30 p-4 text-left hover:border-primary/40 hover:bg-surface-container-low"
-                  >
-                    <span className="material-symbols-outlined text-primary">add_location_alt</span>
-                    <span>
-                      <span className="block text-sm font-bold text-on-surface">Mark your area with a pin</span>
-                      <span className="mt-1 block text-xs text-on-surface-variant">
-                        Tap the map or drag the marker to the delivery point.
-                      </span>
-                    </span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <button
-                    type="button"
-                    onClick={() => setPinnedAddressStage("choice")}
-                    className="text-xs font-bold text-primary hover:underline"
-                  >
-                    Change location method
-                  </button>
-                  <LocationPinPicker
-                    position={pinnedCoordinates}
-                    onChange={handlePinnedCoordinatesChange}
-                    accuracyMeters={pinnedLocationAccuracyMeters}
-                  />
-                  {pinnedLocationServiceability && (
-                    <p
-                      className={`text-xs font-semibold ${
-                        pinnedLocationServiceability.eligible ? "text-primary" : "text-error"
-                      }`}
-                    >
-                      {pinnedLocationServiceability.eligible
-                        ? `${pinnedLocationServiceability.distanceKm} km from ${deliveryConfig.storeName} · within delivery area`
-                        : pinnedLocationServiceability.reason}
-                    </p>
-                  )}
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowPinnedAddressPicker(false)}
-                      className="rounded-xl border border-outline-variant/30 px-4 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-low"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void applyPinnedDeliveryAddress()}
-                      disabled={
-                        !pinnedCoordinates ||
-                        !pinnedLocationServiceability?.eligible ||
-                        isApplyingPinnedAddress
-                      }
-                      className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isApplyingPinnedAddress ? "Setting location…" : "Use this delivery point"}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-          </div>
-        )}
-
-        {/* Modal: Add New Address */}
-        {showAddressModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-surface-container-lowest p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between mb-4 pb-2 border-b border-outline-variant/15">
-                <h3 className="font-headline-sm text-base font-extrabold text-on-surface">
-                  {editingAddress ? "Edit Delivery Address" : "Add New Delivery Address"}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowAddressModal(false)}
-                  className="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-outline cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveAddress} className="space-y-4">
-                <LocationPinPicker
-                  position={newLat !== 0 || newLng !== 0 ? { lat: newLat, lng: newLng } : null}
-                  onChange={(position) => {
-                    setNewLat(position.lat);
-                    setNewLng(position.lng);
-                  }}
-                  onAddressResolved={(address) => {
-                    if (address.city) setNewCity(address.city);
-                    if (address.pincode) setNewPincode(address.pincode);
-                  }}
-                />
-
-                {/* Tag Selection */}
-                <div className="flex gap-2">
-                  {(["Home", "Work", "Other"] as const).map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setNewTag(tag)}
-                      className={`flex-1 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                        newTag === tag
-                          ? "bg-primary text-white border-primary"
-                          : "bg-surface-container-low text-on-surface-variant border-outline-variant/20 hover:border-primary"
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                      Recipient Name
-                    </label>
-                    <input
-                      type="text"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Full Name"
-                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                      Phone Number
-                    </label>
-                    <input
-                      type="text"
-                      value={newPhone}
-                      onChange={(e) => setNewPhone(e.target.value)}
-                      placeholder="+91..."
-                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                    House / Flat / Door No. *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newHouseNo}
-                    onChange={(e) => setNewHouseNo(e.target.value)}
-                    placeholder="e.g. Plot 14, Door 2B"
-                    className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                    Street & Area *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newStreet}
-                    onChange={(e) => handleNewStreetChange(e.target.value)}
-                    list="checkout-delivery-areas"
-                    placeholder="Type or choose a nearby area"
-                    className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                  <datalist id="checkout-delivery-areas">
-                    {getDeliveryAreaSuggestions(deliveryConfig.deliveryZones).map((area) => (
-                      <option key={area} value={area} />
-                    ))}
-                  </datalist>
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                    Landmark (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={newLandmark}
-                    onChange={(e) => setNewLandmark(e.target.value)}
-                    placeholder="e.g. Near Amman Kovil"
-                    className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                      City
-                    </label>
-                    <input
-                      type="text"
-                      value={newCity}
-                      onChange={(e) => setNewCity(e.target.value)}
-                      placeholder={deliveryConfig.serviceAreaDistrict}
-                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
-                      PIN Code
-                    </label>
-                    <input
-                      type="text"
-                      value={newPincode}
-                      onChange={(e) => setNewPincode(e.target.value)}
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="Suggested from area"
-                      className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-2 flex gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddressModal(false)}
-                    className="flex-1 py-2.5 rounded-xl border border-outline-variant/30 text-xs font-bold text-outline hover:bg-surface-container transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 rounded-xl bg-primary text-white font-headline-sm text-xs font-bold hover:bg-primary-container transition-colors shadow-md cursor-pointer"
-                  >
-                    {editingAddress ? "Save Changes" : "Save Address"}
-                  </button>
-                </div>
-
-                <div className="text-center pt-1 border-t border-outline-variant/10">
-                  <Link
-                    to="/addresses"
-                    search={{ redirect: "/checkout?step=2", action: "new" } as any}
-                    className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
-                  >
-                    <span>Manage all saved addresses in Address Book</span>
-                    <span className="material-symbols-outlined text-[13px]">open_in_new</span>
-                  </Link>
-                </div>
-              </form>
-            </div>
           </div>
         )}
 

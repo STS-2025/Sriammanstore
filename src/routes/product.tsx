@@ -229,6 +229,9 @@ export function ProductDetailsPage() {
   };
 
   const sortedOptions = sortProductOptions(product.options);
+  const normalizedProductType = product.productType?.trim().toLowerCase();
+  const showNutrition =
+    normalizedProductType === "veg" || normalizedProductType === "non-veg";
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -467,7 +470,7 @@ export function ProductDetailsPage() {
                         className={`min-w-[82px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
                           selectedOptIndex === originalIndex
                             ? "bg-primary/10 border-primary ring-1 ring-primary"
-                            : "bg-surface-container-lowest border-outline-variant/20 hover:bg-surface-container"
+                            : "bg-surface-container-lowest border-outline-variant hover:bg-surface-container"
                         }`}
                       >
                         <span className="font-headline-sm text-xs sm:text-sm font-bold text-on-surface leading-tight mb-0.5">
@@ -641,7 +644,11 @@ export function ProductDetailsPage() {
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="material-symbols-outlined shrink-0 text-primary text-[20px]">inventory_2</span>
-                  <span>Product Specifications & Nutrition</span>
+                  <span>
+                    {showNutrition
+                      ? "Product Specifications & Nutrition"
+                      : "Product Specifications"}
+                  </span>
                 </span>
                 <span className="material-symbols-outlined shrink-0 text-primary transition-transform duration-200">
                   {activeTab === "specs" && isSpecsOpen ? "expand_less" : "expand_more"}
@@ -669,7 +676,7 @@ export function ProductDetailsPage() {
               aria-hidden={activeTab !== "specs" || !isSpecsOpen}
               className={
                 activeTab === "specs" && isSpecsOpen
-                  ? "grid grid-cols-1 md:grid-cols-2 gap-4"
+                  ? `grid grid-cols-1 ${showNutrition ? "md:grid-cols-2 " : ""}gap-4`
                   : "hidden"
               }
             >
@@ -686,18 +693,6 @@ export function ProductDetailsPage() {
                       </div>
                     )}
                     <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                      <span className="text-on-surface-variant">Extraction / Method</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                        {product.extraction || "Traditional Cold Process"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                      <span className="text-on-surface-variant">Origin Basin</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                        {product.origin || "Western Tamil Nadu Delta"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
                       <span className="text-on-surface-variant">Shelf Life</span>
                       <span className="max-w-[60%] break-words font-bold text-on-surface text-right">6 Months from Press Date</span>
                     </div>
@@ -708,36 +703,38 @@ export function ProductDetailsPage() {
                   </div>
                 </div>
 
-                <div className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm">
-                  <h3 className="flex items-center gap-2 mb-3 font-headline-sm text-sm sm:text-base font-bold text-on-surface">
-                    <span className="material-symbols-outlined text-secondary text-[20px]">nutrition</span>
-                    Nutrition Facts
-                  </h3>
-                  <div className="space-y-2 text-xs sm:text-sm">
-                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                      <span className="text-on-surface-variant">Energy</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                        {product.nutrition?.energy || "900 kcal"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                      <span className="text-on-surface-variant">MUFA</span>
-                      <span className="max-w-[60%] break-words font-bold text-primary text-right">
-                        {product.nutrition?.mufa || "48.2 g (Heart Healthy)"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                      <span className="text-on-surface-variant">Trans Fats & Cholesterol</span>
-                      <span className="max-w-[60%] break-words font-bold text-primary text-right">0.00 mg (Zero)</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5">
-                      <span className="text-on-surface-variant">Vitamin E</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                        {product.nutrition?.vitaminE || "15.7 mg"}
-                      </span>
+                {showNutrition && (
+                  <div className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm">
+                    <h3 className="flex items-center gap-2 mb-3 font-headline-sm text-sm sm:text-base font-bold text-on-surface">
+                      <span className="material-symbols-outlined text-secondary text-[20px]">nutrition</span>
+                      Nutrition Facts
+                    </h3>
+                    <div className="space-y-2 text-xs sm:text-sm">
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Energy</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {product.nutrition?.energy || "900 kcal"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">MUFA</span>
+                        <span className="max-w-[60%] break-words font-bold text-primary text-right">
+                          {product.nutrition?.mufa || "48.2 g (Heart Healthy)"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Trans Fats & Cholesterol</span>
+                        <span className="max-w-[60%] break-words font-bold text-primary text-right">0.00 mg (Zero)</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-1.5">
+                        <span className="text-on-surface-variant">Vitamin E</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {product.nutrition?.vitaminE || "15.7 mg"}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
             </div>
 
             {/* Tab 3: Reviews */}
