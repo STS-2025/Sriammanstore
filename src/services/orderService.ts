@@ -248,8 +248,9 @@ export const orderService = {
       );
     }
 
-    // Confirm verified canonical phone number
-    const verifiedCanonicalPhone = customerRecord.phone || params.phone;
+    // Confirm verified account status above (customerRecord.phoneVerified === true),
+    // while preserving the order-specific delivery contact number when supplied.
+    const verifiedCanonicalPhone = (params.phone || "").trim() || customerRecord.phone;
     if (!verifiedCanonicalPhone) {
       throw new Error(
         "Phone verification required: Customer profile does not have a verified contact number."
@@ -375,7 +376,6 @@ export const orderService = {
         unitSize: item.unitSize,
         price: item.price,
         quantity: item.quantity,
-        image: item.image,
       })),
       coinsRedeemed: coinsToDeduct,
       coinsUsed: coinsToDeduct,

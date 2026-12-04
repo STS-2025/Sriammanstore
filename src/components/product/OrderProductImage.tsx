@@ -40,6 +40,12 @@ function getCatalogueImages(product: Product): string[] {
   return uniqueImageSources([product.imageUrl, ...(product.images || [])]);
 }
 
+function getCachedCatalogueImagesSnapshot(productId: string): string[] {
+  if (!productId) return [];
+  const cachedProduct = productService.getCachedProductByIdSnapshot?.(productId);
+  return cachedProduct ? getCatalogueImages(cachedProduct) : [];
+}
+
 function loadCatalogueImages(productId: string): Promise<string[]> {
   if (!productId) return Promise.resolve([]);
   const cached = productImageCache.get(productId);
@@ -52,30 +58,42 @@ function loadCatalogueImages(productId: string): Promise<string[]> {
   return request;
 }
 
-export function OrderProductImage({ item, className, alt = item.name }: {
+export function OrderProductImage({
+  item,
+  className,
+  wrapperClassName,
+  alt = item.name,
+}: {
   item: OrderItem;
   className: string;
+  wrapperClassName?: string;
   alt?: string;
 }) {
-  const [src, setSrc] = useState(() => snapshotSources(item)[0] || ORDER_PRODUCT_FALLBACK);
+  const [src, setSrc] = useState(
+    () =>
+      snapshotSources(item)[0] ||
+      getCachedCatalogueImagesSnapshot(item.productId)[0] ||
+      ORDER_PRODUCT_FALLBACK
+  );
   const catalogueSources = useRef<string[]>([]);
   const alternateSnapshotSources = useRef<string[]>([]);
   const failedSources = useRef(new Set<string>());
   const catalogueAttempted = useRef(false);
   const requestGeneration = useRef(0);
-  const snapshotKey = `${item.productId}|${item.image}|${(item.imageCandidates || []).join("|")}`;
+  const snapshotKey = `${item.productId}|${item.image || ""}|${(item.imageCandidates || []).join("|")}`;
 
   useEffect(() => {
     const generation = requestGeneration.current + 1;
     requestGeneration.current = generation;
     const candidates = snapshotSources(item);
+    const cachedCatalogue = candidates.length === 0 ? getCachedCatalogueImagesSnapshot(item.productId) : [];
     failedSources.current = new Set();
-    catalogueSources.current = [];
+    catalogueSources.current = cachedCatalogue;
     alternateSnapshotSources.current = candidates.slice(1);
-    catalogueAttempted.current = false;
-    setSrc(candidates[0] || ORDER_PRODUCT_FALLBACK);
+    catalogueAttempted.current = cachedCatalogue.length > 0;
+    setSrc(candidates[0] || cachedCatalogue[0] || ORDER_PRODUCT_FALLBACK);
 
-    if (candidates.length === 0 && item.productId) {
+    if (candidates.length === 0 && cachedCatalogue.length === 0 && item.productId) {
       catalogueAttempted.current = true;
       void loadCatalogueImages(item.productId).then((catalogueImages) => {
         if (requestGeneration.current !== generation) return;
@@ -113,12 +131,19 @@ export function OrderProductImage({ item, className, alt = item.name }: {
     failedProductImageSources.delete(src);
   }, [src]);
 
-  return <SmartImage
-    src={src}
-    alt={alt}
-    className={className}
-    loading="lazy"
-    onLoad={handleImageLoad}
-    onError={() => void handleImageError()}
-  />;
+  // Ensure SmartImage's wrapper does not expand to w-full when callers pass explicit thumbnail sizing in className
+  const resolvedWrapperClassName =
+    wrapperClassName ?? (!/\bw-full\b/.test(className) ? className : undefined);
+
+  return (
+    <SmartImage
+      src={src}
+      alt={alt}
+      wrapperClassName={resolvedWrapperClassName}
+      className={className}
+      loading="lazy"
+      onLoad={handleImageLoad}
+      onError={() => void handleImageError()}
+    />
+  );
 }

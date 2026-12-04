@@ -416,7 +416,15 @@ export function OrdersPage() {
   };
 
   if ((authLoading || isResolvingIdentity) && !user) {
-    return <PageShell><LoadingState label="Restoring your session…" /></PageShell>;
+    return (
+      <PageShell>
+        <main className="min-h-[calc(100vh-80px)] bg-surface pb-24 pt-20">
+          <div className="mx-auto max-w-[1180px] px-4 py-6 sm:px-6 lg:px-8">
+            <LoadingState label="Restoring your session…" />
+          </div>
+        </main>
+      </PageShell>
+    );
   }
   if (!user) {
     return <PageShell><main className="mx-auto max-w-3xl px-4 py-20 pt-20 text-center"><h1 className="text-2xl font-black text-on-surface">Please sign in to view your orders</h1><p className="mx-auto mt-3 max-w-lg text-sm text-on-surface-variant">Sign in to view order details and delivery progress.</p><Link to="/login" search={{ redirect: "/orders" } as any} className="mt-6 inline-flex rounded-xl bg-primary px-5 py-3 text-sm font-bold text-white">Sign In</Link></main></PageShell>;
@@ -463,11 +471,11 @@ export function OrdersPage() {
             </section>
           ) : (
             <section data-testid="orders-list-view">
-              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div><h1 className="text-3xl font-black text-on-surface">My Orders</h1><p className="mt-1 text-sm text-on-surface-variant hidden min-[450px]">Review your purchases and open an order for its details.</p></div>
-                <p className="text-sm font-semibold text-on-surface-variant">{orders.length} order{orders.length === 1 ? "" : "s"}</p>
+              <div className="mb-4 flex flex-col gap-1.5 sm:mb-6 sm:flex-row sm:items-end sm:justify-between">
+                <div><h1 className="text-2xl font-black text-on-surface sm:text-3xl">My Orders</h1><p className="mt-1 hidden text-sm text-on-surface-variant sm:block">Review your purchases and open an order for its details.</p></div>
+                <p className="text-xs font-semibold text-on-surface-variant sm:text-sm">{orders.length} order{orders.length === 1 ? "" : "s"}</p>
               </div>
-              <div className="mb-4 grid grid-cols-4 gap-1 sm:flex sm:gap-2" role="tablist" aria-label="Filter orders">
+              <div className="mb-4 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none sm:flex-wrap sm:gap-2" role="tablist" aria-label="Filter orders">
                 <FilterButton active={activeFilter === "all"} onClick={() => setActiveFilter("all")}>
                   <span className="sm:hidden">All ({orders.length})</span>
                   <span className="hidden sm:inline">All Orders ({orders.length})</span>
@@ -524,7 +532,7 @@ function PageShell({ children }: { children: ReactNode }) {
 
 function LoadingState({ label }: { label: string }) {
   return (
-    <div className="mx-auto max-w-[1180px] px-4 py-6 pt-24 sm:px-6 lg:px-8">
+    <div>
       <div className="mb-5">
         <h1 className="text-2xl font-black text-on-surface">My Orders</h1>
         <p role="status" className="mt-1 text-xs text-on-surface-variant">{label}</p>
@@ -545,7 +553,7 @@ function LoadingState({ label }: { label: string }) {
 }
 
 function FilterButton({ active, children, onClick }: { active: boolean; children: ReactNode; onClick: () => void }) {
-  return <button type="button" role="tab" aria-selected={active} onClick={onClick} className={`min-w-0 whitespace-nowrap rounded-full px-1 py-2 text-[9px] font-bold transition-colors sm:shrink-0 sm:px-4 sm:py-2.5 sm:text-xs ${active ? "bg-primary text-white" : "border border-outline-variant/20 bg-white text-on-surface-variant hover:text-primary"}`}>{children}</button>;
+  return <button type="button" role="tab" aria-selected={active} onClick={onClick} className={`shrink-0 whitespace-nowrap rounded-full px-3 py-2 text-xs font-bold transition-colors sm:px-4 sm:py-2.5 ${active ? "bg-primary text-white shadow-xs" : "border border-outline-variant/20 bg-white text-on-surface-variant hover:text-primary"}`}>{children}</button>;
 }
 
 function OrderCard({ order, onOpen, onReorder, isReordering }: { order: Order; onOpen: () => void; onReorder: () => void; isReordering: boolean }) {
@@ -581,7 +589,7 @@ function OrderCard({ order, onOpen, onReorder, isReordering }: { order: Order; o
           <p className="mt-1 text-xs font-semibold text-on-surface-variant">{order.payment.method.toUpperCase()} · {order.payment.status}</p>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-3 border-t border-outline-variant/15 pt-3 sm:justify-end lg:flex-col lg:items-stretch lg:border-t-0 lg:border-l lg:pl-5 lg:pt-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/15 pt-3 sm:justify-end lg:flex-col lg:items-stretch lg:border-t-0 lg:border-l lg:pl-5 lg:pt-0">
         <div className="lg:text-right"><p className="text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant">{itemCount} item{itemCount === 1 ? "" : "s"}</p><p className="mt-0.5 text-lg font-black text-on-surface">{money(order.pricingSummary.totalAmount)}</p></div>
         <div className="flex gap-2">
           <button type="button" disabled={isReordering} onClick={(event) => { event.stopPropagation(); onReorder(); }} className="inline-flex min-h-10 items-center justify-center rounded-xl border border-primary/30 px-3 py-2 text-xs font-bold text-primary hover:bg-primary/5 disabled:opacity-60">Reorder</button>
@@ -631,24 +639,26 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
           </ol>
         </section>
 
-        <section className="rounded-3xl border border-outline-variant/20 bg-white p-5 sm:p-6">
+        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-lg font-extrabold text-on-surface">Items ({itemCount})</h2><span className="text-sm font-bold text-on-surface">{money(order.pricingSummary.totalAmount)} total</span></div>
           <ul className="mt-4 divide-y divide-outline-variant/15">
-            {order.items.map((item, index) => <li key={`${item.productId}-${item.unitSize}-${index}`} className="flex gap-3 py-4 first:pt-0 last:pb-0">
-              <OrderProductImage item={item} alt={`${item.name} product image`} className="h-16 w-16 shrink-0 rounded-xl bg-white object-contain" />
-              <div className="min-w-0 flex-1"><p className="font-bold text-on-surface">{item.name}</p><p className="mt-0.5 text-xs text-on-surface-variant">{[item.unitSize, item.unit].filter(Boolean).join(" ")} · Qty {item.quantity}</p><p className="mt-1 text-xs text-on-surface-variant">{money(item.price)} each</p></div>
-              <p className="shrink-0 text-sm font-bold text-on-surface">{money(item.price * item.quantity)}</p>
+            {order.items.map((item, index) => <li key={`${item.productId}-${item.unitSize}-${index}`} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
+              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1">
+                <OrderProductImage item={item} alt={`${item.name} product image`} className="h-full w-full object-contain" />
+              </div>
+              <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold leading-snug text-on-surface">{item.name}</p><p className="mt-0.5 text-xs text-on-surface-variant">{[item.unitSize, item.unit].filter(Boolean).join(" ")} · Qty {item.quantity}</p><p className="mt-1 text-xs text-on-surface-variant">{money(item.price)} each</p></div>
+              <p className="shrink-0 whitespace-nowrap text-sm font-extrabold text-on-surface">{money(item.price * item.quantity)}</p>
             </li>)}
           </ul>
         </section>
       </div>
 
       <aside className="space-y-5 lg:col-span-2">
-        <section className="rounded-3xl border border-outline-variant/20 bg-white p-5 sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Information</h2>
+        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Information</h2>
           <dl className="mt-4 space-y-3 text-sm"><InfoRow label="Payment method" value={order.payment.method.toUpperCase()} /><InfoRow label="Payment status" value={order.payment.status} /><InfoRow label="Delivery" value={order.delivery.slot || order.delivery.type} /><InfoRow label="Customer" value={order.customerName} /><InfoRow label="Contact" value={order.phone || "Not provided"} /></dl>
-          <div className="mt-4 border-t border-outline-variant/15 pt-4"><p className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">Delivery Address</p><p className="mt-1 text-sm leading-relaxed text-on-surface">{address || "Address unavailable"}</p>{typeof order.deliveryAddress.lat === "number" && typeof order.deliveryAddress.lng === "number" && <a href={`https://www.google.com/maps/search/?api=1&query=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"><span className="material-symbols-outlined text-sm">location_on</span>Open pinned delivery point</a>}</div>
+          <div className="mt-4 border-t border-outline-variant/15 pt-4"><p className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">Delivery Address</p><p className="mt-1 break-words text-sm leading-relaxed text-on-surface">{address || "Address unavailable"}</p>{typeof order.deliveryAddress.lat === "number" && typeof order.deliveryAddress.lng === "number" && <a href={`https://www.google.com/maps/search/?api=1&query=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"><span className="material-symbols-outlined text-sm">location_on</span>Open pinned delivery point</a>}</div>
         </section>
-        <section className="rounded-3xl border border-outline-variant/20 bg-white p-5 sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Payment Summary</h2><div className="mt-4 space-y-2.5 text-sm">
+        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Payment Summary</h2><div className="mt-4 space-y-2.5 text-sm">
           <InfoRow label="Items subtotal" value={money(order.pricingSummary.subtotal)} />
           {order.pricingSummary.productSavings > 0 && <InfoRow label="Product savings" value={`−${money(order.pricingSummary.productSavings)}`} />}
           {order.pricingSummary.couponDiscount > 0 && <InfoRow label="Coupon discount" value={`−${money(order.pricingSummary.couponDiscount)}`} />}
@@ -656,7 +666,7 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
           <InfoRow label="Delivery charge" value={order.pricingSummary.deliveryFee === 0 ? "Free" : money(order.pricingSummary.deliveryFee)} />
           <div className="border-t border-outline-variant/20 pt-3"><InfoRow label="Order total" value={money(order.pricingSummary.totalAmount)} strong /></div>
         </div></section>
-        <section className="rounded-3xl border border-outline-variant/20 bg-white p-5 sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Actions</h2><div className="mt-4 flex flex-col gap-2">
+        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Actions</h2><div className="mt-4 flex flex-col gap-2">
           {canCancel && <button data-testid="cancel-order-button" type="button" onClick={onCancel} className="rounded-xl border border-rose-200 px-4 py-2.5 text-left text-sm font-bold text-rose-700 hover:bg-rose-50">Cancel Order</button>}
           {canReturn && <button type="button" onClick={onReturn} className="rounded-xl border border-amber-200 px-4 py-2.5 text-left text-sm font-bold text-amber-800 hover:bg-amber-50">Request Return</button>}
           {order.status === "delivered" && <button type="button" onClick={onReview} className="rounded-xl border border-outline-variant/25 px-4 py-2.5 text-left text-sm font-bold text-on-surface hover:border-primary/50">Rate & Review</button>}
@@ -668,7 +678,7 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
 }
 
 function InfoRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
-  return <div className="flex items-start justify-between gap-3"><dt className="text-on-surface-variant">{label}</dt><dd className={`text-right ${strong ? "font-black text-on-surface" : "font-semibold text-on-surface"}`}>{value}</dd></div>;
+  return <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-on-surface-variant">{label}</dt><dd className={`min-w-0 break-words text-right ${strong ? "font-black text-on-surface" : "font-semibold text-on-surface"}`}>{value}</dd></div>;
 }
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

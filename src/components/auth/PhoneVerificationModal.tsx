@@ -6,7 +6,9 @@ import {
   phoneVerificationService,
   formatToE164,
   validatePhoneNumber,
+  extractPhoneAuthErrorCode,
   mapPhoneAuthError,
+  type PhoneVerificationPurpose,
   type PhoneVerificationSession,
 } from "../../services/phoneVerificationService";
 import { notificationService } from "../../services/notificationService";
@@ -28,6 +30,8 @@ export interface PhoneVerificationModalProps {
   initialCountryCode?: string;
   title?: string;
   subtitle?: string;
+  /** "account" updates/links the signed-in user's canonical account phone; "delivery" runs an order-only OTP check. */
+  purpose?: PhoneVerificationPurpose;
 }
 
 type VerificationStep = "phone_input" | "otp_input" | "sync_error" | "success";
@@ -40,6 +44,7 @@ export function PhoneVerificationModal({
   initialCountryCode = "+91",
   title = "Verify Mobile Number",
   subtitle = "Verify your mobile number with OTP to continue with checkout and receive delivery rider updates.",
+  purpose = "account",
 }: PhoneVerificationModalProps) {
   const { user, refreshUser } = useAuth();
 
@@ -61,9 +66,9 @@ export function PhoneVerificationModal({
   // Active Firebase confirmation state
   const [confirmationResult, setConfirmationResult] = useState<PhoneVerificationSession | null>(null);
   const [verifiedE164Phone, setVerifiedE164Phone] = useState<string>("");
-  const [isRecaptchaSolved, setIsRecaptchaSolved] = useState<boolean>(false);
 
   const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
+  const recaptchaInitPromiseRef = useRef<Promise<unknown> | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const otpRequestInFlightRef = useRef(false);
   const wasOpenRef = useRef(false);
@@ -98,57 +103,56 @@ export function PhoneVerificationModal({
     };
   }, []);
 
-  // Initialize visible reCAPTCHA on the stable container when modal is open on phone_input step
+  // Pre-warm invisible reCAPTCHA on the persistent container while modal is open (supports initial send & resend)
   useEffect(() => {
     let isMounted = true;
 
-    if (isOpen && step === "phone_input") {
-      setIsRecaptchaSolved(false);
-
-      // Brief delay to ensure ref element is rendered in DOM
+    if (isOpen) {
       const initTimer = setTimeout(() => {
         const container = recaptchaContainerRef.current;
         if (!container || !isMounted) return;
 
-        phoneVerificationService
-          .initVisibleRecaptcha(container, {
-            onSolved: () => {
-              if (isMounted) {
-                setIsRecaptchaSolved(true);
-                setErrorMessage("");
-              }
-            },
+        const initPromise = phoneVerificationService
+          .initInvisibleRecaptcha(container, {
+            purpose,
             onExpired: () => {
               if (isMounted) {
-                setIsRecaptchaSolved(false);
-                setErrorMessage("Security verification expired. Please check the box again.");
+                recaptchaInitPromiseRef.current = null;
+                phoneVerificationService.clearRecaptcha();
               }
             },
             onError: (err) => {
               if (isMounted) {
-                console.warn("[PhoneVerificationModal] reCAPTCHA widget error:", err);
+                recaptchaInitPromiseRef.current = null;
+                console.warn("[PhoneVerificationModal] reCAPTCHA verifier error:", err);
               }
             },
           })
           .catch((err) => {
+            if (recaptchaInitPromiseRef.current === initPromise) {
+              recaptchaInitPromiseRef.current = null;
+            }
             if (isMounted) {
-              console.warn("[PhoneVerificationModal] initVisibleRecaptcha error:", err);
+              console.warn("[PhoneVerificationModal] initInvisibleRecaptcha error:", err);
             }
           });
+        recaptchaInitPromiseRef.current = initPromise;
       }, 50);
 
       return () => {
         clearTimeout(initTimer);
         isMounted = false;
+        recaptchaInitPromiseRef.current = null;
         phoneVerificationService.clearRecaptcha();
       };
     }
 
     return () => {
       isMounted = false;
+      recaptchaInitPromiseRef.current = null;
       phoneVerificationService.clearRecaptcha();
     };
-  }, [isOpen, step]);
+  }, [isOpen, purpose]);
 
   // Reset modal state when closed
   useEffect(() => {
@@ -156,12 +160,37 @@ export function PhoneVerificationModal({
       setErrorMessage("");
       setOtpCode("");
       setStep("phone_input");
-      setIsRecaptchaSolved(false);
+      recaptchaInitPromiseRef.current = null;
       phoneVerificationService.clearRecaptcha();
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const ensureInvisibleVerifier = async () => {
+    const existing = phoneVerificationService.getActiveVerifier(purpose);
+    if (existing) return existing;
+    if (recaptchaInitPromiseRef.current) {
+      await recaptchaInitPromiseRef.current;
+      const initialized = phoneVerificationService.getActiveVerifier(purpose);
+      if (initialized) return initialized;
+    }
+    const container = recaptchaContainerRef.current;
+    if (!container) {
+      throw new Error("Security verification is still initializing. Please wait a moment and try again.");
+    }
+    return phoneVerificationService.initInvisibleRecaptcha(container, {
+      purpose,
+      onExpired: () => {
+        recaptchaInitPromiseRef.current = null;
+        phoneVerificationService.clearRecaptcha();
+      },
+      onError: (err) => {
+        recaptchaInitPromiseRef.current = null;
+        console.warn("[PhoneVerificationModal] reCAPTCHA verifier error:", err);
+      },
+    });
+  };
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -174,49 +203,30 @@ export function PhoneVerificationModal({
       return;
     }
 
-    const verifier = phoneVerificationService.getActiveVerifier();
-    if (!verifier) {
-      setErrorMessage("Security verification is loading. Please wait a moment and try again.");
-      return;
-    }
-
-    if (!isRecaptchaSolved) {
-      setErrorMessage("Please check the 'I'm not a robot' box below before requesting an OTP.");
-      return;
-    }
-
     const e164 = formatToE164(countryCode, nationalNumber);
     otpRequestInFlightRef.current = true;
     setIsLoading(true);
 
     try {
-      // Dispatch OTP via Firebase Phone Auth using the active verified reCAPTCHA
-      const confirmation = await phoneVerificationService.sendVerificationOtp(e164, verifier);
+      // Dispatch OTP via Firebase Phone Auth using invisible reCAPTCHA
+      const verifier = await ensureInvisibleVerifier();
+      const confirmation = await phoneVerificationService.sendVerificationOtp(e164, verifier, purpose);
       setConfirmationResult(confirmation);
       setVerifiedE164Phone(e164);
       setStep("otp_input");
       setResendCooldown(30);
       toast.success(`Verification OTP sent to ${countryCode} ${nationalNumber}`);
     } catch (err: unknown) {
+      const errorCode = extractPhoneAuthErrorCode(err);
+      console.warn("[PhoneVerificationModal] sendVerificationOtp failed:", {
+        code: errorCode || "unknown",
+        message: err instanceof Error ? err.message : String(err),
+      });
       const friendlyError = mapPhoneAuthError(err);
       setErrorMessage(friendlyError);
-      setIsRecaptchaSolved(false);
-
-      // Re-initialize fresh visible verifier for the customer to retry
-      const container = recaptchaContainerRef.current;
-      if (container) {
-        phoneVerificationService
-          .initVisibleRecaptcha(container, {
-            onSolved: () => {
-              setIsRecaptchaSolved(true);
-              setErrorMessage("");
-            },
-            onExpired: () => {
-              setIsRecaptchaSolved(false);
-            },
-          })
-          .catch(() => {});
-      }
+      recaptchaInitPromiseRef.current = null;
+      // Clear the failed verifier so the next Send OTP attempt mounts a fresh invisible widget.
+      phoneVerificationService.clearRecaptcha();
     } finally {
       otpRequestInFlightRef.current = false;
       setIsLoading(false);
@@ -257,6 +267,18 @@ export function PhoneVerificationModal({
       console.warn("[PhoneVerificationModal] Firebase phone verification failed.");
       setIsLoading(false);
       setErrorMessage(mapPhoneAuthError(err));
+      return;
+    }
+
+    if (purpose === "delivery") {
+      setIsLoading(false);
+      setStep("success");
+      toast.success("Delivery contact verified for this order!");
+
+      setTimeout(() => {
+        onSuccess(confirmedPhone);
+        onClose();
+      }, 1000);
       return;
     }
 
@@ -425,14 +447,6 @@ export function PhoneVerificationModal({
               </p>
             </div>
 
-            {/* Stable visible reCAPTCHA container */}
-            <div className="flex justify-center my-2 min-h-[78px]">
-              <div
-                id="recaptcha-phone-verification"
-                ref={recaptchaContainerRef}
-              />
-            </div>
-
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
@@ -599,13 +613,22 @@ export function PhoneVerificationModal({
               <CheckCircle2 className="w-7 h-7" />
             </div>
             <h4 className="font-headline-sm text-sm font-extrabold text-emerald-900">
-              Mobile Number Verified!
+              {purpose === "delivery" ? "Delivery Contact Verified!" : "Mobile Number Verified!"}
             </h4>
             <p className="text-xs text-on-surface-variant">
-              Your canonical phone number has been updated. Resuming checkout...
+              {purpose === "delivery"
+                ? "This contact number is verified for your current order only. Resuming checkout..."
+                : "Your canonical phone number has been updated. Resuming checkout..."}
             </p>
           </div>
         )}
+
+        {/* Invisible reCAPTCHA anchor kept mounted across phone_input & otp_input steps */}
+        <div
+          id="recaptcha-phone-verification"
+          ref={recaptchaContainerRef}
+          aria-hidden="true"
+        />
       </div>
     </div>,
     document.body

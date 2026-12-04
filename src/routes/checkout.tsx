@@ -212,6 +212,10 @@ export function CheckoutPage() {
   const [cardCvv, setCardCvv] = useState("");
   const [upiVerified, setUpiVerified] = useState(true);
   const [showPhoneVerificationModal, setShowPhoneVerificationModal] = useState(false);
+  const [verifiedOrderDeliveryPhone, setVerifiedOrderDeliveryPhone] = useState<{
+    verifiedPhone: string;
+    forAddressPhone: string;
+  } | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
@@ -279,11 +283,27 @@ export function CheckoutPage() {
     return addresses.find((a) => a.id === selectedAddressId) || addresses[0] || null;
   }, [addresses, pinnedAddress, selectedAddressId]);
   const selectedAddressPhone = normalizePhoneForComparison(selectedAddress?.phone || user?.phone);
-  const isDeliveryPhoneVerified = Boolean(
+  const matchesAccountPhone = Boolean(
     user?.phoneVerified &&
     selectedAddressPhone &&
     selectedAddressPhone === normalizePhoneForComparison(user.phone)
   );
+  const matchesOrderVerifiedPhone = Boolean(
+    verifiedOrderDeliveryPhone &&
+    selectedAddressPhone &&
+    (selectedAddressPhone === verifiedOrderDeliveryPhone.forAddressPhone ||
+      selectedAddressPhone === normalizePhoneForComparison(verifiedOrderDeliveryPhone.verifiedPhone))
+  );
+  const isDeliveryPhoneVerified = Boolean(
+    user?.phoneVerified &&
+    selectedAddressPhone &&
+    (matchesAccountPhone || matchesOrderVerifiedPhone)
+  );
+  const activeOrderPhone =
+    (!matchesAccountPhone && matchesOrderVerifiedPhone && verifiedOrderDeliveryPhone?.verifiedPhone) ||
+    selectedAddress?.phone ||
+    user?.phone ||
+    "";
 
   const selectedSlot = useMemo(() => {
     if (deliverySpeed === "express") {
@@ -519,7 +539,7 @@ export function CheckoutPage() {
       const order = await orderService.createOrder({
         userId: user!.id,
         customerName: selectedAddress.name || user!.name || "Customer",
-        phone: user!.phone || selectedAddress.phone || "",
+        phone: activeOrderPhone,
         address: selectedAddress,
         deliverySlot: selectedSlot as DeliverySlot,
         paymentMethod: chosenMethod,
@@ -538,6 +558,7 @@ export function CheckoutPage() {
       }
 
       setPlacedOrderId(order.orderId);
+      setVerifiedOrderDeliveryPhone(null);
       void queryClient.invalidateQueries({ queryKey: ["customer-orders", user!.id] });
       void queryClient.invalidateQueries({ queryKey: ["account-summary", user!.id] });
       // Clear customer's cart only after confirmed successful order creation
@@ -604,7 +625,7 @@ export function CheckoutPage() {
             prefill: {
               name: selectedAddress.name || user?.name || "",
               email: user?.email || "",
-              contact: selectedAddress.phone || user?.phone || "",
+              contact: activeOrderPhone,
             },
             theme: { color: "#005f3f" },
             modal: {
@@ -907,8 +928,15 @@ export function CheckoutPage() {
                           {selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""},{" "}
                           {selectedAddress.city} {selectedAddress.pincode}
                         </p>
-                        {selectedAddress.phone && (
-                          <p className="mt-1 text-[11px] text-on-surface-variant">{selectedAddress.phone}</p>
+                        {activeOrderPhone && (
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
+                            <span>{activeOrderPhone}</span>
+                            {matchesOrderVerifiedPhone && !matchesAccountPhone && (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Verified for this order
+                              </span>
+                            )}
+                          </div>
                         )}
                         {!geofenceStatus.eligible && (
                           <div
@@ -1472,14 +1500,23 @@ export function CheckoutPage() {
         <PhoneVerificationModal
           isOpen={showPhoneVerificationModal}
           onClose={() => setShowPhoneVerificationModal(false)}
+          purpose={user?.phoneVerified ? "delivery" : "account"}
           onSuccess={(verifiedPhone) => {
-            toast.success(`Mobile number ${verifiedPhone} verified! You can now proceed.`);
+            if (user?.phoneVerified) {
+              setVerifiedOrderDeliveryPhone({
+                verifiedPhone,
+                forAddressPhone: selectedAddressPhone,
+              });
+              toast.success(`Delivery contact ${verifiedPhone} verified for this order!`);
+            } else {
+              toast.success(`Mobile number ${verifiedPhone} verified! You can now proceed.`);
+            }
           }}
           initialPhone={selectedAddress?.phone || user?.phone || ""}
           title={user?.phoneVerified ? "Verify Delivery Phone Number" : "Verify Mobile Number"}
           subtitle={
             user?.phoneVerified
-              ? "Your delivery address uses a different number. Verify it with the OTP sent to that phone."
+              ? "Your delivery address uses a different number. Verify it with the OTP sent to that phone (for this order only)."
               : "Verify your mobile number with OTP to continue checkout and receive delivery updates."
           }
         />

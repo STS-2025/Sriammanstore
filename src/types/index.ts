@@ -212,7 +212,8 @@ export interface OrderItem {
   unitSize: string;
   price: number;
   quantity: number;
-  image: string;
+  /** Optional legacy image snapshot; omitted on new orders to keep documents compact and resolved via productId. */
+  image?: string;
   /** Additional image fields preserved from historical order snapshots for fallback resolution. */
   imageCandidates?: string[];
 }

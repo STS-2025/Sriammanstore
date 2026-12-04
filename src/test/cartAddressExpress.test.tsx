@@ -344,4 +344,21 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     const expressRadio = screen.getByLabelText(/Express 60-Min/i) as HTMLInputElement;
     expect(expressRadio).toBeDisabled();
   });
+
+  it("displays the live total bill amount inside the Proceed to Checkout button", async () => {
+    vi.spyOn(addressService, "getAddresses").mockResolvedValue([localExpressAddress]);
+
+    renderCartWithProvider();
+
+    const summaryTotal = await screen.findByTestId("summary-final-total");
+    const checkoutBtn = screen.getByRole("button", { name: /Proceed to Checkout/i });
+    expect(checkoutBtn).toHaveTextContent(`Proceed to Checkout · ${summaryTotal.textContent}`);
+
+    fireEvent.click(screen.getByLabelText(/Express 60-Min/i));
+    await waitFor(() => {
+      const updatedTotal = screen.getByTestId("summary-final-total").textContent;
+      expect(updatedTotal).not.toBe("₹95");
+      expect(checkoutBtn).toHaveTextContent(`Proceed to Checkout · ${updatedTotal}`);
+    });
+  });
 });

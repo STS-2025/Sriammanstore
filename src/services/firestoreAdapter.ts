@@ -55,6 +55,18 @@ export class StorageAdapterError extends Error {
   }
 }
 
+/**
+ * Default client-side bounded wait times (ms) for SdkFirestoreDriver calls.
+ * Health checks remain short so offline/emulator fallback detects failures quickly,
+ * while reads, writes, and multi-doc transactions tolerate mobile cold starts.
+ */
+export const FIRESTORE_OPERATION_TIMEOUT_MS = {
+  healthCheck: 1200,
+  read: 12_000,
+  write: 12_000,
+  orderTransaction: 20_000,
+} as const;
+
 export const KNOWN_ARRAY_COLLECTIONS = new Set([
   "users",
   "onlineCustomers",
@@ -796,6 +808,28 @@ export interface FirestoreDriver {
  * Firebase Web SDK driver. Normal runtime uses the configured Firebase project;
  * the emulator backend is selected only by the automated test environment.
  */
+function stripOrderItemImages(payload: Record<string, unknown>): Record<string, unknown> {
+  const rawItems = payload["items"];
+  if (!Array.isArray(rawItems)) return payload;
+
+  return {
+    ...payload,
+    items: rawItems.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+      const {
+        image: _image,
+        imageUrl: _imageUrl,
+        frontImageUrl: _frontImageUrl,
+        backImageUrl: _backImageUrl,
+        imageCandidates: _imageCandidates,
+        images: _images,
+        ...compactItem
+      } = entry as Record<string, unknown>;
+      return compactItem;
+    }),
+  };
+}
+
 export class SdkFirestoreDriver implements FirestoreDriver {
   private readonly inFlightDocumentReads = new Map<
     string,
@@ -832,7 +866,9 @@ export class SdkFirestoreDriver implements FirestoreDriver {
     return getIsolatedProductionFirestore().db;
   }
 
-  async checkHealth(timeoutMs = 1200): Promise<void> {
+  async checkHealth(
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.healthCheck
+  ): Promise<void> {
     const db = this.getDb();
     const ref = doc(db, "storeInfo", "default");
     await withBoundedTimeout(getDoc(ref), timeoutMs, "healthCheck(storeInfo/default)");
@@ -841,7 +877,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
   async getDoc(
     collectionName: string,
     docId: string,
-    timeoutMs = 2000
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.read
   ): Promise<Record<string, unknown> | null> {
     const nestedMatch = NESTED_PRODUCT_COLLECTION_RE.exec(collectionName);
     if (nestedMatch && nestedMatch[1]) {
@@ -869,7 +905,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
   async getNestedProductDoc(
     category: string,
     productId: string,
-    timeoutMs = 2000
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.read
   ): Promise<Record<string, unknown> | null> {
     const db = this.getDb();
     const ref = doc(db, "products", category, "items", productId);
@@ -888,7 +924,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
 
   async queryNestedProducts(
     category?: string,
-    timeoutMs = 2500
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.read
   ): Promise<Record<string, unknown>[]> {
     const db = this.getDb();
     const results: Record<string, unknown>[] = [];
@@ -941,7 +977,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
   async queryCollection(
     collectionName: string,
     equalityFilters: Record<string, unknown>,
-    timeoutMs = 2500
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.read
   ): Promise<Record<string, unknown>[]> {
     const nestedMatch = NESTED_PRODUCT_COLLECTION_RE.exec(collectionName);
     if (nestedMatch && nestedMatch[1]) {
@@ -978,7 +1014,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
     docId: string,
     data: Record<string, unknown>,
     merge = false,
-    timeoutMs = 2500
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.write
   ): Promise<Record<string, unknown>> {
     const db = this.getDb();
     const ref = doc(db, collectionName, docId);
@@ -1015,7 +1051,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
     collectionName: string,
     docId: string,
     patch: Record<string, unknown>,
-    timeoutMs = 2500
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.write
   ): Promise<Record<string, unknown>> {
     const db = this.getDb();
     const ref = doc(db, collectionName, docId);
@@ -1063,7 +1099,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
     collectionName: string,
     docId: string,
     patch: Record<string, unknown>,
-    timeoutMs = 2500
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.write
   ): Promise<void> {
     const db = this.getDb();
     const ref = doc(db, collectionName, docId);
@@ -1078,7 +1114,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
   async deleteDoc(
     collectionName: string,
     docId: string,
-    timeoutMs = 2000
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.write
   ): Promise<void> {
     const db = this.getDb();
     const ref = doc(db, collectionName, docId);
@@ -1107,10 +1143,10 @@ export class SdkFirestoreDriver implements FirestoreDriver {
 
   async runOrderCreationTransaction(
     orderPayload: Record<string, unknown>,
-    timeoutMs = 3000
+    timeoutMs = FIRESTORE_OPERATION_TIMEOUT_MS.orderTransaction
   ): Promise<Record<string, unknown>> {
     const db = this.getDb();
-    const cleanPayload = stripUndefinedDeep({ ...orderPayload });
+    const cleanPayload = stripUndefinedDeep(stripOrderItemImages({ ...orderPayload }));
 
     return withBoundedTimeout(
       runTransaction(db, async (tx) => {
@@ -1657,11 +1693,13 @@ export class InMemoryFirestoreDriver implements FirestoreDriver {
       updatedAt: new Date().toISOString(),
     });
 
-    const record = stripUndefinedDeep({
-      ...(JSON.parse(JSON.stringify(orderPayload)) as Record<string, unknown>),
-      id: finalOrderId,
-      orderId: finalOrderId,
-    });
+    const record = stripUndefinedDeep(
+      stripOrderItemImages({
+        ...(JSON.parse(JSON.stringify(orderPayload)) as Record<string, unknown>),
+        id: finalOrderId,
+        orderId: finalOrderId,
+      })
+    );
     ordersCol.set(finalOrderId, record);
 
     // Atomically write order to customer subcollection in memory

@@ -21,10 +21,7 @@ vi.mock("../context/AuthContext", () => ({
 vi.mock("../services/phoneVerificationService", () => ({
   phoneVerificationService: {
     clearRecaptcha: vi.fn(),
-    initVisibleRecaptcha: mocks.initRecaptcha.mockImplementation(async (_container, callbacks) => {
-      callbacks.onSolved();
-      return {};
-    }),
+    initInvisibleRecaptcha: mocks.initRecaptcha.mockImplementation(async () => ({})),
     getActiveVerifier: vi.fn(() => ({})),
     sendVerificationOtp: mocks.send,
     confirmVerificationOtp: mocks.confirm,

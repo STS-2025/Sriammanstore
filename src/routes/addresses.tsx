@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createFileRoute, Link, useSearch, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
@@ -15,7 +15,11 @@ import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
 import { LazyLocationPinPicker } from "../components/location/LazyLocationPinPicker";
-import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
+import {
+  reverseGeocodeCoordinates,
+  type ResolvedPostalAddress,
+} from "../services/reverseGeocodingService";
+import { extractAddressFormPatch } from "../lib/addressFormUtils";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 
 export const Route = createFileRoute("/addresses")({
@@ -107,8 +111,18 @@ export function AddressesPage() {
     setPincode(address.pincode);
     setLat(address.lat || 0);
     setLng(address.lng || 0);
+    setReverseGeocodeRequest(0);
     setShowModal(true);
   };
+
+  const applyResolvedAddressToForm = useCallback((address: ResolvedPostalAddress) => {
+    const patch = extractAddressFormPatch(address);
+    if (patch.houseNo) setHouseNo(patch.houseNo);
+    if (patch.street) setStreet(patch.street);
+    if (patch.landmark) setLandmark(patch.landmark);
+    if (patch.city) setCity(patch.city);
+    if (patch.pincode) setPincode(patch.pincode);
+  }, []);
 
   const handleStreetChange = (value: string) => {
     setStreet(value);
@@ -138,10 +152,7 @@ export function AddressesPage() {
       void reverseGeocodeCoordinates({ lat, lng })
         .then((address) => {
           if (!active) return;
-          if (address.houseNo) setHouseNo(address.houseNo);
-          if (address.street) setStreet(address.street);
-          if (address.city) setCity(address.city);
-          if (address.pincode) setPincode(address.pincode);
+          applyResolvedAddressToForm(address);
         })
         .catch((error: unknown) => {
           if (active) {
@@ -151,13 +162,13 @@ export function AddressesPage() {
         .finally(() => {
           if (active) setIsResolvingAddress(false);
         });
-    }, 700);
+    }, 300);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [reverseGeocodeRequest, lat, lng]);
+  }, [reverseGeocodeRequest, lat, lng, applyResolvedAddressToForm]);
 
   const loadAddresses = async () => {
     if (!user) {
@@ -300,7 +311,7 @@ export function AddressesPage() {
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       <StoreHeader />
 
-      <main className="w-full pt-20 bg-surface min-h-[calc(100vh-80px)]">
+      <main className="w-full pt-15 bg-surface min-h-[calc(100vh-80px)]">
         <div className="max-w-[1000px] mx-auto px-margin-desktop py-space-xl">
           {searchParams.redirect && (
             <div className="mb-4">
@@ -508,6 +519,8 @@ export function AddressesPage() {
                 setLng(position.lng);
                 setReverseGeocodeRequest((request) => request + 1);
               }}
+              onAddressResolved={applyResolvedAddressToForm}
+              onResolvingChange={setIsResolvingAddress}
             />
             <p aria-live="polite" className="-mt-2 text-[10px] text-on-surface-variant">
               {isResolvingAddress

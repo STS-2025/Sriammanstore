@@ -18,6 +18,7 @@ import {
   reverseGeocodeCoordinates,
   type ResolvedPostalAddress,
 } from "../../services/reverseGeocodingService";
+import { extractAddressFormPatch } from "../../lib/addressFormUtils";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
@@ -262,14 +263,16 @@ export function StoreHeader() {
     setIsSavingAddress(true);
     try {
       const resolved = resolvedLiveAddress || (await reverseGeocodeCoordinates(position));
+      const patch = extractAddressFormPatch(resolved);
       const addressData = {
         tag: "Other" as const,
         name: "Current location",
         phone: user?.phone || "",
-        houseNo: resolved.houseNo || "Current location",
-        street: resolved.street || "Pinned location",
-        city: resolved.city,
-        pincode: resolved.pincode,
+        houseNo: patch.houseNo || "Current location",
+        street: patch.street || "Pinned location",
+        ...(patch.landmark ? { landmark: patch.landmark } : {}),
+        city: patch.city || "",
+        pincode: patch.pincode || "",
         lat: position.lat,
         lng: position.lng,
         isDefault: true,

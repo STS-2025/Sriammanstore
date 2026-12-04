@@ -12,6 +12,7 @@ interface LazyLocationPinPickerProps {
   position: LocationCoordinates | null;
   onChange: (position: LocationCoordinates) => void;
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
+  onResolvingChange?: (resolving: boolean) => void;
   accuracyMeters?: number | null;
 }
 

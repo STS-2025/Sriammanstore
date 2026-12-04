@@ -71,33 +71,39 @@ describe("Phone Verification & Checkout Enforcement Test Suite", () => {
       );
     });
 
-    it("maps reCAPTCHA and app credential errors to actionable challenge guidance", () => {
+    it("maps reCAPTCHA and app credential errors to actionable guidance", () => {
       expect(mapPhoneAuthError({ code: "auth/invalid-app-credential" })).toMatch(
-        /Security verification failed \(invalid app credential\)\. Please complete the reCAPTCHA challenge below and try again\./i
+        /Security verification failed \(invalid app credential\)\. Please try again\./i
       );
       expect(mapPhoneAuthError({ code: "auth/missing-app-credential" })).toMatch(
-        /Security verification token is missing\. Please complete the reCAPTCHA challenge below and try again\./i
+        /Security verification token is missing\. Please try again\./i
       );
       expect(mapPhoneAuthError({ code: "auth/captcha-check-failed" })).toMatch(
-        /Security verification \(reCAPTCHA\) failed\. Please check 'I'm not a robot' below and try again\./i
+        /Security verification \(reCAPTCHA\) failed\. Please retry sending the OTP\./i
+      );
+      expect(mapPhoneAuthError({ code: "auth/invalid-recaptcha-token" })).toMatch(
+        /Security verification \(reCAPTCHA token invalid\) failed/i
+      );
+      expect(mapPhoneAuthError({ error: { code: 400, message: "MISSING_RECAPTCHA_TOKEN" } })).toMatch(
+        /Security verification token was missing/i
       );
       expect(mapPhoneAuthError({ code: "auth/unauthorized-domain" })).toMatch(
         /This domain is not authorized for SMS verification\. Please access the application via http:\/\/localhost:5173\./i
       );
       expect(mapPhoneAuthError(new Error("reCAPTCHA connection refused"))).toMatch(
-        /reCAPTCHA verification failed\. Please complete the challenge below and try again\./i
+        /Security verification failed\. Please try again\./i
       );
     });
 
     it("strictly differentiates the 4 critical phone auth errors across all payload shapes", () => {
       const invalidAppCredMsg =
-        "Security verification failed (invalid app credential). Please complete the reCAPTCHA challenge below and try again.";
+        "Security verification failed (invalid app credential). Please try again.";
       const tooManyRequestsMsg =
         "Firebase temporarily blocked OTP requests. Please wait before trying again. Repeated attempts may remain blocked for a while.";
       const quotaExceededMsg =
         "SMS quota exceeded for today. Please try again later or contact customer support.";
       const captchaFailedMsg =
-        "Security verification (reCAPTCHA) failed. Please check 'I'm not a robot' below and try again.";
+        "Security verification (reCAPTCHA) failed. Please retry sending the OTP.";
 
       // 1. All 4 messages must be mutually distinct
       const messages = [invalidAppCredMsg, tooManyRequestsMsg, quotaExceededMsg, captchaFailedMsg];
@@ -314,9 +320,9 @@ describe("Phone Verification & Checkout Enforcement Test Suite", () => {
       expect(phoneVerificationService.getActiveVerifier()).toBeNull();
     });
 
-    it("throws a descriptive error in initVisibleRecaptcha if the container is missing from the DOM", async () => {
+    it("throws a descriptive error in initInvisibleRecaptcha if the container is missing from the DOM", async () => {
       await expect(
-        phoneVerificationService.initVisibleRecaptcha("non-existent-recaptcha-container")
+        phoneVerificationService.initInvisibleRecaptcha("non-existent-recaptcha-container")
       ).rejects.toThrow(/reCAPTCHA target container "non-existent-recaptcha-container" was not found in the DOM/i);
     });
   });

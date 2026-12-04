@@ -1,22 +1,52 @@
+import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   RecaptchaVerifier,
   linkWithPhoneNumber,
   PhoneAuthProvider,
   updatePhoneNumber,
+  signInWithPhoneNumber,
+  signOut,
+  getAuth,
+  initializeAuth,
+  inMemoryPersistence,
+  connectAuthEmulator,
   type ConfirmationResult,
   type ApplicationVerifier,
   type Auth,
   type User as FirebaseUser,
 } from "firebase/auth";
 import { authManager } from "./authAdapter";
+import { resolveEmulatorConfig } from "../lib/firebaseEmulator";
 import { customerIdentityService } from "./customerIdentityService";
 import type { User } from "../types";
 
+export type PhoneVerificationPurpose = "account" | "delivery";
+
+const DELIVERY_OTP_PROD_APP_NAME = "[DELIVERY-PHONE-OTP]";
+const DELIVERY_OTP_EMULATOR_APP_NAME = "[DELIVERY-PHONE-OTP-EMULATOR]";
+
 let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
+let activeRecaptchaHost: HTMLElement | null = null;
+let activeRecaptchaPurpose: PhoneVerificationPurpose | null = null;
+let deliveryEmulatorConnected = false;
 
 function isVerifierDestroyed(verifier: RecaptchaVerifier): boolean {
   return Boolean((verifier as unknown as { destroyed?: boolean }).destroyed);
 }
+
+const BACKEND_ERROR_CODE_MAP: Record<string, string> = {
+  INVALID_APP_CREDENTIAL: "auth/invalid-app-credential",
+  TOO_MANY_ATTEMPTS_TRY_LATER: "auth/too-many-requests",
+  QUOTA_EXCEEDED: "auth/quota-exceeded",
+  CAPTCHA_CHECK_FAILED: "auth/captcha-check-failed",
+  INVALID_RECAPTCHA_TOKEN: "auth/invalid-recaptcha-token",
+  MISSING_RECAPTCHA_TOKEN: "auth/missing-recaptcha-token",
+  INVALID_RECAPTCHA_ACTION: "auth/invalid-recaptcha-action",
+  RECAPTCHA_NOT_ENABLED: "auth/recaptcha-not-enabled",
+  MISSING_CLIENT_TYPE: "auth/missing-client-type",
+  MISSING_RECAPTCHA_VERSION: "auth/missing-recaptcha-version",
+  INVALID_RECAPTCHA_VERSION: "auth/invalid-recaptcha-version",
+};
 
 export type PhoneVerificationSession =
   | {
@@ -33,13 +63,66 @@ export type PhoneVerificationSession =
       verificationId: string;
       user: FirebaseUser;
       auth: Auth;
+    }
+  | {
+      kind: "delivery";
+      phoneNumber: string;
+      auth: Auth;
+      confirmation: ConfirmationResult;
     };
 
-function getPhoneVerificationAuth(): Auth {
+function getPrimaryVerificationAuthAndMode(): { auth: Auth; app: FirebaseApp; mode: "production" | "emulator" } {
   const mode = authManager.getMode();
-  if (mode === "production") return authManager.getProductionAdapter().getAuthInstance().auth;
-  if (mode === "emulator") return authManager.getEmulatorAdapter().getAuthInstance().auth;
+  if (mode === "production") {
+    const { auth, app } = authManager.getProductionAdapter().getAuthInstance();
+    return { auth, app, mode: "production" };
+  }
+  if (mode === "emulator") {
+    const { auth, app } = authManager.getEmulatorAdapter().getAuthInstance();
+    return { auth, app, mode: "emulator" };
+  }
   throw new Error("Phone verification requires a signed-in Firebase customer account.");
+}
+
+function getDeliveryVerificationAuth(): Auth {
+  const { app: primaryApp, mode } = getPrimaryVerificationAuthAndMode();
+  const appName =
+    mode === "emulator" ? DELIVERY_OTP_EMULATOR_APP_NAME : DELIVERY_OTP_PROD_APP_NAME;
+  const deliveryApp =
+    getApps().find((candidate) => candidate.name === appName) ??
+    initializeApp(primaryApp.options, appName);
+
+  let deliveryAuth: Auth;
+  try {
+    deliveryAuth = initializeAuth(deliveryApp, {
+      persistence: inMemoryPersistence,
+    });
+  } catch {
+    deliveryAuth = getAuth(deliveryApp);
+  }
+
+  if (mode === "emulator" && !deliveryEmulatorConnected) {
+    const cfg = resolveEmulatorConfig();
+    const authHost = cfg.authHost || "127.0.0.1";
+    const authPort = cfg.authPort || 9099;
+    try {
+      connectAuthEmulator(deliveryAuth, `http://${authHost}:${authPort}`, {
+        disableWarnings: true,
+      });
+    } catch {
+      // Ignore if already connected during HMR
+    }
+    deliveryEmulatorConnected = true;
+  }
+
+  return deliveryAuth;
+}
+
+function getPhoneVerificationAuth(purpose: PhoneVerificationPurpose = "account"): Auth {
+  if (purpose === "delivery") {
+    return getDeliveryVerificationAuth();
+  }
+  return getPrimaryVerificationAuthAndMode().auth;
 }
 
 /**
@@ -98,10 +181,7 @@ export function extractPhoneAuthErrorCode(error: unknown): string {
   if (typeof error === "string") {
     const trimmed = error.trim();
     if (trimmed.startsWith("auth/")) return trimmed.toLowerCase();
-    if (trimmed === "INVALID_APP_CREDENTIAL") return "auth/invalid-app-credential";
-    if (trimmed === "TOO_MANY_ATTEMPTS_TRY_LATER") return "auth/too-many-requests";
-    if (trimmed === "QUOTA_EXCEEDED") return "auth/quota-exceeded";
-    if (trimmed === "CAPTCHA_CHECK_FAILED") return "auth/captcha-check-failed";
+    if (BACKEND_ERROR_CODE_MAP[trimmed]) return BACKEND_ERROR_CODE_MAP[trimmed];
     const authMatch = trimmed.match(/auth\/[a-z0-9-]+/i);
     if (authMatch) return authMatch[0].toLowerCase();
     return trimmed;
@@ -123,10 +203,7 @@ export function extractPhoneAuthErrorCode(error: unknown): string {
         ? errObj["message"].trim()
         : "";
 
-  if (backendMsg === "INVALID_APP_CREDENTIAL") return "auth/invalid-app-credential";
-  if (backendMsg === "TOO_MANY_ATTEMPTS_TRY_LATER") return "auth/too-many-requests";
-  if (backendMsg === "QUOTA_EXCEEDED") return "auth/quota-exceeded";
-  if (backendMsg === "CAPTCHA_CHECK_FAILED") return "auth/captcha-check-failed";
+  if (BACKEND_ERROR_CODE_MAP[backendMsg]) return BACKEND_ERROR_CODE_MAP[backendMsg];
 
   const match = backendMsg.match(/auth\/[a-z0-9-]+/i);
   if (match) return match[0].toLowerCase();
@@ -143,11 +220,23 @@ export function mapPhoneAuthError(error: unknown): string {
 
   switch (errCode) {
     case "auth/invalid-app-credential":
-      return "Security verification failed (invalid app credential). Please complete the reCAPTCHA challenge below and try again.";
+      return "Security verification failed (invalid app credential). Please try again.";
     case "auth/missing-app-credential":
-      return "Security verification token is missing. Please complete the reCAPTCHA challenge below and try again.";
+      return "Security verification token is missing. Please try again.";
     case "auth/captcha-check-failed":
-      return "Security verification (reCAPTCHA) failed. Please check 'I'm not a robot' below and try again.";
+      return "Security verification (reCAPTCHA) failed. Please retry sending the OTP.";
+    case "auth/invalid-recaptcha-token":
+      return "Security verification (reCAPTCHA token invalid) failed. Disable strict tracker blockers or spoofed browser device emulation and try again.";
+    case "auth/missing-recaptcha-token":
+      return "Security verification token was missing. Please wait a moment and try sending the OTP again.";
+    case "auth/recaptcha-not-enabled":
+    case "auth/invalid-recaptcha-action":
+    case "auth/missing-client-type":
+    case "auth/missing-recaptcha-version":
+    case "auth/invalid-recaptcha-version":
+      return `Security verification configuration error (${errCode}). Please retry or contact support.`;
+    case "auth/operation-not-allowed":
+      return "Phone OTP verification is not enabled for this Firebase project.";
     case "auth/invalid-phone-number":
       return "The phone number entered is invalid. Please check the digits and try again.";
     case "auth/missing-phone-number":
@@ -172,7 +261,7 @@ export function mapPhoneAuthError(error: unknown): string {
       return "Network connection error. Please verify your internet connection and try again.";
     default:
       if (rawMessage.toLowerCase().includes("recaptcha")) {
-        return "reCAPTCHA verification failed. Please complete the challenge below and try again.";
+        return "Security verification failed. Please try again.";
       }
       return rawMessage || "Failed to process phone verification. Please try again.";
   }
@@ -180,12 +269,13 @@ export function mapPhoneAuthError(error: unknown): string {
 
 export const phoneVerificationService = {
   /**
-   * Initializes a visible RecaptchaVerifier instance on the specified container and renders it.
+   * Initializes an invisible RecaptchaVerifier instance on the specified container and renders it.
    * If an active verifier already exists, clears it first using the Firebase SDK clear() lifecycle.
    */
-  async initVisibleRecaptcha(
+  async initInvisibleRecaptcha(
     container: HTMLElement | string,
     options: {
+      purpose?: PhoneVerificationPurpose;
       onSolved?: (token: string) => void;
       onExpired?: () => void;
       onError?: (error?: unknown) => void;
@@ -205,9 +295,19 @@ export const phoneVerificationService = {
       );
     }
 
-    const authInstance = getPhoneVerificationAuth();
-    const verifier = new RecaptchaVerifier(authInstance, targetEl, {
-      size: "normal",
+    const purpose = options.purpose ?? "account";
+    const authInstance = getPhoneVerificationAuth(purpose);
+    // Firebase Auth's RecaptchaVerifier.clear() does not remove rendered child nodes
+    // when size is "invisible". Mounting inside a fresh child node prevents
+    // "reCAPTCHA has already been rendered in this element" across retries or reopens.
+    targetEl.replaceChildren();
+    const mountNode = document.createElement("div");
+    mountNode.setAttribute("data-recaptcha-instance", "true");
+    targetEl.appendChild(mountNode);
+    activeRecaptchaHost = targetEl;
+
+    const verifier = new RecaptchaVerifier(authInstance, mountNode, {
+      size: "invisible",
       callback: (token: string) => {
         if (options.onSolved) options.onSolved(token);
       },
@@ -222,26 +322,43 @@ export const phoneVerificationService = {
     try {
       await verifier.render();
     } catch (renderErr) {
+      try {
+        if (!isVerifierDestroyed(verifier)) {
+          verifier.clear();
+        }
+      } catch {
+        // Safe cleanup after render failure
+      }
+      targetEl.replaceChildren();
+      activeRecaptchaHost = null;
+      activeRecaptchaVerifier = null;
+      activeRecaptchaPurpose = null;
       console.warn("[PhoneVerificationService] Recaptcha render error:", renderErr);
+      throw renderErr;
     }
 
     activeRecaptchaVerifier = verifier;
+    activeRecaptchaPurpose = purpose;
     return verifier;
   },
 
   /**
-   * Returns the currently active RecaptchaVerifier if already initialized and not destroyed.
+   * Returns the currently active RecaptchaVerifier if already initialized, matching purpose, and not destroyed.
    */
-  getActiveVerifier(): RecaptchaVerifier | null {
-    if (activeRecaptchaVerifier && !isVerifierDestroyed(activeRecaptchaVerifier)) {
+  getActiveVerifier(purpose: PhoneVerificationPurpose = "account"): RecaptchaVerifier | null {
+    if (
+      activeRecaptchaVerifier &&
+      !isVerifierDestroyed(activeRecaptchaVerifier) &&
+      (activeRecaptchaPurpose === null || activeRecaptchaPurpose === purpose)
+    ) {
       return activeRecaptchaVerifier;
     }
     return null;
   },
 
   /**
-   * Cleans up the active RecaptchaVerifier using the official SDK clear() method.
-   * Clears the Firebase verifier through its SDK lifecycle without directly manipulating the widget.
+   * Cleans up the active RecaptchaVerifier using the official SDK clear() method
+   * and empties the host container so invisible reCAPTCHA widgets can be re-rendered cleanly.
    */
   clearRecaptcha(): void {
     if (activeRecaptchaVerifier) {
@@ -254,26 +371,48 @@ export const phoneVerificationService = {
       }
       activeRecaptchaVerifier = null;
     }
+    activeRecaptchaPurpose = null;
+    if (activeRecaptchaHost) {
+      try {
+        activeRecaptchaHost.replaceChildren();
+      } catch {
+        // Safe DOM clear
+      }
+      activeRecaptchaHost = null;
+    }
   },
 
   /**
-   * Sends an OTP for the signed-in customer. New phone providers are linked;
-   * accounts with an existing phone provider use updatePhoneNumber after OTP.
-   * Neither path signs in to another account.
+   * Sends an OTP either for account linking/updating ("account" mode) or for
+   * one-time delivery contact confirmation ("delivery" mode) using an isolated
+   * in-memory Auth instance that leaves the signed-in customer's account untouched.
    */
   async sendVerificationOtp(
     e164PhoneNumber: string,
     appVerifier: ApplicationVerifier,
+    purpose: PhoneVerificationPurpose = "account",
   ): Promise<PhoneVerificationSession> {
     if (!/^\+[1-9]\d{6,14}$/.test(e164PhoneNumber)) {
       throw new Error("Invalid phone number format. Must be E.164 (e.g. +919840012345).");
     }
 
-    const authInstance = getPhoneVerificationAuth();
-    const currentUser = authInstance.currentUser;
+    const primaryAuth = getPhoneVerificationAuth("account");
+    const currentUser = primaryAuth.currentUser;
     if (!currentUser)
       throw new Error("Sign in to your customer account before verifying a mobile number.");
 
+    if (purpose === "delivery") {
+      const deliveryAuth = getPhoneVerificationAuth("delivery");
+      const confirmation = await signInWithPhoneNumber(deliveryAuth, e164PhoneNumber, appVerifier);
+      return {
+        kind: "delivery",
+        phoneNumber: e164PhoneNumber,
+        auth: deliveryAuth,
+        confirmation,
+      };
+    }
+
+    const authInstance = primaryAuth;
     const hasPhoneProvider = currentUser.providerData.some(
       (provider) => provider.providerId === "phone",
     );
@@ -320,7 +459,14 @@ export const phoneVerificationService = {
     }
 
     let verifiedPhone = "";
-    if (session.kind === "update") {
+    if (session.kind === "delivery") {
+      try {
+        const credentialResult = await session.confirmation.confirm(cleanCode);
+        verifiedPhone = credentialResult.user.phoneNumber || "";
+      } finally {
+        await signOut(session.auth).catch(() => undefined);
+      }
+    } else if (session.kind === "update") {
       if (session.auth.currentUser?.uid !== session.uid) {
         throw new Error(
           "Your signed-in account changed during phone verification. Please sign in again.",

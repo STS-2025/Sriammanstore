@@ -22,12 +22,19 @@ interface LocationPinPickerProps {
   position: LocationCoordinates | null;
   onChange: (position: LocationCoordinates) => void;
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
+  onResolvingChange?: (resolving: boolean) => void;
   accuracyMeters?: number | null;
 }
 
 const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-export function LocationPinPicker({ position, onChange, onAddressResolved, accuracyMeters }: LocationPinPickerProps) {
+export function LocationPinPicker({
+  position,
+  onChange,
+  onAddressResolved,
+  onResolvingChange,
+  accuracyMeters,
+}: LocationPinPickerProps) {
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Leaflet.Map | null>(null);
   const googleMapRef = useRef<GoogleMapInstance | null>(null);
@@ -36,6 +43,7 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
   const placePinRef = useRef<((position: LocationCoordinates) => void) | null>(null);
   const onChangeRef = useRef(onChange);
   const onAddressResolvedRef = useRef(onAddressResolved);
+  const onResolvingChangeRef = useRef(onResolvingChange);
   const positionRef = useRef(position);
   const [isLocating, setIsLocating] = useState(false);
   const [mapProvider, setMapProvider] = useState<"google" | "osm" | "osm-fallback" | null>(null);
@@ -57,6 +65,10 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
   useEffect(() => {
     onAddressResolvedRef.current = onAddressResolved;
   }, [onAddressResolved]);
+
+  useEffect(() => {
+    onResolvingChangeRef.current = onResolvingChange;
+  }, [onResolvingChange]);
 
   useEffect(() => {
     setLocationAccuracyMeters(accuracyMeters ?? null);
@@ -239,6 +251,7 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
     if (positionLat === undefined || positionLng === undefined || !mapProvider) {
       setAddressPreview(null);
       setIsResolvingPreview(false);
+      onResolvingChangeRef.current?.(false);
       if (positionLat === undefined || positionLng === undefined) {
         nearbyPlacesRequestIdRef.current += 1;
         setNearbyPlaces([]);
@@ -251,6 +264,7 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
     const pin = { lat: positionLat, lng: positionLng };
     setAddressPreview(null);
     setIsResolvingPreview(true);
+    onResolvingChangeRef.current?.(true);
 
     const timer = window.setTimeout(() => {
       void reverseGeocodeCoordinates(pin)
@@ -264,10 +278,13 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
           if (!cancelled) setAddressPreview(null);
         })
         .finally(() => {
-          if (!cancelled) setIsResolvingPreview(false);
+          if (!cancelled) {
+            setIsResolvingPreview(false);
+            onResolvingChangeRef.current?.(false);
+          }
         });
 
-    }, 650);
+    }, 300);
 
     return () => {
       cancelled = true;
@@ -301,10 +318,8 @@ export function LocationPinPicker({ position, onChange, onAddressResolved, accur
         googleMapRef.current?.setZoom(18);
         mapRef.current?.setView([coordinates.lat, coordinates.lng], 18);
         placePinRef.current?.(coordinates);
-        onChange(coordinates);
-        nearbyPlacesRequestIdRef.current += 1;
-        setNearbyPlaces([]);
-        setNearbyPlacesState("idle");
+        onChangeRef.current(coordinates);
+        findNearbyPlaces(coordinates, mapProvider ?? "osm");
         setLocationAccuracyMeters(coords.accuracy);
         setIsLocating(false);
       },

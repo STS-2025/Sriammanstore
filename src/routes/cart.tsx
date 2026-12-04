@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
@@ -21,7 +21,11 @@ import { settingsService, DEFAULT_DELIVERY_SETTINGS, type StoreDeliverySettings 
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
 import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
-import { reverseGeocodeCoordinates } from "../services/reverseGeocodingService";
+import {
+  reverseGeocodeCoordinates,
+  type ResolvedPostalAddress,
+} from "../services/reverseGeocodingService";
+import { extractAddressFormPatch } from "../lib/addressFormUtils";
 import type { Address, DeliverySlot, Product } from "../types";
 import { toast } from "sonner";
 
@@ -47,6 +51,7 @@ export function CartPage() {
     cartSubtotal,
     cartTotalSavings,
     deliverySpeed,
+    finalTotal,
     standardDeliveryFee,
     expressDeliveryFee,
     isExpressDeliveryAvailable,
@@ -102,9 +107,12 @@ export function CartPage() {
   const [newPincode, setNewPincode] = useState("");
   const [newLat, setNewLat] = useState(0);
   const [newLng, setNewLng] = useState(0);
+  const [newAddressGeocodeRequest, setNewAddressGeocodeRequest] = useState(0);
+  const [isResolvingNewAddress, setIsResolvingNewAddress] = useState(false);
   const [showPinnedAddressPicker, setShowPinnedAddressPicker] = useState(false);
   const [pinnedAddressStage, setPinnedAddressStage] = useState<"choice" | "map">("choice");
   const [pinnedCoordinates, setPinnedCoordinates] = useState<LocationCoordinates | null>(null);
+  const [resolvedPinnedAddress, setResolvedPinnedAddress] = useState<ResolvedPostalAddress | null>(null);
   const [pinnedLocationAccuracyMeters, setPinnedLocationAccuracyMeters] = useState<number | null>(null);
   const [isGettingPinnedLocation, setIsGettingPinnedLocation] = useState(false);
   const [isApplyingPinnedAddress, setIsApplyingPinnedAddress] = useState(false);
@@ -201,6 +209,42 @@ export function CartPage() {
     return addressService.validateExpressDeliveryEligibility(pinnedCoordinates, deliveryConfig);
   }, [pinnedCoordinates, deliveryConfig]);
 
+  const applyResolvedAddressToNewForm = useCallback((address: ResolvedPostalAddress) => {
+    const patch = extractAddressFormPatch(address);
+    if (patch.houseNo) setNewHouseNo(patch.houseNo);
+    if (patch.street) setNewStreet(patch.street);
+    if (patch.landmark) setNewLandmark(patch.landmark);
+    if (patch.city) setNewCity(patch.city);
+    if (patch.pincode) setNewPincode(patch.pincode);
+  }, []);
+
+  useEffect(() => {
+    if (!showAddressModal || newAddressGeocodeRequest === 0 || (newLat === 0 && newLng === 0)) {
+      return;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setIsResolvingNewAddress(true);
+      void reverseGeocodeCoordinates({ lat: newLat, lng: newLng })
+        .then((address) => {
+          if (!active) return;
+          applyResolvedAddressToNewForm(address);
+        })
+        .catch(() => {
+          // Allow manual edits if lookup fails.
+        })
+        .finally(() => {
+          if (active) setIsResolvingNewAddress(false);
+        });
+    }, 300);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [showAddressModal, newAddressGeocodeRequest, newLat, newLng, applyResolvedAddressToNewForm]);
+
   const handleOpenNewAddressModal = () => {
     setEditingAddress(null);
     if (!newName && user?.name) setNewName(user.name);
@@ -212,6 +256,8 @@ export function CartPage() {
     setNewPincode("");
     setNewLat(0);
     setNewLng(0);
+    setNewAddressGeocodeRequest(0);
+    setIsResolvingNewAddress(false);
     setShowAddressModal(true);
   };
 
@@ -227,6 +273,8 @@ export function CartPage() {
     setNewPincode(address.pincode);
     setNewLat(address.lat || 0);
     setNewLng(address.lng || 0);
+    setNewAddressGeocodeRequest(0);
+    setIsResolvingNewAddress(false);
     setShowAddressModal(true);
   };
 
@@ -296,6 +344,7 @@ export function CartPage() {
 
   const openPinnedAddressPicker = () => {
     setPinnedCoordinates(null);
+    setResolvedPinnedAddress(null);
     setPinnedLocationAccuracyMeters(null);
     setPinnedAddressStage("choice");
     setShowPinnedAddressPicker(true);
@@ -310,10 +359,15 @@ export function CartPage() {
     setIsGettingPinnedLocation(true);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        setPinnedCoordinates({ lat: coords.latitude, lng: coords.longitude });
+        const nextCoords = { lat: coords.latitude, lng: coords.longitude };
+        setPinnedCoordinates(nextCoords);
+        setResolvedPinnedAddress(null);
         setPinnedLocationAccuracyMeters(coords.accuracy);
         setPinnedAddressStage("map");
         setIsGettingPinnedLocation(false);
+        void reverseGeocodeCoordinates(nextCoords)
+          .then((address) => setResolvedPinnedAddress(address))
+          .catch(() => {});
       },
       (error) => {
         setIsGettingPinnedLocation(false);
@@ -329,12 +383,14 @@ export function CartPage() {
 
   const openPinMap = () => {
     setPinnedCoordinates(null);
+    setResolvedPinnedAddress(null);
     setPinnedLocationAccuracyMeters(null);
     setPinnedAddressStage("map");
   };
 
   const handlePinnedCoordinatesChange = (coordinates: LocationCoordinates) => {
     setPinnedCoordinates(coordinates);
+    setResolvedPinnedAddress(null);
     setPinnedLocationAccuracyMeters(null);
   };
 
@@ -345,13 +401,16 @@ export function CartPage() {
     }
 
     setIsApplyingPinnedAddress(true);
-    let postalAddress = null;
-    try {
-      postalAddress = await reverseGeocodeCoordinates(pinnedCoordinates);
-    } catch {
-      // Pin coordinates remain authoritative if reverse lookup is unavailable.
+    let postalAddress: ResolvedPostalAddress | null = resolvedPinnedAddress;
+    if (!postalAddress) {
+      try {
+        postalAddress = await reverseGeocodeCoordinates(pinnedCoordinates);
+      } catch {
+        // Pin coordinates remain authoritative if reverse lookup is unavailable.
+      }
     }
 
+    const patch = postalAddress ? extractAddressFormPatch(postalAddress) : {};
     const coordinatesText = `${pinnedCoordinates.lat.toFixed(6)}, ${pinnedCoordinates.lng.toFixed(6)}`;
     const nextPinnedAddress: Address = {
       id: `pinned-delivery-${Date.now()}`,
@@ -359,11 +418,13 @@ export function CartPage() {
       tag: "Other",
       name: user?.name || "Pinned delivery location",
       phone: user?.phone || "",
-      houseNo: postalAddress?.houseNo || "Pinned location",
-      street: postalAddress?.street || "Pinned map location",
-      landmark: `Pinned coordinates: ${coordinatesText}`,
-      city: postalAddress?.city || deliveryConfig.serviceAreaDistrict,
-      pincode: postalAddress?.pincode || "",
+      houseNo: patch.houseNo || "Pinned location",
+      street: patch.street || "Pinned map location",
+      landmark: patch.landmark
+        ? `${patch.landmark} (${coordinatesText})`
+        : `Pinned coordinates: ${coordinatesText}`,
+      city: patch.city || deliveryConfig.serviceAreaDistrict,
+      pincode: patch.pincode || "",
       lat: pinnedCoordinates.lat,
       lng: pinnedCoordinates.lng,
       isDefault: false,
@@ -1382,7 +1443,7 @@ export function CartPage() {
                 <OrderBillSummary
                   className="order-4 pt-0"
                   mode="cart"
-                  ctaText="Proceed to Checkout"
+                  ctaText={`Proceed to Checkout · ₹${Number(finalTotal ?? 0).toLocaleString("en-IN")}`}
                   disabled={items.length === 0}
                   onCtaClick={handleProceedToCheckout}
                 />
@@ -1467,6 +1528,7 @@ export function CartPage() {
                     <LazyLocationPinPicker
                       position={pinnedCoordinates}
                       onChange={handlePinnedCoordinatesChange}
+                      onAddressResolved={setResolvedPinnedAddress}
                       accuracyMeters={pinnedLocationAccuracyMeters}
                     />
                     {pinnedLocationServiceability && (
@@ -1544,12 +1606,16 @@ export function CartPage() {
                     onChange={(position) => {
                       setNewLat(position.lat);
                       setNewLng(position.lng);
+                      setNewAddressGeocodeRequest((request) => request + 1);
                     }}
-                    onAddressResolved={(address) => {
-                      if (address.city) setNewCity(address.city);
-                      if (address.pincode) setNewPincode(address.pincode);
-                    }}
+                    onAddressResolved={applyResolvedAddressToNewForm}
+                    onResolvingChange={setIsResolvingNewAddress}
                   />
+                  <p aria-live="polite" className="-mt-2 text-[10px] text-on-surface-variant">
+                    {isResolvingNewAddress
+                      ? "Looking up street and area details…"
+                      : "Address details are filled from the pinned or live location and can be edited."}
+                  </p>
 
                   <div className="flex gap-2">
                     {(["Home", "Work", "Other"] as const).map((tag) => (

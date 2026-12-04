@@ -128,15 +128,26 @@ export function LoginPage() {
   const recaptchaReadyRef = useRef<Promise<RecaptchaVerifier> | null>(null);
   const otpRequestInFlightRef = useRef(false);
 
+  const clearLoginRecaptcha = useCallback(() => {
+    if (recaptchaVerifierRef.current) {
+      try {
+        recaptchaVerifierRef.current.clear();
+      } catch {
+        // Ignore clear errors during teardown
+      }
+      recaptchaVerifierRef.current = null;
+    }
+    recaptchaReadyRef.current = null;
+    if (typeof document !== "undefined") {
+      document.getElementById("login-recaptcha-container")?.replaceChildren();
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
-      if (recaptchaVerifierRef.current) {
-        recaptchaVerifierRef.current.clear();
-        recaptchaVerifierRef.current = null;
-      }
-      recaptchaReadyRef.current = null;
+      clearLoginRecaptcha();
     };
-  }, []);
+  }, [clearLoginRecaptcha]);
 
   // Email & Password Form State
   const [email, setEmail] = useState("");
@@ -179,25 +190,33 @@ export function LoginPage() {
     if (recaptchaReadyRef.current) return recaptchaReadyRef.current;
 
     const auth = getLoginFirebaseAuth();
-    const verifier =
-      recaptchaVerifierRef.current ??
-      new RecaptchaVerifier(auth, "login-recaptcha-container", { size: "invisible" });
-    recaptchaVerifierRef.current = verifier;
+    let verifier = recaptchaVerifierRef.current;
+    if (!verifier) {
+      const host = document.getElementById("login-recaptcha-container");
+      if (!host) {
+        return Promise.reject(new Error("reCAPTCHA container was not found in the DOM."));
+      }
+      host.replaceChildren();
+      const mountNode = document.createElement("div");
+      mountNode.setAttribute("data-recaptcha-instance", "true");
+      host.appendChild(mountNode);
+      verifier = new RecaptchaVerifier(auth, mountNode, { size: "invisible" });
+      recaptchaVerifierRef.current = verifier;
+    }
 
-    const ready = verifier
+    const activeVerifier = verifier;
+    const ready = activeVerifier
       .render()
-      .then(() => verifier)
+      .then(() => activeVerifier)
       .catch((error: unknown) => {
-        verifier.clear();
-        if (recaptchaVerifierRef.current === verifier) {
-          recaptchaVerifierRef.current = null;
-          recaptchaReadyRef.current = null;
+        if (recaptchaVerifierRef.current === activeVerifier) {
+          clearLoginRecaptcha();
         }
         throw error;
       });
     recaptchaReadyRef.current = ready;
     return ready;
-  }, []);
+  }, [clearLoginRecaptcha]);
 
   useEffect(() => {
     if (!isPhoneValid || authMode === "mock") return;
@@ -368,11 +387,7 @@ export function LoginPage() {
     }
 
     try {
-      if (recaptchaVerifierRef.current) {
-        recaptchaVerifierRef.current.clear();
-        recaptchaVerifierRef.current = null;
-        recaptchaReadyRef.current = null;
-      }
+      clearLoginRecaptcha();
       const sent = await requestEligibleFirebaseOtp();
       if (!sent) return;
       toast.success("A new Firebase verification code was requested.");

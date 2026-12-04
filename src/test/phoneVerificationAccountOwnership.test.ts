@@ -15,10 +15,22 @@ const authMock = vi.hoisted(() => ({
     providerData: [{ providerId: "phone" }],
   },
   auth: { currentUser: null as unknown },
+  deliveryAuth: { currentUser: null as unknown, name: "delivery-otp-auth" },
   linkWithPhoneNumber: vi.fn(),
   updatePhoneNumber: vi.fn(),
+  signInWithPhoneNumber: vi.fn(),
+  signOut: vi.fn(async () => undefined),
 }));
 authMock.auth.currentUser = authMock.user;
+
+vi.mock("firebase/app", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("firebase/app")>();
+  return {
+    ...actual,
+    getApps: vi.fn(() => []),
+    initializeApp: vi.fn((options, name) => ({ options, name })),
+  };
+});
 
 vi.mock("firebase/auth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("firebase/auth")>();
@@ -34,10 +46,14 @@ vi.mock("firebase/auth", async (importOriginal) => {
   }
   return {
     ...actual,
-    getAuth: () => authMock.auth,
+    getAuth: () => authMock.deliveryAuth,
+    initializeAuth: vi.fn(() => authMock.deliveryAuth),
+    inMemoryPersistence: { type: "NONE" },
     PhoneAuthProvider: MockPhoneAuthProvider,
     linkWithPhoneNumber: authMock.linkWithPhoneNumber,
     updatePhoneNumber: authMock.updatePhoneNumber,
+    signInWithPhoneNumber: authMock.signInWithPhoneNumber,
+    signOut: authMock.signOut,
   };
 });
 
@@ -59,6 +75,8 @@ describe("authenticated phone number replacement", () => {
     authMock.pendingPhone = "";
     authMock.linkWithPhoneNumber.mockReset();
     authMock.updatePhoneNumber.mockReset();
+    authMock.signInWithPhoneNumber.mockReset();
+    authMock.signOut.mockClear();
   });
 
   it("updates the current Firebase UID with a different verified number", async () => {
@@ -178,5 +196,35 @@ describe("authenticated phone number replacement", () => {
       phoneVerificationService.confirmVerificationOtp(session, "123456"),
     ).rejects.toThrow(/different account/);
     expect(authMock.auth.currentUser).toBe(otherUser);
+  });
+
+  it("verifies a relative's already-registered phone via isolated delivery OTP without updating or conflicting with the ordering user's account", async () => {
+    authManager.setMode("production");
+    useMockProductionAuth();
+    const confirmMock = vi.fn(async () => ({
+      user: { uid: "relative-b-uid", phoneNumber: "+918778445125" },
+    }));
+    authMock.signInWithPhoneNumber.mockResolvedValue({ confirm: confirmMock });
+
+    const session = await phoneVerificationService.sendVerificationOtp(
+      "+918778445125",
+      {} as never,
+      "delivery",
+    );
+    expect(session.kind).toBe("delivery");
+    expect(authMock.signInWithPhoneNumber).toHaveBeenCalledWith(
+      authMock.deliveryAuth,
+      "+918778445125",
+      expect.anything(),
+    );
+    expect(authMock.linkWithPhoneNumber).not.toHaveBeenCalled();
+    expect(authMock.updatePhoneNumber).not.toHaveBeenCalled();
+
+    const result = await phoneVerificationService.confirmVerificationOtp(session, "123456");
+    expect(result).toEqual({ success: true, phoneNumber: "+918778445125" });
+    expect(authMock.signOut).toHaveBeenCalledWith(authMock.deliveryAuth);
+    // Ordering user's primary Firebase Auth account remains untouched
+    expect(authMock.auth.currentUser).toBe(authMock.user);
+    expect(authMock.user.phoneNumber).toBe("+919811122233");
   });
 });
