@@ -363,8 +363,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 aria-label="Matching products"
                 className="absolute left-0 right-0 top-full z-50 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-lowest p-1 shadow-xl"
               >
-                {matchingProducts.length > 0 ? (
-                  matchingProducts.map((product) => (
+                {matchingProducts.map((product) => (
                     <Link
                       key={product.id}
                       to="/product"
@@ -393,32 +392,26 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                         {t(product.name, product.tamilName)}
                       </span>
                     </Link>
-                  ))
-                ) : (
-                  loading ? (
-                    <p className="px-3 py-4 text-sm text-on-surface-variant">Loading products...</p>
-                  ) : (
-                    <>
-                    <p className="text-center">
-                      No results found. 
-                    </p>
-                    <Link
-                      to="/help"
-                      search={{ tab: "request", product: searchQuery.trim() } as any}
-                      className="flex items-center justify-between text-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-primary hover:bg-surface-container-low"
-                    >
-                      <span>Request the product you want?</span>
-                      <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-                    </Link>
-                    </>
-                  )
+                  ))}
+                {matchingProducts.length === 0 && (
+                  <p className="px-3 py-3 text-center text-sm text-on-surface-variant">
+                    {loading ? "Loading products..." : "No results found."}
+                  </p>
                 )}
+                <Link
+                  to="/help"
+                  search={{ tab: "request", product: searchQuery.trim() } as any}
+                  className="flex items-center justify-between gap-3 rounded-xl border-t border-outline-variant/15 px-3 py-3 text-sm font-semibold text-primary hover:bg-surface-container-low"
+                >
+                  <span>Request a product</span>
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </Link>
               </div>
             )}
           </div>
           <OffersScroller announcements={announcements} />
           <PromotionalBannerCarousel banners={banners} loading={bannersLoading} />
-          <div className="mx-auto mt-7 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">
+          <div className="mx-auto mt-3 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">
             <section
               aria-label="Store benefits"
               className="-mx-4 overflow-hidden px-4 sm:mx-0 sm:overflow-visible sm:px-0"
@@ -475,7 +468,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
             <section aria-labelledby="shop-categories-heading">
               <div className="mb-4 flex items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-primary">
+                  <p className="text-xs font-bold uppercase tracking-wider text-primary hidden text-[500px]">
                     Curated Aisles
                   </p>
                   <h2
@@ -526,7 +519,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 <div
                   ref={categoryScroller}
                   aria-label="Browse product categories"
-                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 scrollbar-none sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-4 scrollbar-none sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
                   style={{ overscrollBehaviorX: "contain" }}
                 >
                   {visibleCategories.map((category) => (
@@ -1027,12 +1020,12 @@ function CategoryTile({ category, label }: { category: Category; label: string }
       aria-label={`Shop ${label}`}
     >
       <span className="relative flex shrink-0 items-center justify-center rounded-full transition-all duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none">
-        <span className="block h-[72px] w-[72px] overflow-hidden rounded-full border border-primary/20 bg-surface-container-lowest shadow-sm transition-all duration-300 ease-out group-hover:border-primary group-hover:shadow-[0_10px_22px_rgba(24,92,54,0.18)] sm:h-[82px] sm:w-[82px] md:h-[88px] md:w-[88px] lg:h-[96px] lg:w-[96px] motion-reduce:transition-none">
+        <span className="block h-[72px] w-[72px] overflow-hidden border border-primary/20 bg-surface-container-lowest shadow-sm transition-all duration-300 ease-out group-hover:border-primary group-hover:shadow-[0_10px_22px_rgba(24,92,54,0.18)] sm:h-[82px] sm:w-[82px] md:h-[88px] md:w-[88px] lg:h-[96px] lg:w-[96px] motion-reduce:transition-none">
           {!imageFailed ? (
             <SmartImage
               src={resolvedSrc}
               alt=""
-              className="h-full w-full rounded-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.08] motion-reduce:transform-none motion-reduce:transition-none"
+              className="h-full w-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.08] motion-reduce:transform-none motion-reduce:transition-none"
               loading="lazy"
               onError={() => {
                 if (hasValidCustomImage && !fallbackToSvg) {
@@ -1134,7 +1127,7 @@ function ProductCategorySection({
 
 function Benefit({ icon, title, detail }: { icon: string; title: string; detail: string }) {
   return (
-    <div className="group flex w-[calc(50vw-1.0rem)] max-w-[280px] shrink-0 items-center gap-2 rounded-xl border border-outline-variant/15 bg-surface-container-lowest p-2.5 shadow-sm transition-all duration-200 ease-out hover:-translate-y-1 hover:border-primary/65 hover:shadow-lg motion-reduce:transform-none motion-reduce:transition-none sm:w-auto sm:max-w-none sm:min-w-0 sm:shrink sm:gap-3 sm:p-3">
+    <div className="group flex w-[calc(50vw-1.0rem)] max-w-[280px] shrink-0 items-center justify-center gap-2 rounded-xl border border-outline-variant/65 bg-surface-container-lowest p-1.5 shadow-sm transition-all duration-200 ease-out hover:-translate-y-1 hover:border-primary/65 hover:shadow-lg motion-reduce:transform-none motion-reduce:transition-none sm:w-auto sm:max-w-none sm:min-w-0 sm:shrink sm:gap-3 sm:p-3">
       <span className="material-symbols-outlined shrink-0 text-xl text-primary transition-transform duration-200 group-hover:scale-110 sm:text-2xl motion-reduce:transform-none motion-reduce:transition-none">
         {icon}
       </span>

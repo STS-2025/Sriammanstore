@@ -41,11 +41,11 @@ export function StoreFooter() {
                 <span>WhatsApp Help</span>
               </a>
               <a
-                href="tel:+919840012345"
+                href="tel:+916385860638"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-headline-sm text-xs font-bold transition-colors"
               >
                 <span className="material-symbols-outlined text-[18px]">call</span>
-                <span>+91 98400 12345</span>
+                <span>+91 63858 60638</span>
               </a>
             </div>
           </div>

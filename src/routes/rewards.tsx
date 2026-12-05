@@ -928,13 +928,13 @@ export function RewardsPage() {
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <a
-                  href="tel:+919840012345"
+                  href="tel:+916385860638"
                   className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 font-headline-sm text-[10px] font-bold text-on-surface transition-colors hover:bg-surface-container sm:px-4 sm:text-xs"
                 >
                   Call Support
                 </a>
                 <a
-                  href="https://api.whatsapp.com/send?phone=919840012345"
+                  href="https://api.whatsapp.com/send?phone=916385860638"
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center gap-1.5 rounded-xl bg-[#005f3f] px-4 py-2 font-headline-sm text-[10px] font-bold text-white shadow-sm transition-all hover:bg-[#004e33] sm:px-5 sm:text-xs"

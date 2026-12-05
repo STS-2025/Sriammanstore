@@ -933,9 +933,18 @@ export function ProductDetailsPage() {
                 <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
               </Link>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+            <div
+              className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-space-md sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4"
+              style={{ overscrollBehaviorX: "contain" }}
+            >
               {complementaryProducts.map((p) => (
-                <ProductCard key={p.id} product={p} readOnly={false} />
+                <div
+                  key={p.id}
+                  data-product-card
+                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-auto"
+                >
+                  <ProductCard product={p} className="h-full" readOnly={false} />
+                </div>
               ))}
             </div>
           </section>

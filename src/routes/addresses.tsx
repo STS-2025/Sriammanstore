@@ -21,6 +21,20 @@ import {
 } from "../services/reverseGeocodingService";
 import { extractAddressFormPatch } from "../lib/addressFormUtils";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
+import {
+  BriefcaseBusiness,
+  CheckCircle2,
+  Circle,
+  CircleAlert,
+  Home,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  Truck,
+} from "lucide-react";
 
 export const Route = createFileRoute("/addresses")({
   validateSearch: (
@@ -328,8 +342,8 @@ export function AddressesPage() {
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       <StoreHeader />
 
-      <main className="w-full pt-15 bg-surface min-h-[calc(100vh-80px)]">
-        <div className="max-w-[1000px] mx-auto px-margin-desktop py-space-xl">
+      <main className="w-full bg-[#fbfcf9] min-h-[calc(100vh-80px)] pt-16 md:pt-20">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-10">
           {searchParams.redirect && (
             <div className="mb-4">
               <Link
@@ -342,29 +356,21 @@ export function AddressesPage() {
             </div>
           )}
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-            <div>
-              <h1 className="font-headline-lg text-2xl md:text-3xl font-extrabold text-on-surface">
-                Saved Delivery Addresses
-              </h1>
-              <div className="flex items-center gap-3 mt-1 flex-wrap">
-                <p className="hidden text-xs text-on-surface-variant sm:block">
-                  {deliveryConfig.storeName}: {deliveryConfig.storeAddress}
-                  {deliveryConfig.deliveryZones.length > 0
-                    ? ` • Zones: ${deliveryConfig.deliveryZones.join(", ")}`
-                    : ` • Service Radius: ${deliveryConfig.deliveryRadiusKm} KM`}
-                </p>
+          <div className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between md:mb-10">
+            <div className="flex items-center gap-4">
+              <span className="hidden h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-green-100 text-green-700 sm:flex"><MapPin size={30} strokeWidth={2.5} /></span>
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-gray-950 md:text-4xl">My Addresses</h1>
               </div>
-            </div>
-
-            <button
+              <button
               type="button"
               onClick={handleOpenAddModal}
-              className="bg-primary hover:bg-primary-container text-white px-5 py-2.5 rounded-2xl font-headline-sm text-xs font-bold flex items-center gap-2 shadow-md transition-all self-start sm:self-auto cursor-pointer"
+              className="inline-flex w-[45%] h-10 ml-auto items-center justify-center rounded-xl bg-green-800 text-sm font-bold text-white shadow-md transition hover:bg-green-900 sm:w-auto md:px-7 md:py-4 md:text-lg"
             >
-              <span className="material-symbols-outlined text-[18px]">add_location_alt</span>
+              <Plus size={22} strokeWidth={2.5} />
               <span>Add New Address</span>
             </button>
+            </div>
           </div>
 
           {/* Addresses Grid */}
@@ -422,7 +428,7 @@ export function AddressesPage() {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6">
+            <div className="grid grid-cols-1 gap-4 md:gap-5">
               {addresses.map((addr) => {
                 const geo = addressService.validateDeliveryServiceability(
                   addr,
@@ -431,77 +437,59 @@ export function AddressesPage() {
                 return (
                   <div
                     key={addr.id}
-                    className="flex flex-col justify-between rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:rounded-3xl sm:p-6"
+                    className={`grid grid-cols-[32px_minmax(0,1fr)] rounded-2xl border p-2 pt-0 shadow-sm transition-colors sm:grid-cols-[76px_minmax(0,1fr)_auto] sm:gap-5 sm:p-6 ${addr.isDefault ? "border-green-200 bg-green-50/70" : "border-gray-200 bg-white"}`}
                   >
-                    <div>
-                      <div className="mb-2 flex items-center justify-between sm:mb-3">
-                        <span className="font-headline-sm text-xs font-bold bg-surface-container px-2.5 py-1 rounded-lg text-on-surface">
-                          {addr.tag}
-                        </span>
-                        {addr.isDefault ? (
-                          <span className="font-label-badge text-[10px] uppercase font-bold text-primary bg-primary-fixed/40 px-2 py-0.5 rounded">
-                            Primary Address
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSetDefault(addr.id)}
-                            className="text-xs text-primary font-bold hover:underline cursor-pointer"
-                          >
-                            Set as Default
-                          </button>
-                        )}
+                    <span className={`flex h-6 w-6 mt-1.5 items-center justify-center self-start rounded-2xl sm:h-16 sm:w-16 ${addr.tag === "Home" ? "bg-green-100 text-green-700" : addr.tag === "Work" ? "bg-amber-100 text-amber-700" : "bg-violet-100 text-violet-700"}`}>
+                      {addr.tag === "Home" ? (
+                        <Home size={30} />
+                      ) : addr.tag === "Work" ? (
+                        <BriefcaseBusiness size={30} />
+                      ) : (
+                        <MapPin size={30} />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="mb-1 h-9 flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-extrabold text-gray-950 sm:text-xl">{addr.tag}</h2>
+                        {addr.isDefault && <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">Default</span>}
                       </div>
-
-                      <h4 className="font-headline-sm text-sm font-bold text-on-surface sm:text-base">
-                        {addr.name}
-                      </h4>
-                      <p className="text-xs text-on-surface-variant font-medium mt-0.5">
-                        {addr.phone}
+                      <p className="text-sm leading-relaxed text-gray-700 sm:text-base">
+                        {[addr.houseNo, addr.street, addr.landmark, `${addr.city} – ${addr.pincode}`].filter(Boolean).join(", ")}
                       </p>
-                      <p className="mt-1.5 text-[11px] leading-relaxed text-on-surface-variant sm:mt-2 sm:text-xs">
-                        {addr.houseNo}, {addr.street}, {addr.landmark && `${addr.landmark}, `}
-                        {addr.city} - {addr.pincode}
+                      <p className="mt-2 flex items-center gap-2 text-sm font-medium text-gray-700"><Phone size={16} />{addr.phone}</p>
+                      <p className={`mt-2 flex items-center gap-1.5 text-xs font-semibold ${geo.eligible ? "text-green-700" : "text-red-700"}`}>
+                        {geo.eligible ? <ShieldCheck size={16} /> : <CircleAlert size={16} />}
+                        {geo.eligible ? "In service area" : "Outside service area"}
+                        <span className="ml-1 font-normal text-gray-500">{deliveryConfig.deliveryZones.length > 0 ? "" : `· ${geo.distanceKm} km`}</span>
                       </p>
-
-                      {/* Geofence Eligibility Pill */}
-                      <div className="mt-3 flex items-center justify-between border-t border-outline-variant/15 pt-2 text-xs sm:mt-4 sm:pt-3">
-                        <span
-                          className={`font-semibold flex items-center gap-1 text-[11px] ${
-                            geo.eligible ? "text-primary" : "text-tertiary"
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-[16px]">
-                            {geo.eligible ? "verified" : "error"}
-                          </span>
-                          {geo.eligible ? "In service area" : "Outside service area"}
-                        </span>
-                        <span className="text-on-surface-variant font-mono text-[11px]">
-                          {deliveryConfig.deliveryZones.length > 0
-                            ? "Zone match"
-                            : `${geo.distanceKm} km`}
-                        </span>
-                      </div>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-3 border-t border-outline-variant/15 pt-2 sm:mt-6 sm:pt-3">
+                    <div className="col-span-2 flex items-center justify-between border-t border-gray-200 pt-3 sm:col-span-1 sm:min-w-[150px] sm:flex-col sm:items-end sm:justify-between sm:border-0 sm:pt-0">
+                      <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => handleOpenEditModal(addr)}
                         aria-label={`Edit ${addr.tag.toLowerCase()} address`}
-                        className="flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                        className="flex h-7 w-7 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-700 shadow-sm hover:bg-gray-50"
                       >
-                        <span className="material-symbols-outlined text-[16px]">edit</span>
-                        <span>Edit</span>
+                        <Pencil size={15} />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDelete(addr.id)}
-                        className="text-xs text-tertiary font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        aria-label={`Delete ${addr.tag.toLowerCase()} address`}
+                        className="flex h-7 w-7 items-center justify-center rounded-xl border border-gray-200 bg-white text-red-600 shadow-sm hover:bg-red-50"
                       >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
-                        <span>Delete</span>
+                        <Trash2 size={15} />
                       </button>
+                      </div>
+                      {addr.isDefault ? (
+                        <span className="hidden items-center gap-2 text-sm font-bold text-green-800 sm:flex"><CheckCircle2 size={19} />Default Address</span>
+                      ) : (
+                        <button type="button" onClick={() => handleSetDefault(addr.id)} className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 hover:text-green-700 sm:text-sm">
+                          <Circle size={19} />Set as Default
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

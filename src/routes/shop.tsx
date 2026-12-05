@@ -224,11 +224,19 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     if (searchParams.category) {
       if (searchParams.category === "all") {
         setSelectedCategories([]);
+        setActiveRailItem("all");
+        setIsAllItemsView(true);
       } else {
         setSelectedCategories([searchParams.category]);
+        setActiveRailItem(searchParams.category);
+        setIsAllItemsView(false);
       }
+      setIsOfferZoneSelected(false);
     } else if (previous.category) {
       setSelectedCategories([]);
+      setActiveRailItem("all");
+      setIsAllItemsView(true);
+      setIsOfferZoneSelected(false);
     }
     if (searchParams.subCategory) {
       if (searchParams.subCategory === "all") {
@@ -1055,8 +1063,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 aria-label="Matching products"
                 className="absolute left-0 right-0 top-full z-50 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-lowest p-1 shadow-xl"
               >
-                {matchingProducts.length > 0 ? (
-                  matchingProducts.map((product) => (
+                {matchingProducts.map((product) => (
                     <Link
                       key={product.id}
                       to="/product"
@@ -1085,24 +1092,20 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                         {t(product.name, product.tamilName)}
                       </span>
                     </Link>
-                  ))
-                ) : loading ? (
-                  <p className="px-3 py-4 text-sm text-on-surface-variant">Loading products...</p>
-                ) : (
-                  <>
-                    <p className="px-3 py-2 text-center text-sm text-on-surface-variant">
-                      No results found.
-                    </p>
-                    <Link
-                      to="/help"
-                      search={{ tab: "request", product: searchQuery.trim() } as any}
-                      className="flex items-center justify-between gap-3 rounded-xl px-3 py-3 text-center text-sm font-semibold text-primary hover:bg-surface-container-low"
-                    >
-                      <span>Request the product you want?</span>
-                      <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-                    </Link>
-                  </>
+                  ))}
+                {matchingProducts.length === 0 && (
+                  <p className="px-3 py-3 text-center text-sm text-on-surface-variant">
+                    {loading ? "Loading products..." : "No results found."}
+                  </p>
                 )}
+                <Link
+                  to="/help"
+                  search={{ tab: "request", product: searchQuery.trim() } as any}
+                  className="flex items-center justify-between gap-3 rounded-xl border-t border-outline-variant/15 px-3 py-3 text-sm font-semibold text-primary hover:bg-surface-container-low"
+                >
+                  <span>Request a product</span>
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </Link>
               </div>
             )}
           </form>

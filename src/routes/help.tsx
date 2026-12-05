@@ -184,14 +184,14 @@ export function HelpPage() {
             </a>
 
             <a
-              href="tel:+919840012345"
+              href="tel:+916385860638"
               className="p-3 sm:p-4 rounded-2xl sm:rounded-3xl bg-surface-container-low hover:bg-surface-container border border-outline-variant/20 flex items-center gap-2.5 sm:gap-3 transition-colors text-on-surface"
             >
               <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-primary text-white flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-[18px] sm:text-[20px]">call</span>
               </div>
               <div>
-                <span className="font-headline-sm text-xs font-bold block">+91 98400 12345</span>
+                <span className="font-headline-sm text-xs font-bold block">+91 63858 60638</span>
                 <span className="text-[10px] sm:text-[11px] text-on-surface-variant">Daily 7:00 AM - 10:00 PM</span>
               </div>
             </a>

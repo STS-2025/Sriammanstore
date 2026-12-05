@@ -411,7 +411,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     if (!address) return "Add address";
 
     const parts = [
-      address.houseNo,
+      // address.houseNo,
       address.street,
       address.landmark,
       address.city,
@@ -532,7 +532,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         data-testid="mobile-store-header-bar"
         className={`w-full px-2 sm:px-4 ${
           isMobileSearchOnlyMode ? "hidden md:flex" : "flex"
-        } items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${
+        } items-start pt-2 md:items-center md:pt-0 justify-between gap-2 sm:gap-space-md transition-all duration-300 ${
           isHeaderCompact ? "h-19 md:h-14" : "h-19"
         }`}
       >
@@ -573,10 +573,10 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             onClick={() => setIsAddressPickerOpen((open) => !open)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
-            className="absolute left-0 top-10.75 flex w-55 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
+            className="absolute left-0 top-10.75 flex w-70 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
           >
             <MapPin className="w-3 h-2.5 text-green-700"/>
-            <span className="min-w-0 flex-1 truncate whitespace-nowrap">
+            <span className="min-w-0 truncate whitespace-nowrap">
               {getFullAddressLine(defaultAddress)}
             </span>
             <ChevronDown size={12} className="shrink-0 text-on-surface-variant" />
