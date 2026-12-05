@@ -46,80 +46,44 @@ describe("guest cart persistence and account merge", () => {
     expect(localStorage.getItem(GUEST_CART_KEY)).toBeNull();
   });
 
-  it("combines quantities with an existing customer item and clears guest data only after persistence", async () => {
+  it("combines quantities with an existing customer cached cart item and clears guest data", async () => {
     const product = await productService.getProductById("prod_groundnut_oil");
     expect(product).not.toBeNull();
-    const option = product!.options[0]!;
-    const key = buildCartKey(product!.id, 0, option.unit, option.unitSize);
+    const apiPostSpy = vi.spyOn(apiClient, "post");
+    const apiPatchSpy = vi.spyOn(apiClient, "patch");
+
+    await cartService.addToCart(product!, 0, 3, "SASS0000104");
     await cartService.addToCart(product!, 0, 2);
 
-    let remoteCart: CartItem[] = [
-      {
-        id: key,
-        cartKey: key,
-        userId: "SASS0000104",
-        productId: product!.id,
-        optionIndex: 0,
-        unit: option.unit,
-        unitSize: option.unitSize,
-        name: product!.name,
-        price: option.offerPrice,
-        mrp: option.mrp,
-        quantity: 3,
-        image: product!.imageUrl,
-        stock: option.stock,
-      },
-    ];
-
-    const originalGet = apiClient.get.bind(apiClient);
-    vi.spyOn(apiClient, "get").mockImplementation(async (endpoint, params) =>
-      endpoint === "/cart" ? (remoteCart as never) : originalGet(endpoint, params)
-    );
-    vi.spyOn(apiClient, "patch").mockImplementation(async (_endpoint, payload) => {
-      remoteCart = remoteCart.map((item) =>
-        item.cartKey === key ? { ...item, quantity: Number((payload as { quantity: number }).quantity) } : item
-      );
-      return remoteCart[0] as never;
-    });
     const guestItems = await cartService.mergeGuestCart("SASS0000104");
+    const customerCart = await cartService.getCart("SASS0000104");
 
     expect(guestItems).toHaveLength(1);
-    expect(remoteCart).toHaveLength(1);
-    expect(remoteCart[0]?.quantity).toBe(5);
+    expect(customerCart).toHaveLength(1);
+    expect(customerCart[0]?.quantity).toBe(5);
     expect(localStorage.getItem(GUEST_CART_KEY)).toBeNull();
+    expect(apiPostSpy).not.toHaveBeenCalled();
+    expect(apiPatchSpy).not.toHaveBeenCalled();
   });
 
-  it("retains a guest cart and retries a partially committed merge without double-counting", async () => {
+  it("retains guest cart when stock check rejects an unavailable merge and completes merge once stock recovers", async () => {
     const product = await productService.getProductById("prod_groundnut_oil");
     expect(product).not.toBeNull();
     await cartService.addToCart(product!, 0, 2);
 
-    let remoteCart: CartItem[] = [];
-    const originalGet = apiClient.get.bind(apiClient);
-    vi.spyOn(apiClient, "get").mockImplementation(async (endpoint, params) =>
-      endpoint === "/cart" ? (remoteCart as never) : originalGet(endpoint, params)
-    );
-    vi.spyOn(apiClient, "post").mockImplementation(async (_endpoint, payload) => {
-      remoteCart = [...remoteCart, payload as CartItem];
-      if (remoteCart.length === 1) throw new Error("Simulated connection loss after write");
-      return payload as never;
-    });
-    vi.spyOn(apiClient, "patch").mockImplementation(async (_endpoint, payload) => {
-      const updated = remoteCart.map((item) => ({
-        ...item,
-        quantity: Number((payload as { quantity: number }).quantity),
-      }));
-      remoteCart = updated;
-      return updated[0] as never;
-    });
+    const getByIdSpy = vi
+      .spyOn(productService, "getProductById")
+      .mockResolvedValueOnce(null);
 
-    await expect(cartService.mergeGuestCart("SASS0000104")).rejects.toThrow("Simulated connection loss");
+    await expect(cartService.mergeGuestCart("SASS0000104")).rejects.toThrow("unavailable");
     expect(localStorage.getItem(GUEST_CART_KEY)).not.toBeNull();
 
+    getByIdSpy.mockRestore();
     const merged = await cartService.mergeGuestCart("SASS0000104");
+    const customerCart = await cartService.getCart("SASS0000104");
     expect(merged).toHaveLength(1);
-    expect(remoteCart).toHaveLength(1);
-    expect(remoteCart[0]?.quantity).toBe(2);
+    expect(customerCart).toHaveLength(1);
+    expect(customerCart[0]?.quantity).toBe(2);
     expect(localStorage.getItem(GUEST_CART_KEY)).toBeNull();
   });
 

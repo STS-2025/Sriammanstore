@@ -13,7 +13,7 @@ import { authManager } from "../services/authAdapter";
 import type { Address } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
-import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
+import { AddressAutocompleteInput } from "../components/location/AddressAutocompleteInput";
 import { LazyLocationPinPicker } from "../components/location/LazyLocationPinPicker";
 import {
   reverseGeocodeCoordinates,
@@ -126,12 +126,29 @@ export function AddressesPage() {
 
   const handleStreetChange = (value: string) => {
     setStreet(value);
-    const location = findDeliveryLocation(value, deliveryConfig.deliveryZones);
-    if (location) {
-      setCity(location.city);
-      setPincode(location.pincode);
-    }
   };
+
+  const applyAutocompleteSelection = useCallback(
+    (resolved: ResolvedPostalAddress & { lat?: number; lng?: number }, mode: "street" | "city") => {
+      if (mode === "street" && resolved.street) {
+        setStreet(resolved.street);
+      }
+      if (resolved.city) {
+        setCity(resolved.city);
+      }
+      if (resolved.pincode) {
+        setPincode(resolved.pincode);
+      }
+      if (resolved.landmark && !landmark.trim()) {
+        setLandmark(resolved.landmark);
+      }
+      if (typeof resolved.lat === "number" && typeof resolved.lng === "number") {
+        setLat(resolved.lat);
+        setLng(resolved.lng);
+      }
+    },
+    [landmark],
+  );
 
   useEffect(() => {
     if (searchParams.action === "add" || searchParams.action === "new") {
@@ -499,14 +516,28 @@ export function AddressesPage() {
         <div className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md overflow-hidden rounded-3xl border border-outline-variant/20 bg-surface-container-lowest shadow-2xl">
             <ScrollableListContainer className="max-h-[90vh] p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="font-headline-lg text-base font-bold text-on-surface">
-                {editingAddress ? "Edit Delivery Address" : "Add New Delivery Location"}
-              </h4>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div role="group" aria-label="Address tag" className="flex flex-1 gap-2 text-xs">
+                {(["Home", "Work", "Other"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTag(t)}
+                    className={`flex-1 py-2 rounded-xl font-bold cursor-pointer transition-colors ${
+                      tag === t
+                        ? "bg-primary text-white shadow-xs"
+                        : "bg-surface-container text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
+                aria-label="Close delivery location popup"
                 onClick={() => setShowModal(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container"
+                className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center hover:bg-surface-container cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[18px]">close</span>
               </button>
@@ -522,32 +553,16 @@ export function AddressesPage() {
               onAddressResolved={applyResolvedAddressToForm}
               onResolvingChange={setIsResolvingAddress}
             />
-            <p aria-live="polite" className="-mt-2 text-[10px] text-on-surface-variant">
+            <p aria-live="polite" className="mt-1.5 mb-3 text-[10px] leading-snug text-on-surface-variant">
               {isResolvingAddress
                 ? "Looking up street and area details…"
-                : "Street and area details are filled from OpenStreetMap and can be edited."}
+                : ""}
             </p>
 
             <form onSubmit={handleSave} className="space-y-3 text-xs">
-              <div>
-                <label className="font-bold text-on-surface block mb-1">Tag</label>
-                <div className="flex gap-2">
-                  {(["Home", "Work", "Other"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTag(t)}
-                      className={`flex-1 py-1.5 rounded-xl font-bold cursor-pointer ${
-                        tag === t
-                          ? "bg-primary text-white"
-                          : "bg-surface-container text-on-surface-variant"
-                      }`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <h4 className="font-headline-lg text-base font-bold text-on-surface">
+                {editingAddress ? "Edit Delivery Address" : "Add New Delivery Location"}
+              </h4>
 
               <div>
                 <label className="font-bold text-on-surface block mb-1">Recipient Name</label>
@@ -587,20 +602,19 @@ export function AddressesPage() {
 
               <div>
                 <label className="font-bold text-on-surface block mb-1">Street / Area</label>
-                <input
-                  type="text"
+                <AddressAutocompleteInput
+                  mode="street"
                   required
+                  ariaLabel="Street / Area"
                   value={street}
-                  onChange={(e) => handleStreetChange(e.target.value)}
-                  list="saved-address-delivery-areas"
+                  onChange={handleStreetChange}
+                  onSelectResolved={(resolved) => applyAutocompleteSelection(resolved, "street")}
+                  biasCoordinates={
+                    lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
+                  }
                   placeholder="Type or choose a nearby area"
                   className="w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
                 />
-                <datalist id="saved-address-delivery-areas">
-                  {getDeliveryAreaSuggestions(deliveryConfig.deliveryZones).map((area) => (
-                    <option key={area} value={area} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -617,11 +631,16 @@ export function AddressesPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="font-bold text-on-surface block mb-1">City</label>
-                  <input
-                    type="text"
+                  <AddressAutocompleteInput
+                    mode="city"
                     required
+                    ariaLabel="City"
                     value={city}
-                    onChange={(e) => setCity(e.target.value)}
+                    onChange={setCity}
+                    onSelectResolved={(resolved) => applyAutocompleteSelection(resolved, "city")}
+                    biasCoordinates={
+                      lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
+                    }
                     placeholder={deliveryConfig.serviceAreaDistrict}
                     className="w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
                   />

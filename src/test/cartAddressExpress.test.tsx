@@ -186,6 +186,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     // Ensure express window check (6:00-21:00) is active during the test
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-03T12:00:00"));
@@ -212,6 +213,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     vi.useRealTimers();
     vi.restoreAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("validates express eligibility accurately using distance and fallback local hub rules", () => {
@@ -256,14 +258,29 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
       addressSection.compareDocumentPosition(slotSection) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
 
+    // No saved address is auto-selected by default, even when one has isDefault: true
+    const homeRadio = (await screen.findByLabelText(/Home - Gobichettipalayam 638454/i)) as HTMLInputElement;
+    const workRadio = screen.getByLabelText(/Work - Erode 638011/i) as HTMLInputElement;
+    const otherRadio = screen.getByLabelText(/Other - Chennai 600097/i) as HTMLInputElement;
+    expect(homeRadio.checked).toBe(false);
+    expect(workRadio.checked).toBe(false);
+    expect(otherRadio.checked).toBe(false);
+    expect(screen.getByTestId("select-address-cart-prompt")).toBeInTheDocument();
+    expect(screen.queryByTestId("delivery-address-cart-banner")).not.toBeInTheDocument();
+
+    const expressRadio = screen.getByLabelText(/Express 60-Min/i) as HTMLInputElement;
+    const standardRadio = screen.getByLabelText(/Standard Delivery/i) as HTMLInputElement;
+    expect(expressRadio).toBeDisabled();
+
+    // Explicitly select the Gobichettipalayam Home address
+    fireEvent.click(homeRadio);
+
     await waitFor(() => {
+      expect(homeRadio.checked).toBe(true);
       expect(screen.getByTestId("cart-address-delivery-badge")).toHaveTextContent(
         /Express & Standard/i
       );
     });
-
-    const expressRadio = screen.getByLabelText(/Express 60-Min/i) as HTMLInputElement;
-    const standardRadio = screen.getByLabelText(/Standard Delivery/i) as HTMLInputElement;
 
     // Select Express while local Gobichettipalayam address is active
     expect(expressRadio).not.toBeDisabled();
@@ -353,6 +370,11 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     const summaryTotal = await screen.findByTestId("summary-final-total");
     const checkoutBtn = screen.getByRole("button", { name: /Proceed to Checkout/i });
     expect(checkoutBtn).toHaveTextContent(`Proceed to Checkout · ${summaryTotal.textContent}`);
+
+    fireEvent.click(await screen.findByLabelText(/Home - Gobichettipalayam 638454/i));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Express 60-Min/i)).not.toBeDisabled();
+    });
 
     fireEvent.click(screen.getByLabelText(/Express 60-Min/i));
     await waitFor(() => {

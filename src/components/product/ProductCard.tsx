@@ -598,11 +598,12 @@ export function ProductCard({
           totalVariantCartQty === 0 ? (
             <button
               type="button"
+              disabled={pendingOptionIndex !== null}
               onClick={handleCardAddToCartClick}
-              className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95`}
+              className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait`}
             >
               <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
-              <span>Add to Cart</span>
+              <span>{pendingOptionIndex !== null ? "Adding..." : "Add to Cart"}</span>
             </button>
           ) : (
             <div className="w-full flex items-center justify-between bg-primary text-on-primary rounded-xl p-1 shadow-sm">
@@ -662,11 +663,12 @@ export function ProductCard({
         ) : quantity === 0 ? (
           <button
             type="button"
+            disabled={pendingOptionIndex !== null}
             onClick={handleCardAddToCartClick}
-            className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95`}
+            className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait`}
           >
             <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
-            <span>Add to Cart</span>
+            <span>{pendingOptionIndex !== null ? "Adding..." : "Add to Cart"}</span>
           </button>
         ) : (
           <div className="w-full flex items-center justify-between bg-primary text-on-primary rounded-xl p-1 shadow-sm">

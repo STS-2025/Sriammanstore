@@ -2,6 +2,8 @@ import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   RecaptchaVerifier,
   linkWithPhoneNumber,
+  linkWithCredential,
+  EmailAuthProvider,
   PhoneAuthProvider,
   updatePhoneNumber,
   signInWithPhoneNumber,
@@ -15,23 +17,35 @@ import {
   type Auth,
   type User as FirebaseUser,
 } from "firebase/auth";
+import { doc, getDoc, getFirestore } from "firebase/firestore";
 import { authManager } from "./authAdapter";
 import { resolveEmulatorConfig } from "../lib/firebaseEmulator";
 import { customerIdentityService } from "./customerIdentityService";
 import type { User } from "../types";
 
-export type PhoneVerificationPurpose = "account" | "delivery";
+export type PhoneVerificationPurpose = "account" | "delivery" | "signup";
 
 const DELIVERY_OTP_PROD_APP_NAME = "[DELIVERY-PHONE-OTP]";
 const DELIVERY_OTP_EMULATOR_APP_NAME = "[DELIVERY-PHONE-OTP-EMULATOR]";
+const SIGNUP_OTP_PROD_APP_NAME = "[SIGNUP-PHONE-OTP]";
+const SIGNUP_OTP_EMULATOR_APP_NAME = "[SIGNUP-PHONE-OTP-EMULATOR]";
 
 let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
 let activeRecaptchaHost: HTMLElement | null = null;
 let activeRecaptchaPurpose: PhoneVerificationPurpose | null = null;
-let deliveryEmulatorConnected = false;
+const connectedIsolatedEmulatorApps = new Set<string>();
 
 function isVerifierDestroyed(verifier: RecaptchaVerifier): boolean {
   return Boolean((verifier as unknown as { destroyed?: boolean }).destroyed);
+}
+
+async function safeSignOut(auth?: Auth | null): Promise<void> {
+  if (!auth) return;
+  try {
+    await signOut(auth);
+  } catch {
+    // Ignore errors when tearing down an isolated or mocked Auth instance
+  }
 }
 
 const BACKEND_ERROR_CODE_MAP: Record<string, string> = {
@@ -71,6 +85,19 @@ export type PhoneVerificationSession =
       confirmation: ConfirmationResult;
     };
 
+export interface SignupOtpPendingSession {
+  phoneE164: string;
+  auth: Auth;
+  confirmation: ConfirmationResult;
+}
+
+export interface SignupVerifiedPhoneSession {
+  phoneE164: string;
+  uid: string;
+  auth: Auth;
+  firebaseUser: FirebaseUser;
+}
+
 function getPrimaryVerificationAuthAndMode(): { auth: Auth; app: FirebaseApp; mode: "production" | "emulator" } {
   const mode = authManager.getMode();
   if (mode === "production") {
@@ -84,43 +111,45 @@ function getPrimaryVerificationAuthAndMode(): { auth: Auth; app: FirebaseApp; mo
   throw new Error("Phone verification requires a signed-in Firebase customer account.");
 }
 
-function getDeliveryVerificationAuth(): Auth {
+function getIsolatedInMemoryAuth(prodAppName: string, emulatorAppName: string): Auth {
   const { app: primaryApp, mode } = getPrimaryVerificationAuthAndMode();
-  const appName =
-    mode === "emulator" ? DELIVERY_OTP_EMULATOR_APP_NAME : DELIVERY_OTP_PROD_APP_NAME;
-  const deliveryApp =
+  const appName = mode === "emulator" ? emulatorAppName : prodAppName;
+  const isolatedApp =
     getApps().find((candidate) => candidate.name === appName) ??
     initializeApp(primaryApp.options, appName);
 
-  let deliveryAuth: Auth;
+  let isolatedAuth: Auth;
   try {
-    deliveryAuth = initializeAuth(deliveryApp, {
+    isolatedAuth = initializeAuth(isolatedApp, {
       persistence: inMemoryPersistence,
     });
   } catch {
-    deliveryAuth = getAuth(deliveryApp);
+    isolatedAuth = getAuth(isolatedApp);
   }
 
-  if (mode === "emulator" && !deliveryEmulatorConnected) {
+  if (mode === "emulator" && !connectedIsolatedEmulatorApps.has(appName)) {
     const cfg = resolveEmulatorConfig();
     const authHost = cfg.authHost || "127.0.0.1";
     const authPort = cfg.authPort || 9099;
     try {
-      connectAuthEmulator(deliveryAuth, `http://${authHost}:${authPort}`, {
+      connectAuthEmulator(isolatedAuth, `http://${authHost}:${authPort}`, {
         disableWarnings: true,
       });
     } catch {
       // Ignore if already connected during HMR
     }
-    deliveryEmulatorConnected = true;
+    connectedIsolatedEmulatorApps.add(appName);
   }
 
-  return deliveryAuth;
+  return isolatedAuth;
 }
 
 function getPhoneVerificationAuth(purpose: PhoneVerificationPurpose = "account"): Auth {
   if (purpose === "delivery") {
-    return getDeliveryVerificationAuth();
+    return getIsolatedInMemoryAuth(DELIVERY_OTP_PROD_APP_NAME, DELIVERY_OTP_EMULATOR_APP_NAME);
+  }
+  if (purpose === "signup") {
+    return getIsolatedInMemoryAuth(SIGNUP_OTP_PROD_APP_NAME, SIGNUP_OTP_EMULATOR_APP_NAME);
   }
   return getPrimaryVerificationAuthAndMode().auth;
 }
@@ -464,7 +493,7 @@ export const phoneVerificationService = {
         const credentialResult = await session.confirmation.confirm(cleanCode);
         verifiedPhone = credentialResult.user.phoneNumber || "";
       } finally {
-        await signOut(session.auth).catch(() => undefined);
+        await safeSignOut(session.auth);
       }
     } else if (session.kind === "update") {
       if (session.auth.currentUser?.uid !== session.uid) {
@@ -539,5 +568,149 @@ export const phoneVerificationService = {
       customerId: userId,
       verifiedE164Phone: cleanPhone,
     });
+  },
+
+  /**
+   * Sends an OTP on the Sign-Up page using an isolated in-memory Firebase Auth instance
+   * so unsubmitted registrations never overwrite the primary browser session.
+   */
+  async sendSignupPhoneOtp(
+    e164PhoneNumber: string,
+    container: HTMLElement | string,
+  ): Promise<SignupOtpPendingSession> {
+    if (!/^\+[1-9]\d{6,14}$/.test(e164PhoneNumber)) {
+      throw new Error("Invalid phone number format. Must be E.164 (e.g. +919840012345).");
+    }
+
+    const signupAuth = getPhoneVerificationAuth("signup");
+    const verifier =
+      this.getActiveVerifier("signup") ??
+      (await this.initInvisibleRecaptcha(container, { purpose: "signup" }));
+
+    try {
+      const confirmation = await signInWithPhoneNumber(signupAuth, e164PhoneNumber, verifier);
+      return {
+        phoneE164: e164PhoneNumber,
+        auth: signupAuth,
+        confirmation,
+      };
+    } catch (error) {
+      this.clearRecaptcha();
+      throw error;
+    }
+  },
+
+  /**
+   * Confirms the 6-digit OTP on the Sign-Up page and ensures the verified phone number
+   * does not already belong to an existing customer account.
+   */
+  async confirmSignupPhoneOtp(
+    session: SignupOtpPendingSession,
+    otpCode: string,
+  ): Promise<SignupVerifiedPhoneSession> {
+    const cleanCode = (otpCode || "").trim().replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      throw new Error("Please enter a valid 6-digit verification code.");
+    }
+
+    const credentialResult = await session.confirmation.confirm(cleanCode);
+    const verifiedUser = credentialResult.user;
+    const confirmedPhone = verifiedUser.phoneNumber || "";
+
+    if (!confirmedPhone || confirmedPhone !== session.phoneE164) {
+      await safeSignOut(session.auth);
+      throw new Error("Firebase did not confirm the requested phone number.");
+    }
+
+    const hasExistingEmailOrGoogle = verifiedUser.providerData.some(
+      (provider) => provider.providerId === "password" || provider.providerId === "google.com",
+    );
+    if (hasExistingEmailOrGoogle) {
+      await safeSignOut(session.auth);
+      throw new Error(
+        "This mobile number is already linked to an existing account. Please log in instead.",
+      );
+    }
+
+    try {
+      const signupDb = getFirestore(session.auth.app);
+      const mappingSnap = await getDoc(doc(signupDb, "usersByUid", verifiedUser.uid));
+      if (mappingSnap.exists()) {
+        await safeSignOut(session.auth);
+        throw new Error(
+          "This mobile number is already registered with a customer account. Please log in instead.",
+        );
+      }
+    } catch (lookupErr) {
+      if (
+        lookupErr instanceof Error &&
+        lookupErr.message.includes("already registered with a customer account")
+      ) {
+        throw lookupErr;
+      }
+      // Best-effort uniqueness pre-check when Firestore is accessible
+    }
+
+    this.clearRecaptcha();
+    return {
+      phoneE164: confirmedPhone,
+      uid: verifiedUser.uid,
+      auth: session.auth,
+      firebaseUser: verifiedUser,
+    };
+  },
+
+  /**
+   * Connects the customer's Email/Password login to the verified phone Firebase UID
+   * when clicking Create Account, then persists the active session on the primary Auth app.
+   */
+  async completeSignupWithVerifiedPhoneAndEmail(
+    verifiedSession: SignupVerifiedPhoneSession,
+    email: string,
+    password: string,
+  ): Promise<{ uid: string; email: string; phoneNumber: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      throw new Error("Enter a valid email address and password.");
+    }
+
+    const alreadyLinkedEmail = verifiedSession.firebaseUser.providerData.some(
+      (provider) => provider.providerId === "password",
+    );
+    if (!alreadyLinkedEmail) {
+      const emailCredential = EmailAuthProvider.credential(cleanEmail, password);
+      try {
+        await linkWithCredential(verifiedSession.firebaseUser, emailCredential);
+      } catch (err: unknown) {
+        const code =
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { code: unknown }).code)
+            : "";
+        if (code === "auth/email-already-in-use") {
+          throw new Error(
+            "An account already exists with this email address. Please log in or use a different email.",
+          );
+        }
+        throw err instanceof Error ? err : new Error("Could not connect email to verified mobile number.");
+      }
+    }
+
+    const primaryIdentity = await authManager.loginWithEmail(cleanEmail, password);
+    await safeSignOut(verifiedSession.auth);
+    this.clearRecaptcha();
+
+    return {
+      uid: primaryIdentity.uid,
+      email: primaryIdentity.email || cleanEmail,
+      phoneNumber: verifiedSession.phoneE164,
+    };
+  },
+
+  /**
+   * Clears any in-progress Sign-Up phone OTP session without affecting the primary app.
+   */
+  async clearSignupPhoneSession(session?: { auth?: Auth } | null): Promise<void> {
+    this.clearRecaptcha();
+    await safeSignOut(session?.auth);
   },
 };

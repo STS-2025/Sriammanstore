@@ -1089,67 +1089,103 @@ export const customerIdentityService = {
     const { uid, email, fullName, number, countryCode, phoneVerified, gender, dob, referredBy } =
       params;
     const db = getProductionFirestoreInstance();
-    const mapRef = doc(db, "usersByUid", uid);
-    const mapSnap = await getDoc(mapRef);
-
-    const mapData = mapSnap.data();
-    let userDocId = mapSnap.exists() && mapData ? (mapData["userDocId"] as string) : "";
-    if (!userDocId) {
-      userDocId = await this.allocateNextOnlineCustomerSequenceId();
-    }
-
     const cleanEmail = email ? email.trim().toLowerCase() : "";
     const fallbackName = cleanEmail ? (cleanEmail.split("@")[0] || "Customer") : "Customer";
     const cleanName = fullName ? fullName.trim() : fallbackName;
     const cleanNumber = number ? number.replace(/\D/g, "") : "";
     const cleanCountryCode = countryCode || "+91";
-
-    const customerDocRef = doc(db, "onlineCustomers", userDocId);
     const nowIso = new Date().toISOString();
-    const customerPayload: Record<string, unknown> = {
-      id: userDocId,
-      userId: userDocId,
-      customerId: userDocId,
-      uid,
-      linkedUids: [uid],
-      fullName: cleanName,
-      name: cleanName,
-      email: cleanEmail,
-      number: cleanNumber,
-      phone: cleanNumber ? `${cleanCountryCode} ${cleanNumber}` : "",
-      countryCode: cleanCountryCode,
-      phoneVerified: phoneVerified ?? false,
-      gender: gender || "",
-      dob: dob || "",
-      accountType: "customer",
-      role: "customer",
-      smartCoins: 0,
-      earnedCoins: 0,
-      isVIP: false,
-      referralCode: userDocId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      lastUpdated: nowIso,
-    };
 
-    if (referredBy) {
-      customerPayload["referredBy"] = referredBy.trim().toUpperCase();
-      customerPayload["referredAt"] = nowIso;
-    }
+    let userDocId = "";
+    try {
+      const mapRef = doc(db, "usersByUid", uid);
+      const mapSnap = await getDoc(mapRef);
 
-    // Persist exclusively to onlineCustomers. Never write to legacy users collection.
-    await setDoc(customerDocRef, customerPayload, { merge: true });
-    await setDoc(
-      mapRef,
-      {
-        userDocId,
+      const mapData = mapSnap.data();
+      userDocId = mapSnap.exists() && mapData ? (mapData["userDocId"] as string) : "";
+      if (!userDocId) {
+        userDocId = await this.allocateNextOnlineCustomerSequenceId();
+      }
+
+      const customerDocRef = doc(db, "onlineCustomers", userDocId);
+      const customerPayload: Record<string, unknown> = {
+        id: userDocId,
+        userId: userDocId,
+        customerId: userDocId,
         uid,
-        collection: "onlineCustomers",
+        linkedUids: [uid],
+        fullName: cleanName,
+        name: cleanName,
+        email: cleanEmail,
+        number: cleanNumber,
+        phone: cleanNumber ? `${cleanCountryCode} ${cleanNumber}` : "",
+        countryCode: cleanCountryCode,
+        phoneVerified: phoneVerified ?? false,
+        gender: gender || "",
+        dob: dob || "",
         accountType: "customer",
+        role: "customer",
+        smartCoins: 0,
+        earnedCoins: 0,
+        isVIP: false,
+        referralCode: userDocId,
         createdAt: nowIso,
-      },
-      { merge: true },
-    );
+        updatedAt: nowIso,
+        lastUpdated: nowIso,
+      };
+
+      if (referredBy) {
+        customerPayload["referredBy"] = referredBy.trim().toUpperCase();
+        customerPayload["referredAt"] = nowIso;
+      }
+
+      // Persist exclusively to onlineCustomers. Never write to legacy users collection.
+      await setDoc(customerDocRef, customerPayload, { merge: true });
+      await setDoc(
+        mapRef,
+        {
+          userDocId,
+          uid,
+          collection: "onlineCustomers",
+          accountType: "customer",
+          createdAt: nowIso,
+        },
+        { merge: true },
+      );
+    } catch (writeErr: unknown) {
+      const errCode =
+        typeof writeErr === "object" && writeErr !== null && "code" in writeErr
+          ? String((writeErr as { code: unknown }).code)
+          : "";
+      const errMsg = writeErr instanceof Error ? writeErr.message : String(writeErr);
+      const isPermissionError =
+        errCode === "permission-denied" || errMsg.toLowerCase().includes("insufficient permissions");
+      if (authManager.getMode() !== "production" || !isPermissionError) {
+        throw writeErr;
+      }
+
+      const functions = getFunctions(
+        authManager.getProductionAdapter().getAuthInstance().app,
+        "asia-south1",
+      );
+      const registerCustomer = httpsCallable<
+        Record<string, unknown>,
+        { ok: true; customerId: string; alreadyRegistered?: boolean }
+      >(functions, "registerCustomer");
+      const registered = await registerCustomer({
+        fullName: cleanName,
+        email: cleanEmail,
+        number: cleanNumber,
+        countryCode: cleanCountryCode,
+        ...(dob ? { dob } : {}),
+        ...(gender ? { gender } : {}),
+        ...(referredBy ? { referredBy: referredBy.trim().toUpperCase() } : {}),
+      });
+      userDocId = registered.data?.customerId || "";
+      if (!userDocId) {
+        throw writeErr;
+      }
+    }
 
     const profile: User = {
       id: userDocId,

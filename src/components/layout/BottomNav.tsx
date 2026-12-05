@@ -42,15 +42,8 @@ export function BottomNav() {
   const handleSearchClick = () => {
     showMobileScrollChrome();
 
-    const inlineInputId =
-      currentPath === "/"
-        ? "home-product-search-input"
-        : currentPath === "/shop"
-          ? "shop-product-search-input"
-          : null;
-
-    if (inlineInputId && !isMobileScrolledPastTop) {
-      const inlineInput = document.getElementById(inlineInputId);
+    if (currentPath === "/shop" && !isMobileScrolledPastTop) {
+      const inlineInput = document.getElementById("shop-product-search-input");
       if (inlineInput instanceof HTMLInputElement) {
         inlineInput.focus({ preventScroll: true });
         return;

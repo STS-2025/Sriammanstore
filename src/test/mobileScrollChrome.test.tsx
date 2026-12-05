@@ -329,4 +329,36 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(headerInput).toBeInTheDocument();
     expect(document.activeElement).toBe(headerInput);
   });
+
+  it("shows only the top search bar without the StoreHeader bar when clicking footer Search on Home", () => {
+    mockPathname = "/";
+    window.history.replaceState({}, "", "/");
+
+    const { container } = render(
+      <>
+        <StoreHeader isHomePage />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const storeHeaderBar = screen.getByTestId("mobile-store-header-bar");
+    expect(storeHeaderBar.className).not.toContain("hidden md:flex");
+    expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+
+    const searchBtn = screen.getByRole("button", { name: /^Search products$/i });
+    fireEvent.click(searchBtn);
+
+    expect(header.className).toContain("translate-y-0");
+    expect(storeHeaderBar.className).toContain("hidden md:flex");
+    const searchRow = screen.getByTestId("mobile-header-search-row");
+    expect(searchRow).toBeInTheDocument();
+    const headerInput = document.getElementById("store-header-mobile-search-input");
+    expect(document.activeElement).toBe(headerInput);
+
+    // Closing search restores the mobile StoreHeader bar cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Close mobile search" }));
+    expect(storeHeaderBar.className).not.toContain("hidden md:flex");
+    expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+  });
 });

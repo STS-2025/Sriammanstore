@@ -221,6 +221,10 @@ describe("Address popup form autofill on pin mark and live location", () => {
     const addBtn = await screen.findByRole("button", { name: /Add New Address/i });
     fireEvent.click(addBtn);
 
+    const tagGroup = await screen.findByRole("group", { name: "Address tag" });
+    const titleEl = screen.getByRole("heading", { name: "Add New Delivery Location" });
+    expect(tagGroup.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     fireEvent.click(await screen.findByRole("button", { name: "Simulate Live Location Resolved" }));
 
     await waitFor(() => {

@@ -69,8 +69,12 @@ export const EXPECTED_APP_ID = "1:1018585256480:web:1312d2d636b0672098a245";
 
 export const PRODUCTION_SDK_APP_NAME = "sri-amman-prod-preview-isolated";
 
-// Keep raw catalog documents private to this module; only the order-only barcode accessor is exported.
+// Keep raw catalog documents and resolved Firestore paths private to this module.
 const rawProductionProductsById = new Map<string, Record<string, unknown>>();
+const knownProductPathsById = new Map<
+  string,
+  { topPath?: string | undefined; nestedPaths: Array<{ path: string; parentCategory?: string | undefined }> }
+>();
 
 /**
  * Validates whether a target document path is strictly within the approved
@@ -1316,6 +1320,13 @@ export async function fetchFullProductionCatalogue(
     allPathsMap.set(id, combinedPaths);
     chosenRawDocsMap.set(id, selectedEntry.data);
     rawProductionProductsById.set(id, selectedEntry.data);
+    knownProductPathsById.set(id, {
+      ...(topEntry ? { topPath: topEntry.path } : {}),
+      nestedPaths: nestedEntries.map((n) => ({
+        path: n.path,
+        parentCategory: n.parentCategory,
+      })),
+    });
 
     previewItems.push({
       docId: id,
@@ -1453,122 +1464,156 @@ export async function fetchProductionProductById(
   }
 
   const { db } = getIsolatedProductionFirestore(options?.config);
+  const readDocAtPath = async (docPath: string): Promise<{ path: string; data: Record<string, unknown> } | null> => {
+    const parts = docPath.split("/").filter(Boolean);
+    if (parts.length === 2) {
+      const snap = await getDoc(doc(db, parts[0]!, parts[1]!));
+      return snap.exists() ? { path: snap.ref.path, data: snap.data() as Record<string, unknown> } : null;
+    }
+    if (parts.length === 4) {
+      const snap = await getDoc(doc(db, parts[0]!, parts[1]!, parts[2]!, parts[3]!));
+      return snap.exists() ? { path: snap.ref.path, data: snap.data() as Record<string, unknown> } : null;
+    }
+    return null;
+  };
 
-  // Pre-fetch category docs map for database-driven category resolution
-  const categoryDocsMap = new Map<string, ProductionCategoryDoc>();
-  try {
-    const catDocs = await fetchProductionCategoryDocs(options);
-    for (const c of catDocs) categoryDocsMap.set(c.id, c);
-  } catch {}
+  const categoryDocsPromise = fetchProductionCategoryDocs(options).catch(
+    () => [] as ProductionCategoryDoc[],
+  );
 
-  // 1. Try top-level products doc
   let topData: Record<string, unknown> | null = null;
   let topDocPath: string | null = null;
-  try {
-    const topRef = doc(db, "products", productId);
-    const topSnap = await getDoc(topRef);
-    if (topSnap.exists()) {
-      topData = topSnap.data() as Record<string, unknown>;
-      topDocPath = topSnap.ref.path;
-    }
-  } catch (err: any) {
-    console.warn(
-      `[ProductionCatalogue] Error fetching top-level product "${productId}":`,
-      err.message
-    );
-  }
+  let nestedDoc: {
+    path: string;
+    data: Record<string, unknown>;
+    parentCategory?: string | undefined;
+  } | null = null;
 
-  // 2. Fallback or merge: try nested category paths or collectionGroup item
-  try {
-    // Check common category item paths directly first for performance and precision
+  const knownPaths = knownProductPathsById.get(productId);
+  if (knownPaths) {
+    // Fast single round-trip: fetch only the exact Firestore document path(s) discovered for this ID.
+    const primaryNested = knownPaths.nestedPaths[0];
+    const [topResult, nestedResult] = await Promise.all([
+      knownPaths.topPath ? readDocAtPath(knownPaths.topPath).catch(() => null) : Promise.resolve(null),
+      primaryNested ? readDocAtPath(primaryNested.path).catch(() => null) : Promise.resolve(null),
+    ]);
+    if (topResult) {
+      topData = topResult.data;
+      topDocPath = topResult.path;
+    }
+    if (nestedResult && primaryNested) {
+      nestedDoc = {
+        path: nestedResult.path,
+        data: nestedResult.data,
+        parentCategory: primaryNested.parentCategory,
+      };
+    }
+  } else {
+    // Cold deep-link lookup: probe top-level + common nested paths in parallel (1 RTT instead of 6 sequential).
     const candidatePaths = [
-      `products/Grocery/items/${productId}`,
-      `products/Cooking Oil/items/${productId}`,
-      `products/Spices/items/${productId}`,
-      `products/cat-groceries/items/${productId}`,
+      { path: `products/Grocery/items/${productId}`, parentCategory: "Grocery" },
+      { path: `products/Cooking Oil/items/${productId}`, parentCategory: "Cooking Oil" },
+      { path: `products/Spices/items/${productId}`, parentCategory: "Spices" },
+      { path: `products/cat-groceries/items/${productId}`, parentCategory: "cat-groceries" },
     ];
-    let nestedDoc: {
-      path: string;
-      data: Record<string, unknown>;
-      parentCategory?: string | undefined;
-    } | null = null;
 
-    for (const cPath of candidatePaths) {
-      const parts = cPath.split("/");
-      const [col1, doc1, col2, doc2] = parts;
-      if (col1 && doc1 && col2 && doc2) {
-        const cRef = doc(db, col1, doc1, col2, doc2);
-        const cSnap = await getDoc(cRef);
-        if (cSnap.exists()) {
-          nestedDoc = {
-            path: cSnap.ref.path,
-            data: cSnap.data() as Record<string, unknown>,
-            parentCategory: doc1,
-          };
-          break;
-        }
-      }
+    const [topResult, ...nestedResults] = await Promise.all([
+      readDocAtPath(`products/${productId}`).catch(() => null),
+      ...candidatePaths.map((c) => readDocAtPath(c.path).catch(() => null)),
+    ]);
+
+    if (topResult) {
+      topData = topResult.data;
+      topDocPath = topResult.path;
     }
 
-    if (!nestedDoc) {
-      const itemsQuery = query(collectionGroup(db, "items"), limit(100));
-      const itemsSnap = await getDocs(itemsQuery);
-      const matches = itemsSnap.docs.filter((d) => d.id === productId && d.exists());
-      if (matches.length > 0) {
-        const bestMatch =
-          matches.find((d) => {
-            const data = d.data();
-            return Boolean(data["name"] || data["productName"]);
-          }) || matches[0]!;
+    for (let idx = 0; idx < nestedResults.length; idx += 1) {
+      const hit = nestedResults[idx];
+      if (hit) {
         nestedDoc = {
-          path: bestMatch.ref.path,
-          data: bestMatch.data() as Record<string, unknown>,
-          parentCategory: bestMatch.ref.parent?.parent?.id,
+          path: hit.path,
+          data: hit.data,
+          parentCategory: candidatePaths[idx]?.parentCategory,
         };
+        break;
       }
     }
 
-    if (nestedDoc) {
-      const mergedData: Record<string, unknown> = topData
-        ? {
-            ...nestedDoc.data,
-            ...topData,
-            name: topData["name"] || topData["productName"] || nestedDoc.data["name"] || nestedDoc.data["productName"],
-            productName: topData["productName"] || topData["name"] || nestedDoc.data["productName"] || nestedDoc.data["name"],
-            description: topData["description"] || nestedDoc.data["description"],
-            imageUrl: topData["imageUrl"] || nestedDoc.data["imageUrl"],
-            imageUrls: topData["imageUrls"] || nestedDoc.data["imageUrls"],
-            category: topData["category"] || nestedDoc.data["category"] || nestedDoc.data["categoryName"],
-            categoryName: topData["categoryName"] || nestedDoc.data["categoryName"] || nestedDoc.data["category"],
-          }
-        : nestedDoc.data;
-      if (topData) mergeProductTagFlags(mergedData, [topData, nestedDoc.data]);
-
-      const barcodeSource = topData?.["barcode"] || nestedDoc.data["barcode"];
-      if (barcodeSource !== undefined && barcodeSource !== null && barcodeSource !== "") {
-        mergedData["barcode"] = barcodeSource;
+    // Only scan collectionGroup when neither top-level nor any candidate nested doc matched.
+    if (!topData && !nestedDoc) {
+      try {
+        const itemsQuery = query(collectionGroup(db, "items"), limit(100));
+        const itemsSnap = await getDocs(itemsQuery);
+        const matches = itemsSnap.docs.filter((d) => d.id === productId && d.exists());
+        if (matches.length > 0) {
+          const bestMatch =
+            matches.find((d) => {
+              const data = d.data();
+              return Boolean(data["name"] || data["productName"]);
+            }) || matches[0]!;
+          nestedDoc = {
+            path: bestMatch.ref.path,
+            data: bestMatch.data() as Record<string, unknown>,
+            parentCategory: bestMatch.ref.parent?.parent?.id,
+          };
+        }
+      } catch (err: any) {
+        console.warn(
+          `[ProductionCatalogue] Error searching nested item "${productId}":`,
+          err.message
+        );
       }
-      rawProductionProductsById.set(productId, mergedData);
+    }
 
-      const parentCat = nestedDoc.parentCategory;
-      const catMapping = resolveProductCategoryMapping(mergedData, categoryDocsMap, parentCat);
-      return normalizeLegacyProduct(mergedData, {
-        docId: productId,
-        documentPath: topDocPath || nestedDoc.path,
-        ...(parentCat !== undefined ? { parentCategory: parentCat } : {}),
-        resolvedCategory: catMapping.category,
-        resolvedCategorySlug: catMapping.categorySlug,
-        resolvedSubCategory: catMapping.subCategory,
+    if (topDocPath || nestedDoc) {
+      knownProductPathsById.set(productId, {
+        ...(topDocPath ? { topPath: topDocPath } : {}),
+        nestedPaths: nestedDoc
+          ? [{ path: nestedDoc.path, parentCategory: nestedDoc.parentCategory }]
+          : [],
       });
     }
-  } catch (err: any) {
-    console.warn(
-      `[ProductionCatalogue] Error searching nested item "${productId}":`,
-      err.message
-    );
   }
 
-  // 3. If topData exists without a nested match, attempt normalization directly
+  const categoryDocsMap = new Map<string, ProductionCategoryDoc>();
+  const catDocs = await categoryDocsPromise;
+  for (const c of catDocs) categoryDocsMap.set(c.id, c);
+
+  if (nestedDoc) {
+    const mergedData: Record<string, unknown> = topData
+      ? {
+          ...nestedDoc.data,
+          ...topData,
+          name: topData["name"] || topData["productName"] || nestedDoc.data["name"] || nestedDoc.data["productName"],
+          productName: topData["productName"] || topData["name"] || nestedDoc.data["productName"] || nestedDoc.data["name"],
+          description: topData["description"] || nestedDoc.data["description"],
+          imageUrl: topData["imageUrl"] || nestedDoc.data["imageUrl"],
+          imageUrls: topData["imageUrls"] || nestedDoc.data["imageUrls"],
+          category: topData["category"] || nestedDoc.data["category"] || nestedDoc.data["categoryName"],
+          categoryName: topData["categoryName"] || nestedDoc.data["categoryName"] || nestedDoc.data["category"],
+        }
+      : nestedDoc.data;
+    if (topData) mergeProductTagFlags(mergedData, [topData, nestedDoc.data]);
+
+    const barcodeSource = topData?.["barcode"] || nestedDoc.data["barcode"];
+    if (barcodeSource !== undefined && barcodeSource !== null && barcodeSource !== "") {
+      mergedData["barcode"] = barcodeSource;
+    }
+    rawProductionProductsById.set(productId, mergedData);
+
+    const parentCat = nestedDoc.parentCategory;
+    const catMapping = resolveProductCategoryMapping(mergedData, categoryDocsMap, parentCat);
+    return normalizeLegacyProduct(mergedData, {
+      docId: productId,
+      documentPath: topDocPath || nestedDoc.path,
+      ...(parentCat !== undefined ? { parentCategory: parentCat } : {}),
+      resolvedCategory: catMapping.category,
+      resolvedCategorySlug: catMapping.categorySlug,
+      resolvedSubCategory: catMapping.subCategory,
+    });
+  }
+
+  // If topData exists without a nested match, normalize directly.
   if (topData) {
     rawProductionProductsById.set(productId, topData);
     const catMapping = resolveProductCategoryMapping(topData, categoryDocsMap);

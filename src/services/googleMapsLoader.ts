@@ -40,8 +40,43 @@ export interface GoogleNearbyPlace {
   types?: string[];
 }
 
+export interface GoogleAutocompleteSuggestionPrediction {
+  placePrediction?: {
+    placeId: string;
+    text?: { toString(): string; text?: string };
+    mainText?: { toString(): string; text?: string };
+    secondaryText?: { toString(): string; text?: string };
+    toPlace?: () => GooglePlaceDetailsTarget;
+  };
+}
+
+export interface GooglePlaceAddressComponent {
+  longText?: string;
+  shortText?: string;
+  long_name?: string;
+  short_name?: string;
+  types: string[];
+}
+
+export interface GooglePlaceDetailsTarget {
+  fetchFields: (request: { fields: string[] }) => Promise<{
+    place?: GooglePlaceDetailsResult;
+  }>;
+  location?: { lat(): number; lng(): number } | null;
+  addressComponents?: GooglePlaceAddressComponent[];
+  formattedAddress?: string;
+  displayName?: string;
+}
+
+export interface GooglePlaceDetailsResult {
+  location?: { lat(): number; lng(): number } | null;
+  addressComponents?: GooglePlaceAddressComponent[];
+  formattedAddress?: string;
+  displayName?: string;
+}
+
 export interface GooglePlacesLibrary {
-  Place: {
+  Place: (new (options: { id: string }) => GooglePlaceDetailsTarget) & {
     searchNearby: (request: {
       fields: string[];
       locationRestriction: { center: { lat: number; lng: number }; radius: number };
@@ -49,6 +84,36 @@ export interface GooglePlacesLibrary {
       maxResultCount: number;
       rankPreference: "DISTANCE";
     }) => Promise<{ places: GoogleNearbyPlace[] }>;
+  };
+  AutocompleteSuggestion?: {
+    fetchAutocompleteSuggestions: (request: {
+      input: string;
+      includedRegionCodes?: string[];
+      includedPrimaryTypes?: string[];
+      locationBias?: { center: { lat: number; lng: number }; radius: number };
+      language?: string;
+      region?: string;
+    }) => Promise<{ suggestions: GoogleAutocompleteSuggestionPrediction[] }>;
+  };
+  AutocompleteService?: new () => {
+    getPlacePredictions: (
+      request: {
+        input: string;
+        componentRestrictions?: { country: string | string[] };
+        types?: string[];
+      },
+      callback: (
+        predictions: Array<{
+          place_id: string;
+          description: string;
+          structured_formatting?: {
+            main_text?: string;
+            secondary_text?: string;
+          };
+        }> | null,
+        status: string,
+      ) => void,
+    ) => void;
   };
 }
 
@@ -75,8 +140,15 @@ export interface GoogleMapsApi {
     }) => GoogleMarkerInstance;
     Geocoder: new () => {
       geocode: (
-        request: { location: { lat: number; lng: number } },
-        callback: (results: GoogleGeocoderResult[] | null, status: string) => void,
+        request: { location?: { lat: number; lng: number }; placeId?: string },
+        callback: (
+          results: Array<
+            GoogleGeocoderResult & {
+              geometry?: { location?: GoogleLatLng | null };
+            }
+          > | null,
+          status: string,
+        ) => void,
       ) => void;
     };
     event: {

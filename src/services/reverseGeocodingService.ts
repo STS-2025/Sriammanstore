@@ -1,4 +1,8 @@
-import { loadGoogleMapsApi } from "./googleMapsLoader";
+import {
+  loadGoogleMapsApi,
+  type GooglePlaceAddressComponent,
+  type GooglePlacesLibrary,
+} from "./googleMapsLoader";
 
 export interface ReverseGeocodeCoordinates {
   lat: number;
@@ -16,14 +20,34 @@ export interface ResolvedPostalAddress {
   formattedAddress?: string;
 }
 
+export interface AddressAutocompleteSuggestion {
+  id: string;
+  primaryText: string;
+  secondaryText: string;
+  street: string;
+  city: string;
+  pincode: string;
+  landmark?: string;
+  lat?: number;
+  lng?: number;
+  placeId?: string;
+  source: "google" | "osm";
+}
+
 interface NominatimReverseResponse {
+  place_id?: number | string;
+  lat?: string;
+  lon?: string;
   display_name?: string;
+  name?: string;
   address?: Record<string, string | undefined>;
 }
 
 let nextRequestAt = 0;
 const forwardGeocodeCache = new Map<string, Promise<ReverseGeocodeCoordinates | null>>();
 const reverseGeocodeCache = new Map<string, Promise<ResolvedPostalAddress>>();
+const autocompleteCache = new Map<string, AddressAutocompleteSuggestion[]>();
+const suggestionDetailsCache = new Map<string, ResolvedPostalAddress & { lat?: number; lng?: number }>();
 
 function getReverseCacheKey(coordinates: ReverseGeocodeCoordinates): string {
   return `${coordinates.lat.toFixed(5)},${coordinates.lng.toFixed(5)}`;
@@ -69,6 +93,117 @@ function getNominatimBaseUrl(): string {
   );
 }
 
+function extractGoogleAddressFields(
+  components: GooglePlaceAddressComponent[] | undefined,
+  formattedAddress: string,
+): ResolvedPostalAddress {
+  const list = components ?? [];
+  const component = (type: string) => {
+    const match = list.find((item) => item.types.includes(type));
+    return match?.longText || match?.long_name || "";
+  };
+  const road = component("route");
+  const neighborhood =
+    component("neighborhood") ||
+    component("sublocality_level_1") ||
+    component("sublocality");
+  const city =
+    component("locality") ||
+    component("postal_town") ||
+    component("administrative_area_level_2") ||
+    component("administrative_area_level_1");
+  const postalCode = component("postal_code");
+  const landmark =
+    component("point_of_interest") ||
+    component("establishment") ||
+    component("landmark") ||
+    neighborhood;
+  const street = [road, neighborhood].filter(Boolean).join(", ") || formattedAddress;
+  const houseNo =
+    component("street_number") ||
+    component("premise") ||
+    component("subpremise") ||
+    firstDistinctSegment(formattedAddress, [road, neighborhood, city, postalCode]);
+
+  return {
+    houseNo,
+    street,
+    city,
+    pincode: postalCode,
+    road,
+    area: neighborhood,
+    landmark,
+    formattedAddress,
+  };
+}
+
+function extractOsmAddressFields(
+  address: Record<string, string | undefined>,
+  displayName: string,
+): ResolvedPostalAddress {
+  const road =
+    address["road"] ||
+    address["residential"] ||
+    address["pedestrian"] ||
+    address["footway"] ||
+    address["path"] ||
+    "";
+  const neighborhood =
+    address["neighbourhood"] ||
+    address["suburb"] ||
+    address["quarter"] ||
+    address["city_district"] ||
+    address["hamlet"] ||
+    address["village"] ||
+    "";
+  const city =
+    address["city"] ||
+    address["town"] ||
+    address["village"] ||
+    address["municipality"] ||
+    address["state_district"] ||
+    address["county"] ||
+    "";
+  const postcode = address["postcode"] || "";
+  const landmark =
+    address["amenity"] ||
+    address["shop"] ||
+    address["building"] ||
+    address["office"] ||
+    address["tourism"] ||
+    address["leisure"] ||
+    neighborhood;
+  const street =
+    [road, neighborhood].filter(Boolean).join(", ") ||
+    (displayName
+      ? displayName
+          .split(",")
+          .slice(0, 2)
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .join(", ")
+      : "");
+  const houseNo =
+    address["house_number"] ||
+    address["house_name"] ||
+    address["building"] ||
+    address["amenity"] ||
+    address["shop"] ||
+    address["office"] ||
+    firstDistinctSegment(displayName, [road, neighborhood, city, postcode]);
+
+  return {
+    houseNo,
+    street,
+    city,
+    pincode: postcode,
+    road,
+    area: neighborhood,
+    landmark,
+    formattedAddress: displayName,
+  };
+}
+
 /** Reverse-geocodes a user-selected pin; calls are cached per coordinate and spaced to respect Nominatim's rate limit. */
 export async function reverseGeocodeCoordinates(
   coordinates: ReverseGeocodeCoordinates,
@@ -89,43 +224,12 @@ export async function reverseGeocodeCoordinates(
               reject(new Error(`Google address lookup failed (${status}).`));
               return;
             }
-
-            const component = (type: string) =>
-              bestResult.address_components.find((item) => item.types.includes(type))?.long_name || "";
-            const road = component("route");
-            const neighborhood =
-              component("neighborhood") ||
-              component("sublocality_level_1") ||
-              component("sublocality");
-            const city =
-              component("locality") ||
-              component("postal_town") ||
-              component("administrative_area_level_2") ||
-              component("administrative_area_level_1");
-            const postalCode = component("postal_code");
-            const landmark =
-              component("point_of_interest") ||
-              component("establishment") ||
-              component("landmark") ||
-              neighborhood;
-            const street =
-              [road, neighborhood].filter(Boolean).join(", ") || bestResult.formatted_address;
-            const houseNo =
-              component("street_number") ||
-              component("premise") ||
-              component("subpremise") ||
-              firstDistinctSegment(bestResult.formatted_address, [road, neighborhood, city, postalCode]);
-
-            resolve({
-              houseNo,
-              street,
-              city,
-              pincode: postalCode,
-              road,
-              area: neighborhood,
-              landmark,
-              formattedAddress: bestResult.formatted_address,
-            });
+            resolve(
+              extractGoogleAddressFields(
+                bestResult.address_components,
+                bestResult.formatted_address,
+              ),
+            );
           });
         });
         return result;
@@ -153,67 +257,7 @@ export async function reverseGeocodeCoordinates(
     if (!address)
       throw new Error("No street address was found at this pin. Please enter it manually.");
 
-    const road =
-      address["road"] ||
-      address["residential"] ||
-      address["pedestrian"] ||
-      address["footway"] ||
-      address["path"] ||
-      "";
-    const neighborhood =
-      address["neighbourhood"] ||
-      address["suburb"] ||
-      address["quarter"] ||
-      address["city_district"] ||
-      address["hamlet"] ||
-      address["village"] ||
-      "";
-    const city =
-      address["city"] ||
-      address["town"] ||
-      address["village"] ||
-      address["municipality"] ||
-      address["state_district"] ||
-      address["county"] ||
-      "";
-    const postcode = address["postcode"] || "";
-    const landmark =
-      address["amenity"] ||
-      address["shop"] ||
-      address["building"] ||
-      address["office"] ||
-      address["tourism"] ||
-      address["leisure"] ||
-      neighborhood;
-    const street =
-      [road, neighborhood].filter(Boolean).join(", ") ||
-      (result.display_name
-        ? result.display_name
-            .split(",")
-            .slice(0, 2)
-            .map((part) => part.trim())
-            .filter(Boolean)
-            .join(", ")
-        : "");
-    const houseNo =
-      address["house_number"] ||
-      address["house_name"] ||
-      address["building"] ||
-      address["amenity"] ||
-      address["shop"] ||
-      address["office"] ||
-      firstDistinctSegment(result.display_name, [road, neighborhood, city, postcode]);
-
-    return {
-      houseNo,
-      street,
-      city,
-      pincode: postcode,
-      road,
-      area: neighborhood,
-      landmark,
-      formattedAddress: result.display_name || "",
-    };
+    return extractOsmAddressFields(address, result.display_name || "");
   })();
 
   reverseGeocodeCache.set(cacheKey, lookupPromise);
@@ -260,6 +304,301 @@ export async function geocodeStoreAddress(
   } catch {
     forwardGeocodeCache.delete(cacheKey);
     return null;
+  }
+}
+
+/**
+ * Fetches live street/area/city autocomplete suggestions using Google Places
+ * when configured, falling back to OpenStreetMap Nominatim search.
+ */
+export async function searchAddressSuggestions(params: {
+  query: string;
+  mode: "street" | "city";
+  biasCoordinates?: ReverseGeocodeCoordinates | null;
+  signal?: AbortSignal;
+}): Promise<AddressAutocompleteSuggestion[]> {
+  const cleanQuery = params.query.trim();
+  if (cleanQuery.length < 2) return [];
+
+  const biasKey = params.biasCoordinates
+    ? `${params.biasCoordinates.lat.toFixed(2)},${params.biasCoordinates.lng.toFixed(2)}`
+    : "none";
+  const cacheKey = `${params.mode}|${biasKey}|${cleanQuery.toLowerCase()}`;
+  const cached = autocompleteCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) {
+    try {
+      const google = await loadGoogleMapsApi();
+      const placesLibrary = (await google.maps.importLibrary("places")) as GooglePlacesLibrary;
+      if (params.signal?.aborted) return [];
+
+      if (placesLibrary.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
+        const { suggestions } =
+          await placesLibrary.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+            input: cleanQuery,
+            includedRegionCodes: ["in"],
+            ...(params.mode === "city" ? { includedPrimaryTypes: ["(cities)"] } : {}),
+            ...(params.biasCoordinates &&
+            (params.biasCoordinates.lat !== 0 || params.biasCoordinates.lng !== 0)
+              ? {
+                  locationBias: {
+                    center: params.biasCoordinates,
+                    radius: 50_000,
+                  },
+                }
+              : {}),
+            language: "en",
+            region: "IN",
+          });
+        if (params.signal?.aborted) return [];
+
+        const mapped = (suggestions || [])
+          .map((item, index): AddressAutocompleteSuggestion | null => {
+            const pred = item.placePrediction;
+            if (!pred?.placeId) return null;
+            const main = pred.mainText?.text ?? pred.mainText?.toString() ?? "";
+            const secondary = pred.secondaryText?.text ?? pred.secondaryText?.toString() ?? "";
+            const full = pred.text?.text ?? pred.text?.toString() ?? main;
+            const primaryText = main || full;
+            const cityGuess =
+              params.mode === "city"
+                ? primaryText
+                : secondary.split(",")[0]?.trim() || "";
+            return {
+              id: `gplace-${pred.placeId}-${index}`,
+              primaryText,
+              secondaryText: secondary || full,
+              street: params.mode === "street" ? primaryText : "",
+              city: cityGuess,
+              pincode: "",
+              placeId: pred.placeId,
+              source: "google",
+            };
+          })
+          .filter((item): item is AddressAutocompleteSuggestion => item !== null)
+          .slice(0, 6);
+
+        if (mapped.length > 0) {
+          autocompleteCache.set(cacheKey, mapped);
+          return mapped;
+        }
+      }
+
+      if (placesLibrary.AutocompleteService) {
+        const service = new placesLibrary.AutocompleteService();
+        const predictions = await new Promise<AddressAutocompleteSuggestion[]>((resolve) => {
+          service.getPlacePredictions(
+            {
+              input: cleanQuery,
+              componentRestrictions: { country: "in" },
+              ...(params.mode === "city" ? { types: ["(cities)"] } : {}),
+            },
+            (items, status) => {
+              if (status !== "OK" || !items) {
+                resolve([]);
+                return;
+              }
+              resolve(
+                items.slice(0, 6).map((pred, index) => {
+                  const main = pred.structured_formatting?.main_text || pred.description;
+                  const secondary = pred.structured_formatting?.secondary_text || pred.description;
+                  return {
+                    id: `gplace-svc-${pred.place_id}-${index}`,
+                    primaryText: main,
+                    secondaryText: secondary,
+                    street: params.mode === "street" ? main : "",
+                    city:
+                      params.mode === "city" ? main : secondary.split(",")[0]?.trim() || "",
+                    pincode: "",
+                    placeId: pred.place_id,
+                    source: "google",
+                  };
+                }),
+              );
+            },
+          );
+        });
+        if (predictions.length > 0) {
+          autocompleteCache.set(cacheKey, predictions);
+          return predictions;
+        }
+      }
+    } catch (error) {
+      console.warn("Google Places autocomplete failed; falling back to OpenStreetMap:", error);
+    }
+  }
+
+  if (params.signal?.aborted) return [];
+
+  try {
+    await waitForRequestSlot();
+    if (params.signal?.aborted) return [];
+
+    const url = new URL(`${getNominatimBaseUrl()}/search`);
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("countrycodes", "in");
+    url.searchParams.set("limit", "6");
+    url.searchParams.set("q", cleanQuery);
+    if (
+      params.biasCoordinates &&
+      (params.biasCoordinates.lat !== 0 || params.biasCoordinates.lng !== 0)
+    ) {
+      const { lat, lng } = params.biasCoordinates;
+      const delta = 0.5;
+      url.searchParams.set(
+        "viewbox",
+        `${(lng - delta).toFixed(4)},${(lat + delta).toFixed(4)},${(lng + delta).toFixed(4)},${(lat - delta).toFixed(4)}`,
+      );
+    }
+
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" },
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
+    if (!response.ok) return [];
+
+    const items = (await response.json()) as NominatimReverseResponse[];
+    const mapped = (items || [])
+      .map((item, index): AddressAutocompleteSuggestion | null => {
+        const display = item.display_name || "";
+        const extracted = item.address
+          ? extractOsmAddressFields(item.address, display)
+          : {
+              houseNo: "",
+              street: display.split(",")[0]?.trim() || cleanQuery,
+              city: display.split(",")[1]?.trim() || "",
+              pincode: "",
+              formattedAddress: display,
+            };
+        const latNum = Number(item.lat);
+        const lngNum = Number(item.lon);
+        const primaryText =
+          params.mode === "city"
+            ? extracted.city || item.name || display.split(",")[0]?.trim() || cleanQuery
+            : extracted.street || item.name || display.split(",")[0]?.trim() || cleanQuery;
+        const secondaryParts =
+          params.mode === "city"
+            ? [
+                item.address?.["state_district"],
+                item.address?.["state"],
+                extracted.pincode,
+              ]
+            : [
+                extracted.city,
+                item.address?.["state"],
+                extracted.pincode,
+              ];
+        const secondaryText =
+          secondaryParts.filter(Boolean).join(", ") || display;
+
+        return {
+          id: `osm-${item.place_id ?? index}-${index}`,
+          primaryText,
+          secondaryText,
+          street: extracted.street || primaryText,
+          city: extracted.city,
+          pincode: extracted.pincode,
+          ...(extracted.landmark ? { landmark: extracted.landmark } : {}),
+          ...(Number.isFinite(latNum) && Number.isFinite(lngNum)
+            ? { lat: latNum, lng: lngNum }
+            : {}),
+          source: "osm",
+        };
+      })
+      .filter((item): item is AddressAutocompleteSuggestion => item !== null);
+
+    autocompleteCache.set(cacheKey, mapped);
+    return mapped;
+  } catch {
+    return [];
+  }
+}
+
+/** Resolves full address fields & coordinates when a user selects an autocomplete suggestion. */
+export async function resolveAddressSuggestion(
+  suggestion: AddressAutocompleteSuggestion,
+): Promise<ResolvedPostalAddress & { lat?: number; lng?: number }> {
+  if (suggestion.source === "osm" || !suggestion.placeId) {
+    return {
+      houseNo: "",
+      street: suggestion.street || suggestion.primaryText,
+      city: suggestion.city,
+      pincode: suggestion.pincode,
+      ...(suggestion.landmark ? { landmark: suggestion.landmark } : {}),
+      ...(typeof suggestion.lat === "number" && typeof suggestion.lng === "number"
+        ? { lat: suggestion.lat, lng: suggestion.lng }
+        : {}),
+    };
+  }
+
+  const cached = suggestionDetailsCache.get(suggestion.placeId);
+  if (cached) return cached;
+
+  try {
+    const google = await loadGoogleMapsApi();
+    const placesLibrary = (await google.maps.importLibrary("places")) as GooglePlacesLibrary;
+    if (placesLibrary.Place) {
+      const place = new placesLibrary.Place({ id: suggestion.placeId });
+      const fetched = await place.fetchFields({
+        fields: ["location", "addressComponents", "formattedAddress", "displayName"],
+      });
+      const details = fetched?.place ?? place;
+      const resolved = extractGoogleAddressFields(
+        details.addressComponents,
+        details.formattedAddress || suggestion.secondaryText,
+      );
+      const latNum = details.location?.lat();
+      const lngNum = details.location?.lng();
+      const fullResult = {
+        ...resolved,
+        houseNo: "",
+        street: resolved.street || suggestion.street || suggestion.primaryText,
+        city: resolved.city || suggestion.city,
+        ...(typeof latNum === "number" && typeof lngNum === "number"
+          ? { lat: latNum, lng: lngNum }
+          : {}),
+      };
+      suggestionDetailsCache.set(suggestion.placeId, fullResult);
+      return fullResult;
+    }
+
+    const geocoded = await new Promise<ResolvedPostalAddress & { lat?: number; lng?: number }>(
+      (resolve, reject) => {
+        const geocoder = new google.maps.Geocoder();
+        geocoder.geocode({ placeId: suggestion.placeId! }, (results, status) => {
+          const best = results?.[0];
+          if (status !== "OK" || !best) {
+            reject(new Error(`Google place lookup failed (${status}).`));
+            return;
+          }
+          const extracted = extractGoogleAddressFields(
+            best.address_components,
+            best.formatted_address,
+          );
+          const latNum = best.geometry?.location?.lat();
+          const lngNum = best.geometry?.location?.lng();
+          resolve({
+            ...extracted,
+            houseNo: "",
+            ...(typeof latNum === "number" && typeof lngNum === "number"
+              ? { lat: latNum, lng: lngNum }
+              : {}),
+          });
+        });
+      },
+    );
+    suggestionDetailsCache.set(suggestion.placeId, geocoded);
+    return geocoded;
+  } catch {
+    return {
+      houseNo: "",
+      street: suggestion.street || suggestion.primaryText,
+      city: suggestion.city,
+      pincode: suggestion.pincode,
+      ...(suggestion.landmark ? { landmark: suggestion.landmark } : {}),
+    };
   }
 }
 

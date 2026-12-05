@@ -6,6 +6,7 @@ import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import { SmartImage } from "../components/ui/SmartImage";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { productService } from "../services/productService";
+import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import type { Product } from "../types";
 import { ProductCard } from "../components/product/ProductCard";
 import { sortProductOptions } from "../lib/productUtils";
@@ -102,8 +103,10 @@ export function ProductDetailsPage() {
   const [loading, setLoading] = useState(() => !initialProduct);
   const [error, setError] = useState<string | null>(null);
 
-  const loadProduct = async () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  const loadProduct = async (options?: { skipScroll?: boolean }) => {
+    if (!options?.skipScroll) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
     const cachedItem = productService.getCachedProductByIdSnapshot?.(productId) ?? null;
     const cachedAll = productService.getCachedProductsSnapshot?.() ?? null;
     if (cachedItem) {
@@ -120,7 +123,6 @@ export function ProductDetailsPage() {
         setSimilarProducts(recs.similar);
         setComplementaryProducts(recs.complementary);
         setOtherProducts(recs.other);
-        return;
       }
     } else {
       setLoading(true);
@@ -129,18 +131,25 @@ export function ProductDetailsPage() {
     setError(null);
     setImageError(false);
     try {
-      const item = cachedItem ?? (await productService.getProductById(productId));
-      setProduct(item);
+      const freshItem = await productService.getProductById(productId, { forceRefresh: true });
+      setProduct(freshItem);
       if (!cachedItem) {
-        const sorted = item ? sortProductOptions(item.options) : [];
+        const sorted = freshItem ? sortProductOptions(freshItem.options) : [];
         setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
         setActiveImageIndex(0);
         setQuantity(1);
+      } else if (freshItem) {
+        const activeOption =
+          freshItem.options[selectedOptIndex] ?? sortProductOptions(freshItem.options)[0];
+        const maxStock = activeOption && "stock" in activeOption ? activeOption.stock : undefined;
+        if (typeof maxStock === "number" && maxStock > 0) {
+          setQuantity((prev) => Math.min(prev, maxStock));
+        }
       }
 
-      if (item) {
+      if (freshItem) {
         const all = cachedAll ?? (await productService.getProducts());
-        const recs = buildProductRecommendations(item, all);
+        const recs = buildProductRecommendations(freshItem, all);
         setSimilarProducts(recs.similar);
         setComplementaryProducts(recs.complementary);
         setOtherProducts(recs.other);
@@ -160,7 +169,34 @@ export function ProductDetailsPage() {
   };
 
   useEffect(() => {
-    loadProduct();
+    void loadProduct();
+  }, [productId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const refreshActiveProduct = () => {
+      if (document.visibilityState === "hidden") return;
+      void loadProduct({ skipScroll: true });
+    };
+    window.addEventListener("focus", refreshActiveProduct);
+    document.addEventListener("visibilitychange", refreshActiveProduct);
+    return () => {
+      window.removeEventListener("focus", refreshActiveProduct);
+      document.removeEventListener("visibilitychange", refreshActiveProduct);
+    };
+  }, [productId]);
+
+  useEffect(() => {
+    return productService.subscribeCatalogUpdates?.((event) => {
+      if (event.type === "product-updated" && event.product.id === productId) {
+        setProduct(event.product);
+      } else if (event.type === "product-removed" && event.productId === productId) {
+        setProduct(null);
+      }
+      setSimilarProducts((prev) => applyCatalogUpdateToProductList(prev, event));
+      setComplementaryProducts((prev) => applyCatalogUpdateToProductList(prev, event));
+      setOtherProducts((prev) => applyCatalogUpdateToProductList(prev, event));
+    });
   }, [productId]);
 
   if (loading) {
@@ -196,7 +232,7 @@ export function ProductDetailsPage() {
           <div className="flex items-center justify-center gap-3">
             <button
               type="button"
-              onClick={loadProduct}
+              onClick={() => void loadProduct()}
               className="bg-primary text-white px-6 py-2.5 rounded-xl font-headline-sm text-sm font-bold shadow-md cursor-pointer"
             >
               Retry

@@ -35,7 +35,7 @@ import { ChevronDown, MapPin, X } from "lucide-react";
 import { toast } from "sonner";
 import logo from "../../assests/logo.png";
 
-export function StoreHeader() {
+export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boolean } = {}) {
   const { user, isLoading } = useAuth();
   const { cartCount, cartSubtotal } = useCart();
   const { unreadCount } = useNotifications();
@@ -78,15 +78,17 @@ export function StoreHeader() {
   const showHeaderCartAdded = useCartFlyAnimation(desktopCartTargetRef, "desktop");
   const navigate = useNavigate();
   const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
+  const isHomePage = isHomePageProp ?? currentPath === "/";
   const isSearchEnabledPage = currentPath === "/" || currentPath === "/shop";
   const showBackButton = currentPath !== "/";
   const isMobileScrolledPastTop = useMobileScrolledPastTop();
+  const isMobileSearchOnlyMode = isHomePage && isMobileSearchOpen;
   const showMobileHeaderSearch =
-    (currentPath === "/" && isMobileScrolledPastTop) || isMobileSearchOpen;
+    (isHomePage && isMobileScrolledPastTop) || isMobileSearchOpen;
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: currentPath,
     enabled: shouldEnableMobileScrollHide(currentPath),
-    paused: isAddressPickerOpen || isMobileSearchFocused,
+    paused: isAddressPickerOpen || isMobileSearchFocused || isMobileSearchOpen,
     mode:
       currentPath === "/"
         ? "scroll-up"
@@ -490,6 +492,8 @@ export function StoreHeader() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleOpenMobileSearch = () => {
+      const activePath = window.location.pathname;
+      if (isHomePageProp && activePath !== "/") return;
       showMobileScrollChrome();
       setIsMobileSearchOpen(true);
       setMobileSearchFocusTick((tick) => tick + 1);
@@ -498,7 +502,7 @@ export function StoreHeader() {
     return () => {
       window.removeEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
     };
-  }, []);
+  }, [isHomePageProp]);
 
   const getLocalAreaName = (address: Address | null) => {
     if (!address) return "Add delivery address";
@@ -524,7 +528,14 @@ export function StoreHeader() {
       }`}
     >
       {/* Main Navigation Bar */}
-      <div className={`w-full px-2 sm:px-4 flex items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${isHeaderCompact ? "h-19 md:h-14" : "h-19"}`}>
+      <div
+        data-testid="mobile-store-header-bar"
+        className={`w-full px-2 sm:px-4 ${
+          isMobileSearchOnlyMode ? "hidden md:flex" : "flex"
+        } items-center justify-between gap-2 sm:gap-space-md transition-all duration-300 ${
+          isHeaderCompact ? "h-19 md:h-14" : "h-19"
+        }`}
+      >
         {/* Brand & Location */}
         <div className={`${isHeaderCompact ? "relative flex md:hidden" : "relative flex"} min-w-0 -translate-y-1 items-center gap-2 sm:gap-space-sm`}>
           {showBackButton && (
@@ -559,7 +570,7 @@ export function StoreHeader() {
 
           <button
             type="button"
-            onClick={() => setIsAddressPickerOpen(true)}
+            onClick={() => setIsAddressPickerOpen((open) => !open)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
             className="absolute left-0 top-10.75 flex w-55 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
@@ -597,14 +608,23 @@ export function StoreHeader() {
         )}
 
         {/* Right Actions & Navigation */}
-        <div className={`${isHeaderCompact ? "flex md:hidden" : "flex"} items-center gap-0 sm:gap-space-md shrink-0`}>
+        <div className={`${isHeaderCompact ? "flex md:hidden" : "flex"} items-center gap-0.5 sm:gap-space-md shrink-0`}>
           {/* Notifications Bell */}
           <Link
             to="/notifications"
-            className="relative p-1.5 sm:p-2 text-on-surface-variant hover:text-primary transition-colors rounded-full hover:bg-surface-container-low"
+            data-testid="header-notifications-link"
+            aria-label="Notifications"
+            className={`relative flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary transition-colors hover:bg-surface-container-low ${
+              isHomePage ? "min-h-11 min-w-11 p-2" : "p-1.75 sm:p-2"
+            }`}
             title="Notifications & Store Alerts"
           >
-            <span className="material-symbols-outlined text-[24px]">notifications</span>
+            <span
+              data-testid="header-notifications-icon"
+              className={`material-symbols-outlined ${isHomePage ? "text-[29px] md:text-[24px]" : "text-[24px]"}`}
+            >
+              notifications
+            </span>
             {unreadCount > 0 && (
               <span className="absolute top-1 right-1 bg-rose-600 text-white font-label-badge text-[10px] min-w-4 h-4 px-1 rounded-full flex items-center justify-center font-bold ring-2 ring-surface-container-lowest">
                 {unreadCount > 99 ? "99+" : unreadCount}
@@ -626,10 +646,16 @@ export function StoreHeader() {
 
           <Link
             to={isLoading ? "/account" : user ? "/account" : "/login"}
+            data-testid="header-mobile-account-link"
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
-            className="md:hidden flex items-center justify-center rounded-xl p-2 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary"
+            className={`md:hidden flex items-center justify-center rounded-xl text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary ${
+              isHomePage ? "min-h-11 min-w-11 p-2" : "p-2"
+            }`}
           >
-            <span className="material-symbols-outlined text-[24px]">
+            <span
+              data-testid="header-mobile-account-icon"
+              className={`material-symbols-outlined ${isHomePage ? "text-[29px]" : "text-[24px]"}`}
+            >
               {user?.name ? "account_circle" : "person"}
             </span>
           </Link>
@@ -668,7 +694,9 @@ export function StoreHeader() {
       {showMobileHeaderSearch && (
         <div
           data-testid="mobile-header-search-row"
-          className="border-t border-outline-variant/15 px-3 py-2 md:hidden"
+          className={`${
+            isMobileSearchOnlyMode ? "px-3 py-2.5" : "border-t border-outline-variant/15 px-3 py-2"
+          } md:hidden`}
         >
           <form
             onSubmit={handleSearch}
@@ -724,7 +752,7 @@ export function StoreHeader() {
         createPortal(
           <div
             data-testid="address-picker-backdrop"
-            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4"
+            className="fixed inset-0 z-[110] flex items-start justify-center bg-black/45 p-0 md:items-center md:p-4"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget) setIsAddressPickerOpen(false);
             }}
@@ -736,9 +764,10 @@ export function StoreHeader() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="address-picker-title"
-              className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface-container-lowest text-on-surface shadow-2xl"
+              data-testid="address-picker-dialog"
+              className="mobile-top-dropdown flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-b-3xl bg-surface-container-lowest text-on-surface shadow-2xl md:max-h-[calc(100dvh-2rem)] md:max-w-lg md:rounded-2xl"
             >
-            <div className="bg-surface-container-low px-5 py-4 sm:px-6">
+            <div className="bg-surface-container-low px-5 pb-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6 md:py-4">
               <div className="mb-4 flex items-center justify-between">
                 <h2 id="address-picker-title" className="text-lg font-bold">
                   Change delivery location

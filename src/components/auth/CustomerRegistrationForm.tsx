@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -13,6 +13,14 @@ import {
   customerRegistrationFormSchema,
   getCustomerRegistrationMethods,
 } from "../../services/customerRegistration";
+import {
+  formatToE164,
+  mapPhoneAuthError,
+  phoneVerificationService,
+  validatePhoneNumber,
+  type SignupOtpPendingSession,
+  type SignupVerifiedPhoneSession,
+} from "../../services/phoneVerificationService";
 
 const COUNTRY_CODES = [
   { code: "+91", label: "India (+91)" },
@@ -25,6 +33,8 @@ const COUNTRY_CODES = [
 interface PartialAuthSession {
   uid: string;
   email: string;
+  phoneVerified?: boolean;
+  verifiedPhoneE164?: string | null;
 }
 
 interface FormFieldErrors {
@@ -93,11 +103,59 @@ export function CustomerRegistrationForm({
   // Partial failure recovery state
   const [partialAuth, setPartialAuth] = useState<PartialAuthSession | null>(null);
 
+  // Inline mobile OTP verification state on Sign-Up
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [phoneOtpError, setPhoneOtpError] = useState("");
+  const [pendingOtpSession, setPendingOtpSession] = useState<SignupOtpPendingSession | null>(null);
+  const [verifiedPhoneSession, setVerifiedPhoneSession] = useState<SignupVerifiedPhoneSession | null>(null);
+  const [verifiedMockPhoneE164, setVerifiedMockPhoneE164] = useState<string | null>(null);
+
+  const signupRecaptchaRef = useRef<HTMLDivElement | null>(null);
+  const activeOtpSessionRef = useRef<{ auth?: SignupOtpPendingSession["auth"] } | null>(null);
+  activeOtpSessionRef.current = verifiedPhoneSession || pendingOtpSession;
+
+  const currentPhoneE164 = formatToE164(countryCode, phone);
+  const isPhoneVerified =
+    authMode === "mock"
+      ? verifiedMockPhoneE164 === currentPhoneE164
+      : Boolean(verifiedPhoneSession && verifiedPhoneSession.phoneE164 === currentPhoneE164);
+
   // The Google profile handoff is one-time and stays out of the signup URL.
   useEffect(() => {
     sessionStorage.removeItem("signup-google-name");
     sessionStorage.removeItem("signup-google-phone");
   }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldown((prev) => prev - 1);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    return () => {
+      void phoneVerificationService.clearSignupPhoneSession(activeOtpSessionRef.current);
+    };
+  }, []);
+
+  const resetPhoneOtpState = () => {
+    void phoneVerificationService.clearSignupPhoneSession(
+      verifiedPhoneSession || pendingOtpSession,
+    );
+    setPendingOtpSession(null);
+    setVerifiedPhoneSession(null);
+    setVerifiedMockPhoneE164(null);
+    setOtpSent(false);
+    setOtpCode("");
+    setPhoneOtpError("");
+    setResendCooldown(0);
+  };
 
   const navigateAfterRegistration = () => {
     if (redirectTo?.startsWith("/addresses?")) {
@@ -145,13 +203,19 @@ export function CustomerRegistrationForm({
   /**
    * Completes customer profile creation and resolves the user's application session.
    */
-  const createCustomerProfileAndFinish = async (uid: string, targetEmail: string) => {
+  const createCustomerProfileAndFinish = async (
+    uid: string,
+    targetEmail: string,
+    phoneState?: { phoneVerified: boolean; verifiedPhoneE164: string | null },
+  ) => {
     const cleanName = fullName.trim();
     const cleanPhone = phone.replace(/\D/g, "");
     const cleanCountry = countryCode || "+91";
     const cleanDob = dob.trim() || null;
     const cleanGender = gender.trim() || null;
     const cleanReferral = referralCode.trim().toUpperCase() || null;
+    const verifiedFlag = phoneState?.phoneVerified ?? isPhoneVerified;
+    const verifiedE164 = phoneState?.verifiedPhoneE164 ?? (verifiedFlag ? currentPhoneE164 : null);
 
     setStatus("Setting up your customer profile…");
 
@@ -161,7 +225,7 @@ export function CustomerRegistrationForm({
       fullName: cleanName,
       number: cleanPhone,
       countryCode: cleanCountry,
-      phoneVerified: false,
+      phoneVerified: verifiedFlag,
       dob: cleanDob,
       gender: cleanGender,
       referredBy: cleanReferral,
@@ -174,7 +238,7 @@ export function CustomerRegistrationForm({
         uid,
         email: targetEmail,
         emailVerified: false,
-        phoneNumber: null,
+        phoneNumber: verifiedE164,
         providerId: "firebase-email",
       },
       { force: true },
@@ -187,6 +251,92 @@ export function CustomerRegistrationForm({
     setTimeout(() => {
       navigateAfterRegistration();
     }, 800);
+  };
+
+  const handleSendSignupOtp = async () => {
+    if (isSendingOtp || isSubmitting || partialAuth) return;
+    setPhoneOtpError("");
+    clearFieldError("phone");
+
+    const phoneValidation = validatePhoneNumber(phone, countryCode);
+    if (!phoneValidation.valid) {
+      const msg = phoneValidation.error || "Enter a valid mobile number.";
+      setFieldErrors((prev) => ({ ...prev, phone: msg }));
+      return;
+    }
+
+    const e164 = formatToE164(countryCode, phone);
+    setIsSendingOtp(true);
+    try {
+      if (authMode === "mock") {
+        await authService.requestOtp(e164);
+        setOtpSent(true);
+        setOtpCode("");
+        setResendCooldown(30);
+        setStatus("Verification OTP sent (Mock OTP: 123456).");
+        return;
+      }
+
+      const container = signupRecaptchaRef.current;
+      if (!container) {
+        throw new Error("Security verification is still initializing. Please wait and try again.");
+      }
+      const pending = await phoneVerificationService.sendSignupPhoneOtp(e164, container);
+      setPendingOtpSession(pending);
+      setOtpSent(true);
+      setOtpCode("");
+      setResendCooldown(30);
+      setStatus(`Verification OTP sent to ${countryCode} ${phone}.`);
+    } catch (cause: unknown) {
+      const msg = mapPhoneAuthError(cause);
+      setPhoneOtpError(msg);
+      setFieldErrors((prev) => ({ ...prev, phone: msg }));
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
+  const handleConfirmSignupOtp = async () => {
+    if (isVerifyingOtp || isSendingOtp || isSubmitting) return;
+    setPhoneOtpError("");
+
+    const cleanCode = otpCode.trim().replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      setPhoneOtpError("Please enter the 6-digit OTP sent to your mobile number.");
+      return;
+    }
+
+    setIsVerifyingOtp(true);
+    try {
+      if (authMode === "mock") {
+        await authService.verifyOtp(currentPhoneE164, cleanCode);
+        setVerifiedMockPhoneE164(currentPhoneE164);
+        setOtpSent(false);
+        setOtpCode("");
+        clearFieldError("phone");
+        setStatus("Mobile number verified. Click Create Account to finish signing up.");
+        return;
+      }
+
+      if (!pendingOtpSession) {
+        throw new Error("Please request an OTP first.");
+      }
+      const verified = await phoneVerificationService.confirmSignupPhoneOtp(
+        pendingOtpSession,
+        cleanCode,
+      );
+      setVerifiedPhoneSession(verified);
+      setPendingOtpSession(null);
+      setOtpSent(false);
+      setOtpCode("");
+      clearFieldError("phone");
+      setStatus("Mobile number verified. Click Create Account to connect your email and phone.");
+    } catch (cause: unknown) {
+      const msg = mapPhoneAuthError(cause);
+      setPhoneOtpError(msg);
+    } finally {
+      setIsVerifyingOtp(false);
+    }
   };
 
   /**
@@ -230,30 +380,68 @@ export function CustomerRegistrationForm({
       return;
     }
 
+    if (!partialAuth && !isPhoneVerified) {
+      const msg = "Please verify your mobile number with OTP before creating your account.";
+      setFieldErrors({ phone: msg });
+      setError(msg);
+      return;
+    }
+
     setIsSubmitting(true);
     let createdUid = partialAuth?.uid;
+    const verifiedE164 =
+      partialAuth?.verifiedPhoneE164 ||
+      (authMode === "mock" ? verifiedMockPhoneE164 : verifiedPhoneSession?.phoneE164) ||
+      currentPhoneE164;
 
     try {
-      // Step 1: Create Firebase Auth Account (skip if already partially created)
+      // Step 1: Connect Email/Password Auth with the verified phone number (skip if partially created)
       if (!createdUid) {
-        setStatus("Creating your login credentials…");
-        const authIdentity = await authManager.createUserWithEmailAndPassword(
-          parsed.data.email,
-          parsed.data.password,
-        );
-        createdUid = authIdentity.uid;
-        setPartialAuth({ uid: createdUid, email: parsed.data.email });
+        setStatus("Connecting your email and verified mobile number…");
+        if (authMode === "mock") {
+          const authIdentity = await authManager.createUserWithEmailAndPassword(
+            parsed.data.email,
+            parsed.data.password,
+          );
+          createdUid = authIdentity.uid;
+        } else {
+          if (!verifiedPhoneSession) {
+            throw new Error("Please verify your mobile number with OTP before creating your account.");
+          }
+          const linkedIdentity =
+            await phoneVerificationService.completeSignupWithVerifiedPhoneAndEmail(
+              verifiedPhoneSession,
+              parsed.data.email,
+              parsed.data.password,
+            );
+          createdUid = linkedIdentity.uid;
+          setVerifiedPhoneSession(null);
+        }
+        setPartialAuth({
+          uid: createdUid,
+          email: parsed.data.email,
+          phoneVerified: true,
+          verifiedPhoneE164: verifiedE164,
+        });
       }
 
       // Step 2: Create Customer Profile and bind identity mapping
-      await createCustomerProfileAndFinish(createdUid, parsed.data.email);
+      await createCustomerProfileAndFinish(createdUid, parsed.data.email, {
+        phoneVerified: true,
+        verifiedPhoneE164: verifiedE164,
+      });
     } catch (cause: unknown) {
       const msg = cause instanceof Error ? cause.message : "Registration could not be completed.";
       setError(msg);
 
       if (createdUid) {
         // Auth succeeded, but profile creation failed: keep partialAuth for retry
-        setPartialAuth({ uid: createdUid, email: parsed.data.email });
+        setPartialAuth({
+          uid: createdUid,
+          email: parsed.data.email,
+          phoneVerified: true,
+          verifiedPhoneE164: verifiedE164,
+        });
       }
     } finally {
       setIsSubmitting(false);
@@ -269,7 +457,10 @@ export function CustomerRegistrationForm({
     setStatus("");
     setIsSubmitting(true);
     try {
-      await createCustomerProfileAndFinish(partialAuth.uid, partialAuth.email);
+      await createCustomerProfileAndFinish(partialAuth.uid, partialAuth.email, {
+        phoneVerified: partialAuth.phoneVerified ?? true,
+        verifiedPhoneE164: partialAuth.verifiedPhoneE164 ?? currentPhoneE164,
+      });
     } catch (cause: unknown) {
       const msg = cause instanceof Error ? cause.message : "Profile setup could not be completed.";
       setError(`Profile setup failed: ${msg}. You can try again or contact support.`);
@@ -280,6 +471,7 @@ export function CustomerRegistrationForm({
 
   const handleResetSession = async () => {
     await logout();
+    resetPhoneOtpState();
     setPartialAuth(null);
     setError("");
     setStatus("");
@@ -491,18 +683,33 @@ export function CustomerRegistrationForm({
           </div>
         </div>
 
-        {/* Mobile Number (with Country Code) */}
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-phone">
-            Mobile Number <span className="text-destructive">*</span>
-          </Label>
-          <div className="grid grid-cols-[8.5rem_1fr] gap-2">
+        {/* Mobile Number (with Country Code & Inline OTP Verification) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="reg-phone">
+              Mobile Number <span className="text-destructive">*</span>
+            </Label>
+            {isPhoneVerified && (
+              <span
+                data-testid="signup-phone-verified-badge"
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200/80"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Verified
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[8.5rem_1fr_auto]">
             <select
               id="reg-countryCode"
               aria-label="Country code"
               value={countryCode}
-              disabled={isSubmitting}
-              onChange={(e) => setCountryCode(e.target.value)}
+              disabled={isSubmitting || Boolean(partialAuth)}
+              onChange={(e) => {
+                setCountryCode(e.target.value);
+                resetPhoneOtpState();
+                clearFieldError("phone");
+              }}
               className="h-10 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
               {COUNTRY_CODES.map((item) => (
@@ -520,22 +727,98 @@ export function CustomerRegistrationForm({
               maxLength={10}
               placeholder="10-digit mobile number"
               value={phone}
-              disabled={isSubmitting}
+              disabled={isSubmitting || Boolean(partialAuth)}
               onChange={(e) => {
-                setPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                const nextDigits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                setPhone(nextDigits);
+                resetPhoneOtpState();
                 clearFieldError("phone");
               }}
               aria-invalid={Boolean(fieldErrors.phone)}
               aria-describedby={fieldErrors.phone ? "reg-phone-error" : undefined}
             />
+            {!isPhoneVerified && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleSendSignupOtp()}
+                disabled={isSendingOtp || isSubmitting || Boolean(partialAuth) || resendCooldown > 0}
+                className="h-10 shrink-0 whitespace-nowrap border-primary/40 text-primary hover:bg-primary/5"
+              >
+                {isSendingOtp ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    Sending…
+                  </>
+                ) : resendCooldown > 0 ? (
+                  `Resend (${resendCooldown}s)`
+                ) : otpSent ? (
+                  <>
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    Resend OTP
+                  </>
+                ) : (
+                  "Verify Number"
+                )}
+              </Button>
+            )}
           </div>
+
+          {otpSent && !isPhoneVerified && (
+            <div
+              data-testid="signup-otp-box"
+              className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 space-y-2.5"
+            >
+              <Label htmlFor="reg-otp" className="text-xs font-bold text-on-surface">
+                Enter 6-digit OTP sent to {countryCode} {phone}
+              </Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="reg-otp"
+                  name="otpCode"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-digit OTP"
+                  value={otpCode}
+                  disabled={isVerifyingOtp || isSubmitting}
+                  onChange={(e) => {
+                    setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                    setPhoneOtpError("");
+                  }}
+                  className="bg-background text-center font-mono text-base font-bold tracking-[0.35em]"
+                />
+                <Button
+                  type="button"
+                  onClick={() => void handleConfirmSignupOtp()}
+                  disabled={isVerifyingOtp || isSubmitting || otpCode.trim().length !== 6}
+                  className="h-10 shrink-0"
+                >
+                  {isVerifyingOtp ? (
+                    <>
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      Verifying…
+                    </>
+                  ) : (
+                    "Verify OTP"
+                  )}
+                </Button>
+              </div>
+              {phoneOtpError && (
+                <p className="text-xs font-medium text-destructive" role="alert">
+                  {phoneOtpError}
+                </p>
+              )}
+            </div>
+          )}
+
           {fieldErrors.phone && (
             <p id="reg-phone-error" className="text-xs text-destructive" role="alert">
               {fieldErrors.phone}
             </p>
           )}
           <p className="text-xs text-on-surface-variant">
-            Used for delivery updates and contact. Phone OTP verification is optional now and will be verified at checkout.
+            Verify your mobile number via OTP above. Your account will be connected and verified with both your email and this mobile number when you click Create Account.
           </p>
         </div>
 
@@ -660,6 +943,8 @@ export function CustomerRegistrationForm({
         </Button>
       </form>
 
+      {/* Invisible reCAPTCHA anchor for inline mobile verification */}
+      <div id="signup-recaptcha-container" ref={signupRecaptchaRef} aria-hidden="true" />
     </div>
   );
 }

@@ -1,46 +1,122 @@
-import { apiClient } from "./apiClient";
 import type { CartItem, Product } from "../types";
 import { buildCartKey } from "../lib/productUtils";
 import { authService } from "./authService";
 import { authManager } from "./authAdapter";
-import { productionCartReader } from "./productionCartReader";
 import { resolveCustomerDataSource } from "./customerDataSourceResolver";
-import { CANONICAL_CUSTOMER_ID_RE } from "./legacyCartAddressAdapter";
 import { productService } from "./productService";
 
-const GUEST_CART_KEY = "sri_amman_guest_cart_v1";
-const GUEST_SESSION_KEY = "sass_guest_session_id";
-const GUEST_MERGE_KEY_PREFIX = "sri_amman_guest_cart_merge_v1_";
+export const CART_CACHE_TTL_MS = 30 * 60 * 1000;
 
-interface GuestCartMergeState {
-  guestSessionId: string;
-  baseQuantities: Record<string, number>;
+const GUEST_CART_KEY = "sri_amman_guest_cart_v1";
+const USER_CART_KEY_PREFIX = "sri_amman_user_cart_v1_";
+const GUEST_SESSION_KEY = "sass_guest_session_id";
+const CART_UPDATED_AT_SUFFIX = "__updated_at";
+
+const memoryCartFallback = new Map<string, { items: CartItem[]; updatedAt: number }>();
+
+function updatedAtKeyFor(storageKey: string): string {
+  return `${storageKey}${CART_UPDATED_AT_SUFFIX}`;
 }
 
-function readGuestCartSnapshot(): CartItem[] {
-  if (typeof window === "undefined") return [];
+function isCartTimestampExpired(updatedAt: number, ttlMs = CART_CACHE_TTL_MS): boolean {
+  return !Number.isFinite(updatedAt) || updatedAt <= 0 || Date.now() - updatedAt >= ttlMs;
+}
+
+function clearCartStorageKey(storageKey: string): void {
+  memoryCartFallback.delete(storageKey);
+  if (typeof window === "undefined") return;
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(GUEST_CART_KEY) || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    window.localStorage.removeItem(storageKey);
+    window.localStorage.removeItem(updatedAtKeyFor(storageKey));
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+function readCartSnapshot(storageKey: string): CartItem[] {
+  if (typeof window === "undefined") {
+    const entry = memoryCartFallback.get(storageKey);
+    if (!entry) return [];
+    if (isCartTimestampExpired(entry.updatedAt)) {
+      memoryCartFallback.delete(storageKey);
+      return [];
+    }
+    return entry.items.map((item) => ({ ...item }));
+  }
+
+  try {
+    const rawItems = window.localStorage.getItem(storageKey);
+    if (!rawItems) {
+      window.localStorage.removeItem(updatedAtKeyFor(storageKey));
+      return [];
+    }
+
+    const parsed = JSON.parse(rawItems);
+    if (!Array.isArray(parsed)) {
+      clearCartStorageKey(storageKey);
+      return [];
+    }
+
+    const validItems = parsed.filter(
       (item): item is CartItem =>
-        item && typeof item.productId === "string" && typeof item.quantity === "number"
+        Boolean(item) && typeof item.productId === "string" && typeof item.quantity === "number",
     );
+
+    if (validItems.length === 0) {
+      clearCartStorageKey(storageKey);
+      return [];
+    }
+
+    const rawUpdatedAt = window.localStorage.getItem(updatedAtKeyFor(storageKey));
+    if (rawUpdatedAt !== null) {
+      const updatedAt = Number(rawUpdatedAt);
+      if (isCartTimestampExpired(updatedAt)) {
+        clearCartStorageKey(storageKey);
+        return [];
+      }
+    } else {
+      // Seed missing timestamp cleanly for any pre-existing cart array in cache.
+      window.localStorage.setItem(updatedAtKeyFor(storageKey), String(Date.now()));
+    }
+
+    return validItems;
   } catch {
     return [];
   }
 }
 
-function writeGuestCartSnapshot(items: CartItem[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (items.length === 0) window.localStorage.removeItem(GUEST_CART_KEY);
-    else window.localStorage.setItem(GUEST_CART_KEY, JSON.stringify(items));
-  } catch (error) {
-    throw new Error("Your browser could not save this cart. Check available storage and try again.", {
-      cause: error,
-    });
+function writeCartSnapshot(storageKey: string, items: CartItem[]): void {
+  if (items.length === 0) {
+    clearCartStorageKey(storageKey);
+    return;
   }
+
+  const now = Date.now();
+  if (typeof window === "undefined") {
+    memoryCartFallback.set(storageKey, {
+      items: items.map((item) => ({ ...item })),
+      updatedAt: now,
+    });
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(items));
+    window.localStorage.setItem(updatedAtKeyFor(storageKey), String(now));
+  } catch (error) {
+    throw new Error(
+      "Your browser could not save this cart. Check available storage and try again.",
+      { cause: error },
+    );
+  }
+}
+
+function readGuestCartSnapshot(): CartItem[] {
+  return readCartSnapshot(GUEST_CART_KEY);
+}
+
+function writeGuestCartSnapshot(items: CartItem[]): void {
+  writeCartSnapshot(GUEST_CART_KEY, items);
 }
 
 function getGuestSessionId(): string {
@@ -67,6 +143,37 @@ function guestCartFingerprint(items: CartItem[]): string {
 
 const inFlightGuestMerges = new Map<string, Promise<CartItem[]>>();
 
+function resolveCartStorageTarget(userId?: string): {
+  storageKey: string;
+  isGuest: boolean;
+  effectiveUser: string;
+} {
+  const explicitUserId = userId?.trim();
+  const currentUserId = explicitUserId || authService.getCurrentUser()?.id?.trim();
+
+  if (!currentUserId || currentUserId.startsWith("guest_") || currentUserId === "guest_session") {
+    const guestId = getGuestSessionId();
+    return {
+      storageKey: GUEST_CART_KEY,
+      isGuest: true,
+      effectiveUser: explicitUserId || guestId,
+    };
+  }
+
+  let effectiveUser = currentUserId;
+  try {
+    effectiveUser = resolveCustomerDataSource(currentUserId).canonicalCustomerId;
+  } catch {
+    effectiveUser = currentUserId;
+  }
+
+  return {
+    storageKey: `${USER_CART_KEY_PREFIX}${effectiveUser}`,
+    isGuest: false,
+    effectiveUser,
+  };
+}
+
 export const cartService = {
   getEffectiveUserId(userId?: string): string {
     if (userId && typeof userId === "string" && userId.trim()) {
@@ -91,6 +198,23 @@ export const cartService = {
     return "guest_session";
   },
 
+  isCartCacheExpired(userId?: string): boolean {
+    const { storageKey } = resolveCartStorageTarget(userId);
+    if (typeof window === "undefined") {
+      const entry = memoryCartFallback.get(storageKey);
+      return Boolean(entry && isCartTimestampExpired(entry.updatedAt));
+    }
+    try {
+      const rawItems = window.localStorage.getItem(storageKey);
+      if (!rawItems) return false;
+      const rawUpdatedAt = window.localStorage.getItem(updatedAtKeyFor(storageKey));
+      if (rawUpdatedAt === null) return false;
+      return isCartTimestampExpired(Number(rawUpdatedAt));
+    } catch {
+      return false;
+    }
+  },
+
   async getGuestCart(isVIP = false): Promise<CartItem[]> {
     const snapshot = readGuestCartSnapshot();
     if (!snapshot.length) return [];
@@ -113,7 +237,9 @@ export const cartService = {
 
   async refreshCartItemDetails(items: CartItem[], isVIP = false): Promise<CartItem[]> {
     const products = await Promise.all(
-      items.map((item) => productService.getProductById(item.productId).catch(() => null))
+      items.map((item) =>
+        productService.getProductById(item.productId, { forceRefresh: true }).catch(() => null),
+      ),
     );
     return items.map((item, index) => {
       const product = products[index];
@@ -124,7 +250,7 @@ export const cartService = {
       const optionIndex = product.options.findIndex(
         (option) =>
           option.unit.toLowerCase() === item.unit.toLowerCase() &&
-          String(option.unitSize) === String(item.unitSize)
+          String(option.unitSize) === String(item.unitSize),
       );
       const matchedIndex = optionIndex >= 0 ? optionIndex : item.optionIndex;
       const option = product.options[matchedIndex];
@@ -152,68 +278,41 @@ export const cartService = {
     });
   },
 
-  async getCart(userId?: string, legacySassId?: string): Promise<CartItem[]> {
+  async getCart(userId?: string, _legacySassId?: string): Promise<CartItem[]> {
     const isProd = authManager.getMode() === "production";
-    // An explicit empty identity is used by production diagnostics to mean “no customer”.
     if (userId === "" && isProd) return [];
-    const currentUserId = userId?.trim() || authService.getCurrentUser()?.id?.trim();
-    if (!currentUserId || currentUserId.startsWith("guest_") || currentUserId === "guest_session") {
+
+    const { storageKey, isGuest, effectiveUser } = resolveCartStorageTarget(userId);
+    if (isGuest) {
       return this.getGuestCart();
     }
 
-    const effectiveUser = this.getEffectiveUserId(currentUserId);
-    if (isProd) {
-      if (!effectiveUser || !CANONICAL_CUSTOMER_ID_RE.test(effectiveUser)) return [];
-      const currentUser = authService.getCurrentUser();
-      let resolvedLegacySassId = legacySassId || currentUser?.legacySassId;
-      if (!resolvedLegacySassId) {
-        try {
-          resolvedLegacySassId = resolveCustomerDataSource(effectiveUser).legacySassId;
-        } catch {
-          // ignore
-        }
-      }
-      if (resolvedLegacySassId) {
-        return productionCartReader.getCustomerCart(
-          effectiveUser,
-          undefined,
-          resolvedLegacySassId
-        );
-      }
-      return productionCartReader.getCustomerCart(effectiveUser);
-    }
-
-    const items = await apiClient.get<CartItem[]>("/cart", { userId: effectiveUser });
-    return (items || [])
-      .filter((item) => !item.userId || item.userId === effectiveUser)
-      .map((item) => {
-        const canonicalKey =
-          item.cartKey ||
-          (item.id.includes("__opt")
-            ? item.id.replace(new RegExp(`^${effectiveUser}__`), "")
-            : item.id);
-        return {
-          ...item,
-          id: canonicalKey,
-          cartKey: canonicalKey,
-          userId: item.userId || effectiveUser,
-        };
-      });
+    const cachedItems = readCartSnapshot(storageKey);
+    return cachedItems.map((item) => {
+      const canonicalKey = cartItemKey(item);
+      return {
+        ...item,
+        id: canonicalKey,
+        cartKey: canonicalKey,
+        userId: item.userId || effectiveUser,
+      };
+    });
   },
 
   async mergeGuestCart(
     userId: string,
-    legacySassId?: string,
-    isVIP = false
+    _legacySassId?: string,
+    isVIP = false,
   ): Promise<CartItem[]> {
     const cleanUserId = userId.trim();
-    if (!cleanUserId) throw new Error("A verified customer identity is required to sync the cart.");
+    if (!cleanUserId) {
+      throw new Error("A verified customer identity is required to sync the cart.");
+    }
 
     const existingMerge = inFlightGuestMerges.get(cleanUserId);
     if (existingMerge) return existingMerge;
 
     const mergePromise = (async () => {
-      const guestSessionId = getGuestSessionId();
       const rawGuestItems = readGuestCartSnapshot();
       if (!rawGuestItems.length) return [];
 
@@ -221,83 +320,45 @@ export const cartService = {
       const unavailableItems = guestItems.filter((item) => item.stock <= 0);
       if (unavailableItems.length > 0) {
         throw new Error(
-          `Some items are unavailable and were kept in your guest cart: ${unavailableItems.map((item) => item.name).join(", ")}. Remove them or try again after checking availability.`
+          `Some items are unavailable and were kept in your guest cart: ${unavailableItems.map((item) => item.name).join(", ")}. Remove them or try again after checking availability.`,
         );
       }
 
-      const effectiveUser = this.getEffectiveUserId(cleanUserId);
-      const mergeStateKey = `${GUEST_MERGE_KEY_PREFIX}${effectiveUser}`;
-      let mergeState: GuestCartMergeState | null = null;
-      if (typeof window !== "undefined") {
-        try {
-          const parsed = JSON.parse(window.localStorage.getItem(mergeStateKey) || "null");
-          if (parsed?.guestSessionId === guestSessionId && parsed?.baseQuantities) {
-            mergeState = parsed as GuestCartMergeState;
-          }
-        } catch {
-          mergeState = null;
-        }
+      const { storageKey, effectiveUser } = resolveCartStorageTarget(cleanUserId);
+      const customerItems = readCartSnapshot(storageKey);
+      const mergedByKey = new Map<string, CartItem>();
+
+      for (const existing of customerItems) {
+        const key = cartItemKey(existing);
+        mergedByKey.set(key, {
+          ...existing,
+          id: key,
+          cartKey: key,
+          userId: effectiveUser,
+        });
       }
 
-      const customerItems = await this.getCart(cleanUserId, legacySassId);
-      if (!mergeState) {
-        mergeState = {
-          guestSessionId,
-          baseQuantities: Object.fromEntries(
-            customerItems.map((item) => [cartItemKey(item), item.quantity])
-          ),
-        };
-        try {
-          window.localStorage.setItem(mergeStateKey, JSON.stringify(mergeState));
-        } catch {
-          throw new Error("Could not safely prepare your cart sync. Your guest cart is still saved.");
-        }
-      }
-
-      const currentByKey = new Map(customerItems.map((item) => [cartItemKey(item), item]));
       for (const guestItem of guestItems) {
         const key = cartItemKey(guestItem);
-        const baseQuantity = mergeState.baseQuantities[key] || 0;
-        const desiredQuantity = Math.min(baseQuantity + guestItem.quantity, guestItem.stock);
-        const currentItem = currentByKey.get(key);
-
-        if (currentItem) {
-          await this.updateQuantity(key, desiredQuantity, cleanUserId);
-        } else {
-          const storedDocId = `${effectiveUser}__${key}`;
-          await apiClient.post<CartItem>("/cart", {
-            ...guestItem,
-            id: storedDocId,
-            cartKey: key,
-            userId: effectiveUser,
-            quantity: desiredQuantity,
-          });
-        }
+        const current = mergedByKey.get(key);
+        const desiredQuantity = Math.min(
+          (current?.quantity || 0) + guestItem.quantity,
+          guestItem.stock,
+        );
+        mergedByKey.set(key, {
+          ...(current || guestItem),
+          ...guestItem,
+          id: key,
+          cartKey: key,
+          userId: effectiveUser,
+          quantity: desiredQuantity,
+        });
       }
 
-      const mergedItems = await this.getCart(cleanUserId, legacySassId);
-      const mergeComplete = guestItems.every((item) => {
-        const key = cartItemKey(item);
-        const expected = Math.min(
-          (mergeState!.baseQuantities[key] || 0) + item.quantity,
-          item.stock
-        );
-        return mergedItems.some(
-          (merged) => cartItemKey(merged) === key && merged.quantity === expected
-        );
-      });
-      if (!mergeComplete) {
-        throw new Error("Your cart sync is still pending. Your guest cart has been kept; retry to finish.");
-      }
+      writeCartSnapshot(storageKey, [...mergedByKey.values()]);
 
-      // Remove the local guest cart only after every authenticated item is confirmed persisted.
       if (guestCartFingerprint(readGuestCartSnapshot()) === guestCartFingerprint(rawGuestItems)) {
         writeGuestCartSnapshot([]);
-      }
-      try {
-        window.localStorage.removeItem(mergeStateKey);
-      } catch {
-        // A completed merge is still safe if cleanup of its retry marker fails.
       }
 
       return guestItems;
@@ -318,7 +379,7 @@ export const cartService = {
     optionIndex: number = 0,
     quantity: number = 1,
     userId?: string,
-    isVIP: boolean = false
+    isVIP: boolean = false,
   ): Promise<CartItem> {
     const option = product.options[optionIndex] || product.options[0];
     if (!option) throw new Error("Product option not found");
@@ -327,71 +388,51 @@ export const cartService = {
       throw new Error("This product is currently out of stock");
     }
 
-    const effectiveUser = this.getEffectiveUserId(userId);
+    const { storageKey, isGuest, effectiveUser } = resolveCartStorageTarget(userId);
     const cartKey = buildCartKey(product.id, optionIndex, option.unit, option.unitSize);
-    if (effectiveUser.startsWith("guest_") || effectiveUser === "guest_session") {
-      const items = readGuestCartSnapshot();
-      const existing = items.find((item) => cartItemKey(item) === cartKey);
-      if (existing) {
-        const nextQuantity = existing.quantity + quantity;
-        if (nextQuantity > option.stock) {
-          throw new Error(`Only ${option.stock} units available in stock`);
-        }
-        existing.quantity = nextQuantity;
-      } else {
-        items.push({
-          id: cartKey,
-          cartKey,
-          productId: product.id,
-          optionIndex,
-          unit: option.unit,
-          unitSize: option.unitSize,
-          name: `${product.name} (${option.unitSize}${option.unit})`,
-          price: isVIP && option.specialPrice ? option.specialPrice : option.offerPrice || option.mrp,
-          mrp: option.mrp,
-          ...(option.specialPrice !== undefined ? { specialPrice: option.specialPrice } : {}),
-          quantity,
-          image: product.imageUrl,
-          stock: option.stock,
-        });
-      }
-      writeGuestCartSnapshot(items);
-      return items.find((item) => cartItemKey(item) === cartKey)!;
-    }
-    const storedDocId = `${effectiveUser}__${cartKey}`;
-
-    // Check if the item already exists in this customer's cart
-    const existingItems = await this.getCart(effectiveUser);
-    const existing = existingItems.find(
-      (item) => item.id === cartKey || item.cartKey === cartKey
-    );
-
-    if (existing) {
-      const newQty = existing.quantity + quantity;
-      if (newQty > option.stock) {
-        throw new Error(`Only ${option.stock} units available in stock`);
-      }
-      await apiClient.patch<CartItem>(`/cart/${encodeURIComponent(storedDocId)}`, {
-        quantity: newQty,
-      });
-      return {
-        ...existing,
-        id: cartKey,
-        cartKey,
-        userId: effectiveUser,
-        quantity: newQty,
-      };
-    }
-
     const price =
       isVIP && option.specialPrice && option.specialPrice > 0
         ? option.specialPrice
         : option.offerPrice || option.mrp;
 
+    const items = readCartSnapshot(storageKey);
+    const existing = items.find((item) => cartItemKey(item) === cartKey);
+
+    if (existing) {
+      const nextQuantity = existing.quantity + quantity;
+      if (nextQuantity > option.stock) {
+        throw new Error(`Only ${option.stock} units available in stock`);
+      }
+      existing.quantity = nextQuantity;
+      existing.stock = option.stock;
+      existing.price = price;
+      existing.mrp = option.mrp;
+      if (option.specialPrice !== undefined) {
+        existing.specialPrice = option.specialPrice;
+      } else {
+        delete existing.specialPrice;
+      }
+      existing.name = `${product.name} (${option.unitSize}${option.unit})`;
+      existing.image = product.imageUrl;
+      if (!isGuest) existing.userId = effectiveUser;
+
+      writeCartSnapshot(storageKey, items);
+      return {
+        ...existing,
+        id: cartKey,
+        cartKey,
+        ...(isGuest ? {} : { userId: effectiveUser }),
+      };
+    }
+
+    if (quantity > option.stock) {
+      throw new Error(`Only ${option.stock} units available in stock`);
+    }
+
     const newItem: CartItem = {
-      id: storedDocId,
+      id: cartKey,
       cartKey,
-      userId: effectiveUser,
+      ...(isGuest ? {} : { userId: effectiveUser }),
       productId: product.id,
       optionIndex,
       unit: option.unit,
@@ -405,112 +446,55 @@ export const cartService = {
       stock: option.stock,
     };
 
-    const created = await apiClient.post<CartItem>("/cart", newItem);
-    return {
-      ...created,
-      id: cartKey,
-      cartKey,
-      userId: effectiveUser,
-    };
+    items.push(newItem);
+    writeCartSnapshot(storageKey, items);
+    return { ...newItem };
   },
 
   async updateQuantity(
     cartKey: string,
     quantity: number,
-    userId?: string
+    userId?: string,
   ): Promise<CartItem | null> {
-    const effectiveUser = this.getEffectiveUserId(userId);
-    if (effectiveUser.startsWith("guest_") || effectiveUser === "guest_session") {
-      const items = readGuestCartSnapshot();
-      const index = items.findIndex((item) => cartItemKey(item) === cartKey);
-      if (index < 0) return null;
-      if (quantity <= 0) {
-        items.splice(index, 1);
-        writeGuestCartSnapshot(items);
-        return null;
-      }
-      const item = items[index]!;
-      if (item.stock <= 0) throw new Error("This product is currently unavailable");
-      item.quantity = Math.min(quantity, item.stock);
-      writeGuestCartSnapshot(items);
-      return item;
-    }
+    const { storageKey, isGuest, effectiveUser } = resolveCartStorageTarget(userId);
+    const canonicalKey = cartKey.replace(new RegExp(`^${effectiveUser}__`), "");
+    const items = readCartSnapshot(storageKey);
+    const index = items.findIndex(
+      (item) => cartItemKey(item) === cartKey || cartItemKey(item) === canonicalKey,
+    );
+    if (index < 0) return null;
+
     if (quantity <= 0) {
-      await this.removeFromCart(cartKey, effectiveUser);
+      items.splice(index, 1);
+      writeCartSnapshot(storageKey, items);
       return null;
     }
-    const storedDocId = cartKey.startsWith(`${effectiveUser}__`)
-      ? cartKey
-      : `${effectiveUser}__${cartKey}`;
-    const updated = await apiClient.patch<CartItem>(
-      `/cart/${encodeURIComponent(storedDocId)}?userId=${encodeURIComponent(effectiveUser)}`,
-      { quantity, userId: effectiveUser }
-    );
-    const canonicalKey = cartKey.replace(new RegExp(`^${effectiveUser}__`), "");
+
+    const item = items[index]!;
+    if (item.stock <= 0) throw new Error("This product is currently unavailable");
+    item.quantity = Math.min(quantity, item.stock);
+    if (!isGuest) item.userId = effectiveUser;
+
+    writeCartSnapshot(storageKey, items);
     return {
-      ...updated,
-      id: canonicalKey,
-      cartKey: canonicalKey,
-      userId: effectiveUser,
+      ...item,
+      id: cartItemKey(item),
+      cartKey: cartItemKey(item),
+      ...(isGuest ? {} : { userId: effectiveUser }),
     };
   },
 
   async removeFromCart(cartKey: string, userId?: string): Promise<void> {
-    const effectiveUser = this.getEffectiveUserId(userId);
-    if (effectiveUser.startsWith("guest_") || effectiveUser === "guest_session") {
-      const items = readGuestCartSnapshot().filter((item) => cartItemKey(item) !== cartKey);
-      writeGuestCartSnapshot(items);
-      return;
-    }
-    const storedDocId = cartKey.startsWith(`${effectiveUser}__`)
-      ? cartKey
-      : `${effectiveUser}__${cartKey}`;
-    try {
-      await apiClient.delete(
-        `/cart/${encodeURIComponent(storedDocId)}?userId=${encodeURIComponent(effectiveUser)}`
-      );
-    } catch {
-      await apiClient
-        .delete(
-          `/cart/${encodeURIComponent(cartKey)}?userId=${encodeURIComponent(effectiveUser)}`
-        )
-        .catch(() => {});
-    }
+    const { storageKey, effectiveUser } = resolveCartStorageTarget(userId);
+    const canonicalKey = cartKey.replace(new RegExp(`^${effectiveUser}__`), "");
+    const items = readCartSnapshot(storageKey).filter(
+      (item) => cartItemKey(item) !== cartKey && cartItemKey(item) !== canonicalKey,
+    );
+    writeCartSnapshot(storageKey, items);
   },
 
   async clearCart(userId?: string): Promise<void> {
-    const effectiveUser = this.getEffectiveUserId(userId);
-    if (effectiveUser.startsWith("guest_") || effectiveUser === "guest_session") {
-      writeGuestCartSnapshot([]);
-      return;
-    }
-    if (apiClient.isLegacyCustomerSubcollectionsEnabled() || authManager.getMode() === "production") {
-      try {
-        await apiClient.delete(`/cart?userId=${encodeURIComponent(effectiveUser)}`);
-        return;
-      } catch {
-        // Fall back to item-by-item deletion
-      }
-    }
-
-    const items = await this.getCart(effectiveUser);
-    for (const item of items) {
-      if (item.userId && item.userId !== effectiveUser) continue;
-      const canonical = item.cartKey || item.id;
-      const storedDocId = `${effectiveUser}__${canonical}`;
-      try {
-        await apiClient.delete(
-          `/cart/${encodeURIComponent(storedDocId)}?userId=${encodeURIComponent(effectiveUser)}`
-        );
-      } catch {
-        if (item.userId === effectiveUser) {
-          await apiClient
-            .delete(
-              `/cart/${encodeURIComponent(item.id)}?userId=${encodeURIComponent(effectiveUser)}`
-            )
-            .catch(() => {});
-        }
-      }
-    }
+    const { storageKey } = resolveCartStorageTarget(userId);
+    clearCartStorageKey(storageKey);
   },
 };

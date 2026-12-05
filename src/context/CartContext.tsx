@@ -8,6 +8,7 @@ import React, {
   useRef,
 } from "react";
 import { cartService } from "../services/cartService";
+import { productService } from "../services/productService";
 import { coinService, convertCoinsToRupees, getMaxRedeemableCoins } from "../services/coinService";
 import { calculateLegacyPromoDiscount, fetchPromoByCode } from "../services/promoService";
 import {
@@ -43,6 +44,30 @@ function removeStored(key: string): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem(key);
+  } catch {}
+}
+
+function getSessionStored<T>(key: string, defaultValue: T): T {
+  if (typeof window === "undefined") return defaultValue;
+  try {
+    const val = sessionStorage.getItem(key);
+    return val !== null ? JSON.parse(val) : defaultValue;
+  } catch {
+    return defaultValue;
+  }
+}
+
+function setSessionStored<T>(key: string, value: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+function removeSessionStored(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(key);
   } catch {}
 }
 
@@ -135,8 +160,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const storageUserKey = user?.id || "guest";
   const coinsKey = `sri_amman_cart_coins_${storageUserKey}`;
   const speedKey = `sri_amman_cart_speed_${storageUserKey}`;
-  const addressKey = `sri_amman_cart_address_${storageUserKey}`;
-  const pinnedAddressKey = `sri_amman_cart_pinned_address_${storageUserKey}`;
+  const legacyAddressKey = `sri_amman_cart_address_${storageUserKey}`;
+  const legacyPinnedAddressKey = `sri_amman_cart_pinned_address_${storageUserKey}`;
+  const addressKey = `sri_amman_cart_session_address_${storageUserKey}`;
+  const pinnedAddressKey = `sri_amman_cart_session_pinned_address_${storageUserKey}`;
   const slotKey = `sri_amman_cart_slot_${storageUserKey}`;
   const paymentKey = `sri_amman_cart_payment_${storageUserKey}`;
   const upiKey = `sri_amman_cart_upi_${storageUserKey}`;
@@ -212,11 +239,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, user?.legacySassId, user?.smartCoins, user?.coins, user?.availableCoins]);
 
   const [selectedAddressId, setSelectedAddressIdState] = useState<string>(() =>
-    getStored(addressKey, "")
+    getSessionStored(addressKey, "")
   );
 
   const [pinnedAddress, setPinnedAddressState] = useState<Address | null>(() =>
-    getStored<Address | null>(pinnedAddressKey, null)
+    getSessionStored<Address | null>(pinnedAddressKey, null)
   );
 
   const [selectedSlotId, setSelectedSlotIdState] = useState<string>(() =>
@@ -232,8 +259,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    setSelectedAddressIdState(getStored(addressKey, ""));
-    setPinnedAddressState(getStored<Address | null>(pinnedAddressKey, null));
+    removeStored(legacyAddressKey);
+    removeStored(legacyPinnedAddressKey);
+    setSelectedAddressIdState(getSessionStored(addressKey, ""));
+    setPinnedAddressState(getSessionStored<Address | null>(pinnedAddressKey, null));
     setSelectedSlotIdState(getStored(slotKey, "slot_exp"));
     setPaymentMethodState(getStored(paymentKey, "upi"));
     setSelectedUpiIdState(getStored(upiKey, ""));
@@ -265,7 +294,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const setSelectedAddressId = useCallback(
     (id: string) => {
       setSelectedAddressIdState(id);
-      setStored(addressKey, id);
+      if (id) {
+        setSessionStored(addressKey, id);
+      } else {
+        removeSessionStored(addressKey);
+      }
     },
     [addressKey]
   );
@@ -274,9 +307,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     (address: Address | null) => {
       setPinnedAddressState(address);
       if (address) {
-        setStored(pinnedAddressKey, address);
+        setSessionStored(pinnedAddressKey, address);
       } else {
-        removeStored(pinnedAddressKey);
+        removeSessionStored(pinnedAddressKey);
       }
     },
     [pinnedAddressKey]
@@ -371,6 +404,28 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     else void refreshCart();
   }, [authLoading, user?.id, refreshCart, syncGuestCart]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const ownerId = guestCartSyncError ? "guest_session" : user?.id;
+    const expireIfNeeded = () => {
+      if (itemsRef.current.length === 0) return;
+      if (!cartService.isCartCacheExpired?.(ownerId)) return;
+      void refreshCart();
+      toast.info("Your saved cart expired after 30 minutes.");
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") expireIfNeeded();
+    };
+    window.addEventListener("focus", expireIfNeeded);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const interval = window.setInterval(expireIfNeeded, 60_000);
+    return () => {
+      window.removeEventListener("focus", expireIfNeeded);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.clearInterval(interval);
+    };
+  }, [guestCartSyncError, refreshCart, user?.id]);
+
   const addToCart = async (
     product: Product,
     optionIndex: number = 0,
@@ -386,9 +441,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (quantityWriteQueuesRef.current.size > 0) {
       await Promise.all([...quantityWriteQueuesRef.current.values()]).catch(() => undefined);
     }
+
+    let liveProduct: Product | null = null;
+    try {
+      liveProduct = await productService.getProductById(product.id, { forceRefresh: true });
+    } catch {
+      throw new Error("Could not verify current stock. Please try again.");
+    }
+    if (!liveProduct || liveProduct.isActive === false) {
+      throw new Error("This product is currently unavailable");
+    }
+
     const isVIP = !!user?.isVIP;
     const cartOwnerId = guestCartSyncError ? "guest_session" : user?.id;
-    const updatedItem = await cartService.addToCart(product, optionIndex, quantity, cartOwnerId, isVIP);
+    const updatedItem = await cartService.addToCart(liveProduct, optionIndex, quantity, cartOwnerId, isVIP);
     cartMutationVersionRef.current += 1;
     updateItemsState((currentItems) => {
       const existingIndex = currentItems.findIndex(
@@ -422,6 +488,56 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!previousItem) return;
+
+    if (quantity > previousItem.quantity) {
+      let liveProduct: Product | null = null;
+      try {
+        liveProduct = await productService.getProductById(previousItem.productId, {
+          forceRefresh: true,
+        });
+      } catch {
+        toast.error("Could not verify current stock. Please try again.");
+        return;
+      }
+
+      if (!liveProduct || liveProduct.isActive === false) {
+        updateItemsState((currentItems) =>
+          currentItems.map((item) =>
+            item.id === cartKey || item.cartKey === cartKey ? { ...item, stock: 0 } : item,
+          ),
+        );
+        toast.error("This product is currently out of stock");
+        return;
+      }
+
+      const matchedOption =
+        liveProduct.options.find(
+          (opt) =>
+            opt.unit.toLowerCase() === previousItem.unit.toLowerCase() &&
+            String(opt.unitSize) === String(previousItem.unitSize),
+        ) || liveProduct.options[previousItem.optionIndex || 0];
+      const liveStock = matchedOption?.stock ?? 0;
+
+      if (liveStock <= 0) {
+        updateItemsState((currentItems) =>
+          currentItems.map((item) =>
+            item.id === cartKey || item.cartKey === cartKey ? { ...item, stock: 0 } : item,
+          ),
+        );
+        toast.error("This product is currently out of stock");
+        return;
+      }
+
+      if (quantity > liveStock) {
+        updateItemsState((currentItems) =>
+          currentItems.map((item) =>
+            item.id === cartKey || item.cartKey === cartKey ? { ...item, stock: liveStock } : item,
+          ),
+        );
+        toast.error(`Only ${liveStock} units available in stock`);
+        return;
+      }
+    }
 
     const nextVersion = (quantityMutationVersionsRef.current.get(cartKey) || 0) + 1;
     quantityMutationVersionsRef.current.set(cartKey, nextVersion);
@@ -531,6 +647,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
     cartMutationVersionRef.current += 1;
     setItems([]);
+    setSelectedAddressIdState("");
+    removeSessionStored(addressKey);
+    setPinnedAddressState(null);
+    removeSessionStored(pinnedAddressKey);
     setIsLoading(false);
     if (options.skipRemote) return;
     void (async () => {

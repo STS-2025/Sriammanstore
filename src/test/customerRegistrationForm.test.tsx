@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomerRegistrationForm } from "../components/auth/CustomerRegistrationForm";
-import { authManager } from "../services/authAdapter";
 import { authService } from "../services/authService";
 import { customerIdentityService } from "../services/customerIdentityService";
+import { phoneVerificationService } from "../services/phoneVerificationService";
 
 const authState = vi.hoisted(() => ({
   mode: "production" as "emulator" | "production" | "mock",
@@ -25,6 +25,15 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mockNavigate,
 }));
 
+function fillRequiredFormFields(phoneDigits = "9876543210") {
+  fireEvent.change(screen.getByLabelText(/^full name/i), { target: { value: "Arun Kumar" } });
+  fireEvent.change(screen.getByLabelText(/^email address/i), { target: { value: "arun@example.com" } });
+  fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "securePassword123" } });
+  fireEvent.change(screen.getByLabelText(/^confirm password/i), { target: { value: "securePassword123" } });
+  fireEvent.change(screen.getByLabelText(/^mobile number/i), { target: { value: phoneDigits } });
+  fireEvent.click(screen.getByLabelText(/terms and conditions/i));
+}
+
 describe("CustomerRegistrationForm Component", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -38,12 +47,13 @@ describe("CustomerRegistrationForm Component", () => {
         name: "Arun Kumar",
         email: "arun@example.com",
         phone: "+91 9876543210",
+        phoneVerified: true,
       },
     });
     mockNavigate.mockReset();
   });
 
-  it("renders the full registration form fields without requiring phone OTP", () => {
+  it("renders all registration fields along with the inline Verify Number button", () => {
     render(<CustomerRegistrationForm />);
 
     expect(screen.getByLabelText(/^full name/i)).toBeTruthy();
@@ -51,17 +61,12 @@ describe("CustomerRegistrationForm Component", () => {
     expect(screen.getByLabelText(/^password/i)).toBeTruthy();
     expect(screen.getByLabelText(/^confirm password/i)).toBeTruthy();
     expect(screen.getByLabelText(/^mobile number/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /verify number/i })).toBeTruthy();
     expect(screen.getByLabelText(/^date of birth/i)).toBeTruthy();
     expect(screen.getByLabelText(/^gender/i)).toBeTruthy();
     expect(screen.getByLabelText(/^referral code/i)).toBeTruthy();
     expect(screen.getByLabelText(/terms and conditions/i)).toBeTruthy();
-
     expect(screen.getByRole("button", { name: "Create Account" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /continue with google/i })).toBeTruthy();
-
-    // Verify phone OTP verification controls are NOT present
-    expect(screen.queryByRole("button", { name: /continue with phone otp/i })).toBeNull();
-    expect(screen.queryByLabelText(/six-digit verification code/i)).toBeNull();
   });
 
   it("shows inline errors when required fields are missing", async () => {
@@ -91,13 +96,69 @@ describe("CustomerRegistrationForm Component", () => {
     expect(await screen.findByText(/passwords do not match/i)).toBeTruthy();
   });
 
-  it("completes full registration with email/password, profile provisioning in onlineCustomers, and session resolution", async () => {
-    const createUserSpy = vi.spyOn(authManager, "createUserWithEmailAndPassword").mockResolvedValue({
-      uid: "firebase-uid-new-123",
-      email: "arun@example.com",
-      emailVerified: false,
-      providerId: "firebase-email",
+  it("requires verifying mobile OTP inline on Sign-Up and resets verification when the number changes", async () => {
+    const sendOtpSpy = vi.spyOn(phoneVerificationService, "sendSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      auth: {} as never,
+      confirmation: {} as never,
     });
+    const confirmOtpSpy = vi.spyOn(phoneVerificationService, "confirmSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      uid: "firebase-uid-phone-1",
+      auth: {} as never,
+      firebaseUser: {} as never,
+    });
+    const clearSpy = vi.spyOn(phoneVerificationService, "clearSignupPhoneSession").mockResolvedValue(undefined);
+
+    render(<CustomerRegistrationForm />);
+    fillRequiredFormFields("9876543210");
+
+    // Clicking Create Account before verifying phone prompts inline verification
+    fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
+    expect(
+      await screen.findAllByText(/verify your mobile number with otp before creating your account/i),
+    ).toHaveLength(2);
+
+    // Verify phone inline via OTP
+    fireEvent.click(screen.getByRole("button", { name: /verify number/i }));
+    await waitFor(() => {
+      expect(sendOtpSpy).toHaveBeenCalledWith("+919876543210", expect.anything());
+    });
+
+    const otpInput = await screen.findByLabelText(/enter 6-digit otp/i);
+    fireEvent.change(otpInput, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: /verify otp/i }));
+
+    await waitFor(() => {
+      expect(confirmOtpSpy).toHaveBeenCalled();
+      expect(screen.getByTestId("signup-phone-verified-badge")).toBeInTheDocument();
+    });
+
+    // Editing the phone number invalidates previous OTP verification
+    fireEvent.change(screen.getByLabelText(/^mobile number/i), { target: { value: "9876500000" } });
+    expect(screen.queryByTestId("signup-phone-verified-badge")).toBeNull();
+    expect(clearSpy).toHaveBeenCalled();
+  });
+
+  it("verifies phone inline then connects Email + verified phone and provisions onlineCustomers with phoneVerified: true", async () => {
+    vi.spyOn(phoneVerificationService, "sendSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      auth: {} as never,
+      confirmation: {} as never,
+    });
+    vi.spyOn(phoneVerificationService, "confirmSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      uid: "firebase-uid-new-123",
+      auth: {} as never,
+      firebaseUser: {} as never,
+    });
+    const completeSignupSpy = vi
+      .spyOn(phoneVerificationService, "completeSignupWithVerifiedPhoneAndEmail")
+      .mockResolvedValue({
+        uid: "firebase-uid-new-123",
+        email: "arun@example.com",
+        phoneNumber: "+919876543210",
+      });
 
     const provisionSpy = vi.spyOn(customerIdentityService, "provisionCustomerAccount").mockResolvedValue({
       userDocId: "ONCUS0000105",
@@ -108,6 +169,7 @@ describe("CustomerRegistrationForm Component", () => {
         name: "Arun Kumar",
         email: "arun@example.com",
         phone: "+91 9876543210",
+        phoneVerified: true,
         smartCoins: 0,
         coins: 0,
         availableCoins: 0,
@@ -121,21 +183,27 @@ describe("CustomerRegistrationForm Component", () => {
     });
 
     render(<CustomerRegistrationForm />);
-
-    fireEvent.change(screen.getByLabelText(/^full name/i), { target: { value: "Arun Kumar" } });
-    fireEvent.change(screen.getByLabelText(/^email address/i), { target: { value: "arun@example.com" } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "securePassword123" } });
-    fireEvent.change(screen.getByLabelText(/^confirm password/i), { target: { value: "securePassword123" } });
-    fireEvent.change(screen.getByLabelText(/^mobile number/i), { target: { value: "9876543210" } });
+    fillRequiredFormFields("9876543210");
     fireEvent.change(screen.getByLabelText(/^date of birth/i), { target: { value: "1994-08-15" } });
     fireEvent.change(screen.getByLabelText(/^gender/i), { target: { value: "male" } });
     fireEvent.change(screen.getByLabelText(/^referral code/i), { target: { value: "ONCUS0000010" } });
-    fireEvent.click(screen.getByLabelText(/terms and conditions/i));
 
+    // Inline mobile OTP verification
+    fireEvent.click(screen.getByRole("button", { name: /verify number/i }));
+    const otpInput = await screen.findByLabelText(/enter 6-digit otp/i);
+    fireEvent.change(otpInput, { target: { value: "654321" } });
+    fireEvent.click(screen.getByRole("button", { name: /verify otp/i }));
+    expect(await screen.findByTestId("signup-phone-verified-badge")).toBeInTheDocument();
+
+    // Submit registration
     fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
 
     await waitFor(() => {
-      expect(createUserSpy).toHaveBeenCalledWith("arun@example.com", "securePassword123");
+      expect(completeSignupSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ phoneE164: "+919876543210" }),
+        "arun@example.com",
+        "securePassword123",
+      );
     });
 
     await waitFor(() => {
@@ -145,19 +213,12 @@ describe("CustomerRegistrationForm Component", () => {
         fullName: "Arun Kumar",
         number: "9876543210",
         countryCode: "+91",
-        phoneVerified: false,
+        phoneVerified: true,
         dob: "1994-08-15",
         gender: "male",
         referredBy: "ONCUS0000010",
       });
     });
-
-    // Verify dob was passed strictly as dob (never birthday)
-    const callArgs = provisionSpy.mock.calls[0]?.[0];
-    if (callArgs) {
-      expect(callArgs.dob).toBe("1994-08-15");
-      expect("birthday" in callArgs).toBe(false);
-    }
 
     await waitFor(() => {
       expect(authState.resolveFirebaseSession).toHaveBeenCalledWith(
@@ -165,7 +226,7 @@ describe("CustomerRegistrationForm Component", () => {
           uid: "firebase-uid-new-123",
           email: "arun@example.com",
           emailVerified: false,
-          phoneNumber: null,
+          phoneNumber: "+919876543210",
           providerId: "firebase-email",
         },
         { force: true },
@@ -175,33 +236,53 @@ describe("CustomerRegistrationForm Component", () => {
     expect(await screen.findByText(/Welcome, Arun Kumar! Your customer account is ready\./i)).toBeTruthy();
   });
 
-  it("handles duplicate email error gracefully and offers login guidance", async () => {
-    vi.spyOn(authManager, "createUserWithEmailAndPassword").mockRejectedValue(
-      new Error("An account may already exist for this email. Try signing in or password recovery."),
+  it("handles duplicate email error gracefully when connecting email to verified phone", async () => {
+    vi.spyOn(phoneVerificationService, "sendSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      auth: {} as never,
+      confirmation: {} as never,
+    });
+    vi.spyOn(phoneVerificationService, "confirmSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      uid: "firebase-uid-new-123",
+      auth: {} as never,
+      firebaseUser: {} as never,
+    });
+    vi.spyOn(phoneVerificationService, "completeSignupWithVerifiedPhoneAndEmail").mockRejectedValue(
+      new Error("An account already exists with this email address. Please log in or use a different email."),
     );
 
     render(<CustomerRegistrationForm />);
+    fillRequiredFormFields("9876543210");
 
-    fireEvent.change(screen.getByLabelText(/^full name/i), { target: { value: "Arun Kumar" } });
-    fireEvent.change(screen.getByLabelText(/^email address/i), { target: { value: "existing@example.com" } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "securePass123" } });
-    fireEvent.change(screen.getByLabelText(/^confirm password/i), { target: { value: "securePass123" } });
-    fireEvent.change(screen.getByLabelText(/^mobile number/i), { target: { value: "9876543210" } });
-    fireEvent.click(screen.getByLabelText(/terms and conditions/i));
+    fireEvent.click(screen.getByRole("button", { name: /verify number/i }));
+    fireEvent.change(await screen.findByLabelText(/enter 6-digit otp/i), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: /verify otp/i }));
+    expect(await screen.findByTestId("signup-phone-verified-badge")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
 
     expect(
-      await screen.findByText(/an account may already exist for this email/i),
+      await screen.findByText(/an account already exists with this email address/i),
     ).toBeTruthy();
   });
 
   it("provides partial failure recovery when auth account succeeds but profile creation fails", async () => {
-    vi.spyOn(authManager, "createUserWithEmailAndPassword").mockResolvedValue({
+    vi.spyOn(phoneVerificationService, "sendSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
+      auth: {} as never,
+      confirmation: {} as never,
+    });
+    vi.spyOn(phoneVerificationService, "confirmSignupPhoneOtp").mockResolvedValue({
+      phoneE164: "+919876543210",
       uid: "firebase-uid-partial-999",
-      email: "partial@example.com",
-      emailVerified: false,
-      providerId: "firebase-email",
+      auth: {} as never,
+      firebaseUser: {} as never,
+    });
+    vi.spyOn(phoneVerificationService, "completeSignupWithVerifiedPhoneAndEmail").mockResolvedValue({
+      uid: "firebase-uid-partial-999",
+      email: "arun@example.com",
+      phoneNumber: "+919876543210",
     });
 
     const provisionSpy = vi
@@ -214,8 +295,9 @@ describe("CustomerRegistrationForm Component", () => {
           userId: "ONCUS0000106",
           uid: "firebase-uid-partial-999",
           name: "Retry Customer",
-          email: "partial@example.com",
+          email: "arun@example.com",
           phone: "+91 9876543210",
+          phoneVerified: true,
           coins: 0,
           availableCoins: 0,
           earnedCoins: 0,
@@ -226,97 +308,24 @@ describe("CustomerRegistrationForm Component", () => {
       });
 
     render(<CustomerRegistrationForm />);
+    fillRequiredFormFields("9876543210");
 
-    fireEvent.change(screen.getByLabelText(/^full name/i), { target: { value: "Retry Customer" } });
-    fireEvent.change(screen.getByLabelText(/^email address/i), { target: { value: "partial@example.com" } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: "securePass123" } });
-    fireEvent.change(screen.getByLabelText(/^confirm password/i), { target: { value: "securePass123" } });
-    fireEvent.change(screen.getByLabelText(/^mobile number/i), { target: { value: "9876543210" } });
-    fireEvent.click(screen.getByLabelText(/terms and conditions/i));
+    fireEvent.click(screen.getByRole("button", { name: /verify number/i }));
+    fireEvent.change(await screen.findByLabelText(/enter 6-digit otp/i), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: /verify otp/i }));
+    expect(await screen.findByTestId("signup-phone-verified-badge")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
 
-    // Expect error banner and retry profile button
     expect(await screen.findByText(/missing or insufficient permissions/i)).toBeTruthy();
     const retryBtn = await screen.findByRole("button", { name: "Retry Profile Setup" });
-    expect(retryBtn).toBeTruthy();
-
-    // Now user clicks retry
     fireEvent.click(retryBtn);
 
     await waitFor(() => {
-      // Second call to provisionCustomerAccount
       expect(provisionSpy).toHaveBeenCalledTimes(2);
     });
 
     expect(await screen.findByText(/Welcome, Retry Customer!/i)).toBeTruthy();
-  });
-
-  it("allows Google sign-in and provisions an unlinked profile in onlineCustomers", async () => {
-    vi.spyOn(authManager, "signInWithGoogle").mockResolvedValue({
-      uid: "google-uid-789",
-      email: "googleuser@gmail.com",
-      emailVerified: true,
-      phoneNumber: null,
-      providerId: "firebase-google",
-    });
-
-    authState.resolveFirebaseSession
-      .mockResolvedValueOnce({
-        status: "unlinked",
-        ok: false,
-        code: "identity/unlinked-uid",
-        uid: "google-uid-789",
-        userDocId: null,
-        profile: null,
-        requiresRegistration: true,
-        message: "No mapping",
-      })
-      .mockResolvedValueOnce({
-        status: "resolved",
-        ok: true,
-        profile: {
-          id: "ONCUS0000107",
-          userId: "ONCUS0000107",
-          name: "googleuser",
-          email: "googleuser@gmail.com",
-          phone: "+91 99999 99999",
-        },
-      });
-
-    const provisionSpy = vi.spyOn(customerIdentityService, "provisionCustomerAccount").mockResolvedValue({
-      userDocId: "ONCUS0000107",
-      profile: {
-        id: "ONCUS0000107",
-        userId: "ONCUS0000107",
-        uid: "google-uid-789",
-        name: "googleuser",
-        email: "googleuser@gmail.com",
-        phone: "+91 99999 99999",
-        coins: 0,
-        availableCoins: 0,
-        earnedCoins: 0,
-        isVIP: false,
-        referralCode: "ONCUS0000107",
-        createdAt: "2026-10-28T00:00:00.000Z",
-      },
-    });
-
-    render(<CustomerRegistrationForm />);
-
-    fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
-
-    await waitFor(() => {
-      expect(provisionSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          uid: "google-uid-789",
-          email: "googleuser@gmail.com",
-          fullName: "googleuser",
-        }),
-      );
-    });
-
-    expect(await screen.findByText(/Welcome, googleuser!/i)).toBeTruthy();
   });
 
   it("validates referral code on blur", async () => {

@@ -147,37 +147,84 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [loading, bannersLoading, banners.length]);
+  const lastHomeRefreshAtRef = useRef(0);
+  const homeRefreshingRef = useRef(false);
+
+  const loadHomeData = useCallback(async (forceRefresh = false) => {
+    if (homeRefreshingRef.current) return;
+    homeRefreshingRef.current = true;
+    try {
+      const [categoryResult, productResult, announcementResult] = await Promise.all([
+        productService.getHomepageCategories(),
+        productService.getProducts(
+          forceRefresh ? { sort: "popular", forceRefresh: true } : { sort: "popular" },
+        ),
+        productService.getAnnouncements().catch(() => [] as Announcement[]),
+      ]);
+      lastHomeRefreshAtRef.current = Date.now();
+      setCategories(categoryResult || []);
+      setProducts(
+        (productResult || [])
+          .map((item) => productService.getCachedProductByIdSnapshot?.(item.id) ?? item)
+          .filter((product) => product.isActive && product.options.length > 0),
+      );
+      setAnnouncements(announcementResult || []);
+      hasCoreDataRef.current = true;
+    } catch (loadError) {
+      console.error("Failed to load home page data:", loadError);
+      if (!hasCoreDataRef.current) setError(true);
+    } finally {
+      homeRefreshingRef.current = false;
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isActive) return;
-    let cancelled = false;
-    async function loadHomeData() {
-      try {
-        const [categoryResult, productResult, announcementResult] = await Promise.all([
-          productService.getHomepageCategories(),
-          productService.getProducts({ sort: "popular" }),
-          productService.getAnnouncements().catch(() => [] as Announcement[]),
-        ]);
-        if (cancelled) return;
-        setCategories(categoryResult || []);
-        setProducts(
-          (productResult || []).filter((product) => product.isActive && product.options.length > 0),
-        );
-        setAnnouncements(announcementResult || []);
-        hasCoreDataRef.current = true;
-      } catch (loadError) {
-        console.error("Failed to load home page data:", loadError);
-        if (!cancelled && !hasCoreDataRef.current) setError(true);
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+    const isStale = Date.now() - lastHomeRefreshAtRef.current >= 15_000;
+    const shouldForceRefresh = initialCache.hasCoreData || (lastHomeRefreshAtRef.current > 0 && isStale);
+    if (lastHomeRefreshAtRef.current === 0 || isStale) {
+      void loadHomeData(shouldForceRefresh);
     }
-    void loadHomeData();
-    return () => {
-      cancelled = true;
+  }, [isActive, initialCache.hasCoreData, loadHomeData]);
+
+  useEffect(() => {
+    if (!isActive || typeof window === "undefined") return;
+    const refreshIfStale = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastHomeRefreshAtRef.current >= 15_000) {
+        void loadHomeData(true);
+      }
     };
-  }, [isActive]);
+    window.addEventListener("focus", refreshIfStale);
+    document.addEventListener("visibilitychange", refreshIfStale);
+    return () => {
+      window.removeEventListener("focus", refreshIfStale);
+      document.removeEventListener("visibilitychange", refreshIfStale);
+    };
+  }, [isActive, loadHomeData]);
+
+  useEffect(() => {
+    return productService.subscribeCatalogUpdates?.((event) => {
+      if (event.type === "catalog-refreshed") {
+        const sortedPopular =
+          productService.getCachedProductsSnapshot?.({ sort: "popular" }) ?? event.products;
+        setProducts(
+          sortedPopular.filter((product) => product.isActive && product.options.length > 0),
+        );
+        return;
+      }
+      if (event.type === "product-updated") {
+        setProducts((prev) =>
+          prev
+            .map((product) => (product.id === event.product.id ? event.product : product))
+            .filter((product) => product.isActive && product.options.length > 0),
+        );
+        return;
+      }
+      setProducts((prev) => prev.filter((product) => product.id !== event.productId));
+    });
+  }, []);
 
   useEffect(() => {
     if (!isActive) return;
@@ -263,7 +310,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
 
   return (
     <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
-      <StoreHeader />
+      <StoreHeader isHomePage />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
           <div ref={homeSearchContainerRef} className="relative z-30 mx-4 mb-3 lg:hidden">
@@ -606,30 +653,78 @@ function OffersScroller({ announcements }: { announcements: Announcement[] }) {
 function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; loading: boolean }) {
   const { language } = useLanguage();
   const [activeIndex, setActiveIndex] = useState(0);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const swipeGestureRef = useRef<{
+    source: "touch" | "pointer";
+    startX: number;
+    startY: number;
+    deltaX: number;
+    lockedAxis: "x" | "y" | null;
+  } | null>(null);
   const suppressClickUntilRef = useRef(0);
+
+  const safeActiveIndex = banners.length > 0 ? activeIndex % banners.length : 0;
+
   useEffect(() => {
-    if (banners.length < 2) return;
+    if (banners.length < 2 || isDragging) return;
     const timer = window.setInterval(
       () => setActiveIndex((current) => (current + 1) % banners.length),
       BANNER_INTERVAL_MS,
     );
     return () => window.clearInterval(timer);
-  }, [banners.length]);
+  }, [banners.length, isDragging, safeActiveIndex]);
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLElement>) => {
-    if (!event.isPrimary || event.button !== 0) return;
-    pointerStartRef.current = { x: event.clientX, y: event.clientY };
+  const startSwipe = (source: "touch" | "pointer", x: number, y: number) => {
+    if (banners.length < 2) return;
+    swipeGestureRef.current = {
+      source,
+      startX: x,
+      startY: y,
+      deltaX: 0,
+      lockedAxis: null,
+    };
+    setIsDragging(true);
+    setDragOffsetX(0);
   };
 
-  const handlePointerUp = (event: React.PointerEvent<HTMLElement>) => {
-    const start = pointerStartRef.current;
-    pointerStartRef.current = null;
-    if (!start || banners.length < 2) return;
+  const moveSwipe = (source: "touch" | "pointer", x: number, y: number) => {
+    const gesture = swipeGestureRef.current;
+    if (!gesture || gesture.source !== source || banners.length < 2) return;
 
-    const deltaX = event.clientX - start.x;
-    const deltaY = event.clientY - start.y;
-    if (Math.abs(deltaX) < 40 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+    const deltaX = x - gesture.startX;
+    const deltaY = y - gesture.startY;
+
+    if (!gesture.lockedAxis) {
+      if (Math.abs(deltaX) < 8 && Math.abs(deltaY) < 8) return;
+      gesture.lockedAxis = Math.abs(deltaX) >= Math.abs(deltaY) ? "x" : "y";
+    }
+
+    if (gesture.lockedAxis === "y") {
+      swipeGestureRef.current = null;
+      setIsDragging(false);
+      setDragOffsetX(0);
+      return;
+    }
+
+    gesture.deltaX = deltaX;
+    setDragOffsetX(deltaX);
+  };
+
+  const finishSwipe = (source: "touch" | "pointer", endX?: number, endY?: number) => {
+    const gesture = swipeGestureRef.current;
+    if (!gesture || gesture.source !== source) return;
+    swipeGestureRef.current = null;
+    setIsDragging(false);
+    setDragOffsetX(0);
+
+    if (banners.length < 2) return;
+
+    const deltaX = endX !== undefined ? endX - gesture.startX : gesture.deltaX;
+    const deltaY = endY !== undefined ? endY - gesture.startY : 0;
+    const isHorizontalGesture =
+      gesture.lockedAxis === "x" || Math.abs(deltaX) > Math.abs(deltaY);
+    if (!isHorizontalGesture || Math.abs(deltaX) < 36) return;
 
     suppressClickUntilRef.current = Date.now() + 500;
     setActiveIndex((current) =>
@@ -637,47 +732,50 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
     );
   };
 
-  const banner = banners[activeIndex];
-  const mobileImage = banner?.mobileImageUrl;
-  const categorySlug = banner?.categorySlug;
-  const title = banner?.title
-    ? language === "ta" && banner.tamilTitle
-      ? banner.tamilTitle
-      : banner.title
-    : "";
-  const subheading = banner
-    ? language === "ta" && banner.tamilSubheading
-      ? banner.tamilSubheading
-      : banner.subheading || banner.subtitle
-    : "";
-  const description = banner
-    ? language === "ta" && banner.tamilShortDescription
-      ? banner.tamilShortDescription
-      : banner.shortDescription
-    : "";
-  const textPosition = banner?.textPosition?.toLowerCase();
-  const verticalAlignment = banner?.verticalAlignment?.toLowerCase();
-  const textAlignment = banner?.textAlignment?.toLowerCase();
-  const horizontalAlignment =
-    textPosition === "right" ? "flex-end" : textPosition === "center" ? "center" : "flex-start";
-  const verticalJustification =
-    verticalAlignment === "top"
-      ? "flex-start"
-      : verticalAlignment === "bottom"
-        ? "flex-end"
-        : "center";
-  const alignment =
-    textAlignment === "right" || textAlignment === "center" ? textAlignment : "left";
-  const imageSrc = banner?.desktopImageUrl || banner?.imageUrl || "";
-  const buttonText = banner?.buttonText || "Shop Now";
-  const configuredRedirect = banner?.redirectUrl?.trim();
-  const bannerHref =
-    configuredRedirect === "/products"
-      ? "/shop"
-      : configuredRedirect ||
-        (categorySlug ? `/shop?category=${encodeURIComponent(categorySlug)}` : "/shop");
+  const cancelSwipe = (source?: "touch" | "pointer") => {
+    if (source && swipeGestureRef.current?.source !== source) return;
+    swipeGestureRef.current = null;
+    setIsDragging(false);
+    setDragOffsetX(0);
+  };
 
-  if (!banner) {
+  const handleTouchStart = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) {
+      cancelSwipe("touch");
+      return;
+    }
+    const touch = event.touches[0]!;
+    startSwipe("touch", touch.clientX, touch.clientY);
+  };
+
+  const handleTouchMove = (event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0]!;
+    moveSwipe("touch", touch.clientX, touch.clientY);
+  };
+
+  const handleTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
+    const touch = event.changedTouches[0];
+    finishSwipe("touch", touch?.clientX, touch?.clientY);
+  };
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") return;
+    if (!event.isPrimary || event.button !== 0) return;
+    startSwipe("pointer", event.clientX, event.clientY);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") return;
+    moveSwipe("pointer", event.clientX, event.clientY);
+  };
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") return;
+    finishSwipe("pointer", event.clientX, event.clientY);
+  };
+
+  if (banners.length === 0) {
     if (!loading) return null;
     return (
       <section
@@ -697,133 +795,192 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
   return (
     <section
       aria-label="Promotions"
+      data-testid="home-banner-carousel"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => cancelSwipe("touch")}
       onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => { pointerStartRef.current = null; }}
-      className="relative w-full touch-pan-y overflow-hidden bg-surface-container-lowest shadow-sm"
+      onPointerCancel={() => cancelSwipe("pointer")}
+      className="relative w-full select-none touch-pan-y overflow-hidden bg-surface-container-lowest shadow-sm"
     >
-      <a
-        href={bannerHref}
-        onClick={(event) => {
-          if (Date.now() < suppressClickUntilRef.current) {
-            event.preventDefault();
-            suppressClickUntilRef.current = 0;
-          }
+      <div
+        data-testid="home-banner-track"
+        className={`flex w-full ${isDragging ? "transition-none" : "transition-transform duration-300 ease-out"}`}
+        style={{
+          transform: `translate3d(calc(-${safeActiveIndex * 100}% + ${dragOffsetX}px), 0, 0)`,
         }}
-        aria-label={banner ? `View promotion: ${title}` : "Shop Sriman groceries"}
-        className="relative block aspect-[1.7/1] max-h-[440px] min-h-[180px] w-full overflow-hidden sm:aspect-[3.1/1]"
-        style={{ backgroundColor: banner?.bannerBackgroundColor || "#f4f4f5" }}
       >
-        {banner?.videoUrl ? (
-          <video
-            className="absolute inset-0 h-full w-full object-cover"
-            src={banner.videoUrl}
-            poster={imageSrc}
-            autoPlay
-            muted
-            loop
-            playsInline
-          />
-        ) : (
-          <picture>
-            <source media="(max-width: 640px)" srcSet={mobileImage || imageSrc} />
-            <img
-              src={imageSrc}
-              alt={title || "Sriman Smart Store grocery collection"}
-              className="h-full w-full object-cover"
-              decoding="async"
-              fetchPriority="high"
-            />
-          </picture>
-        )}
-        {banner?.imageOverlayEnabled && (
-          <span
-            aria-hidden="true"
-            className="absolute inset-0"
-            style={{
-              backgroundColor: banner.customOverlayColor || banner.overlayColor || "#000000",
-              opacity: Math.min(100, Math.max(0, banner.overlayOpacity ?? 40)) / 100,
-            }}
-          />
-        )}
-        {banner && (
-          <span
-            className="absolute inset-0 flex p-4 sm:p-10"
-            style={{ alignItems: horizontalAlignment, justifyContent: verticalJustification }}
-          >
-            <span
-              className="flex max-h-full max-w-[92%] flex-col overflow-y-auto sm:max-w-[80%]"
-              style={{
-                maxWidth: banner.contentMaxWidth
-                  ? `${Math.max(160, Math.min(1200, banner.contentMaxWidth))}px`
-                  : undefined,
-                textAlign: alignment,
-                color: banner.headingColor || "#ffffff",
-                backgroundColor: banner.imageOverlayEnabled ? undefined : "rgba(0, 0, 0, 0.48)",
-                padding: banner.imageOverlayEnabled ? undefined : "clamp(12px, 2vw, 24px)",
-                borderRadius: banner.imageOverlayEnabled ? undefined : "16px",
-                textShadow: "0 1px 4px rgba(0, 0, 0, 0.65)",
+        {banners.map((banner, index) => {
+          const mobileImage = banner.mobileImageUrl;
+          const categorySlug = banner.categorySlug;
+          const title = banner.title
+            ? language === "ta" && banner.tamilTitle
+              ? banner.tamilTitle
+              : banner.title
+            : "";
+          const subheading =
+            language === "ta" && banner.tamilSubheading
+              ? banner.tamilSubheading
+              : banner.subheading || banner.subtitle;
+          const description =
+            language === "ta" && banner.tamilShortDescription
+              ? banner.tamilShortDescription
+              : banner.shortDescription;
+          const textPosition = banner.textPosition?.toLowerCase();
+          const verticalAlignment = banner.verticalAlignment?.toLowerCase();
+          const textAlignment = banner.textAlignment?.toLowerCase();
+          const horizontalAlignment =
+            textPosition === "right" ? "flex-end" : textPosition === "center" ? "center" : "flex-start";
+          const verticalJustification =
+            verticalAlignment === "top"
+              ? "flex-start"
+              : verticalAlignment === "bottom"
+                ? "flex-end"
+                : "center";
+          const alignment =
+            textAlignment === "right" || textAlignment === "center" ? textAlignment : "left";
+          const imageSrc = banner.desktopImageUrl || banner.imageUrl || "";
+          const buttonText = banner.buttonText || "Shop Now";
+          const configuredRedirect = banner.redirectUrl?.trim();
+          const bannerHref =
+            configuredRedirect === "/products"
+              ? "/shop"
+              : configuredRedirect ||
+                (categorySlug ? `/shop?category=${encodeURIComponent(categorySlug)}` : "/shop");
+
+          return (
+            <a
+              key={banner.id}
+              href={bannerHref}
+              draggable={false}
+              aria-hidden={index !== safeActiveIndex}
+              tabIndex={index === safeActiveIndex ? 0 : -1}
+              onClick={(event) => {
+                if (Date.now() < suppressClickUntilRef.current) {
+                  event.preventDefault();
+                  suppressClickUntilRef.current = 0;
+                }
               }}
+              aria-label={`View promotion: ${title || index + 1}`}
+              className="relative block aspect-[1.7/1] max-h-[440px] min-h-[180px] w-full shrink-0 overflow-hidden sm:aspect-[3.1/1]"
+              style={{ backgroundColor: banner.bannerBackgroundColor || "#f4f4f5" }}
             >
-              {title && banner.showTitle !== false && (
+              {banner.videoUrl ? (
+                <video
+                  className="absolute inset-0 h-full w-full object-cover"
+                  src={banner.videoUrl}
+                  poster={imageSrc}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                />
+              ) : (
+                <picture>
+                  <source media="(max-width: 640px)" srcSet={mobileImage || imageSrc} />
+                  <img
+                    src={imageSrc}
+                    alt={title || "Sriman Smart Store grocery collection"}
+                    draggable={false}
+                    className="h-full w-full object-cover"
+                    decoding="async"
+                    loading={index === 0 ? "eager" : "lazy"}
+                    fetchPriority={index === 0 ? "high" : "auto"}
+                  />
+                </picture>
+              )}
+              {banner.imageOverlayEnabled && (
                 <span
-                  className="font-extrabold leading-tight tracking-tight drop-shadow"
+                  aria-hidden="true"
+                  className="absolute inset-0"
                   style={{
+                    backgroundColor: banner.customOverlayColor || banner.overlayColor || "#000000",
+                    opacity: Math.min(100, Math.max(0, banner.overlayOpacity ?? 40)) / 100,
+                  }}
+                />
+              )}
+              <span
+                className="absolute inset-0 flex p-4 sm:p-10"
+                style={{ alignItems: horizontalAlignment, justifyContent: verticalJustification }}
+              >
+                <span
+                  className="flex max-h-full max-w-[92%] flex-col overflow-y-auto sm:max-w-[80%]"
+                  style={{
+                    maxWidth: banner.contentMaxWidth
+                      ? `${Math.max(160, Math.min(1200, banner.contentMaxWidth))}px`
+                      : undefined,
+                    textAlign: alignment,
                     color: banner.headingColor || "#ffffff",
-                    fontSize: `clamp(20px, ${Math.min(8, Math.max(2.5, (banner.headingFontSize || 38) / 10))}vw, ${Math.min(96, Math.max(18, banner.headingFontSize || 38))}px)`,
+                    backgroundColor: banner.imageOverlayEnabled ? undefined : "rgba(0, 0, 0, 0.48)",
+                    padding: banner.imageOverlayEnabled ? undefined : "clamp(12px, 2vw, 24px)",
+                    borderRadius: banner.imageOverlayEnabled ? undefined : "16px",
+                    textShadow: "0 1px 4px rgba(0, 0, 0, 0.65)",
                   }}
                 >
-                  {title}
+                  {title && banner.showTitle !== false && (
+                    <span
+                      className="font-extrabold leading-tight tracking-tight drop-shadow"
+                      style={{
+                        color: banner.headingColor || "#ffffff",
+                        fontSize: `clamp(20px, ${Math.min(8, Math.max(2.5, (banner.headingFontSize || 38) / 10))}vw, ${Math.min(96, Math.max(18, banner.headingFontSize || 38))}px)`,
+                      }}
+                    >
+                      {title}
+                    </span>
+                  )}
+                  {subheading && banner.showSubheading !== false && (
+                    <span
+                      className="mt-2 font-medium leading-relaxed drop-shadow"
+                      style={{
+                        color: banner.subheadingColor || "#ffffff",
+                        fontSize: `clamp(13px, ${Math.min(5, Math.max(1.5, (banner.subheadingFontSize || 20) / 10))}vw, ${Math.min(56, Math.max(12, banner.subheadingFontSize || 20))}px)`,
+                      }}
+                    >
+                      {subheading}
+                    </span>
+                  )}
+                  {description && description !== subheading && banner.showDescription !== false && (
+                    <span className="mt-2 text-sm leading-relaxed drop-shadow sm:text-base">
+                      {description}
+                    </span>
+                  )}
+                  {banner.promoDiscount && banner.showPromoDiscount !== false && (
+                    <span className="mt-3 inline-flex w-fit rounded-full bg-primary px-4 py-1.5 text-xs font-bold text-white sm:text-sm">
+                      {banner.promoDiscount}
+                    </span>
+                  )}
+                  {banner.promoCode && banner.showPromoCode && (
+                    <span className="mt-2 text-sm font-bold drop-shadow">Code: {banner.promoCode}</span>
+                  )}
+                  {banner.showButton !== false && (
+                    <span
+                      className="mt-4 inline-flex w-fit items-center rounded-full px-5 py-2.5 text-sm font-bold shadow-md sm:text-base"
+                      style={{
+                        backgroundColor: banner.buttonBackgroundColor || "#ffffff",
+                        color: banner.buttonTextColor || "#005f3f",
+                        alignSelf:
+                          alignment === "center"
+                            ? "center"
+                            : alignment === "right"
+                              ? "flex-end"
+                              : "flex-start",
+                      }}
+                    >
+                      {buttonText}
+                    </span>
+                  )}
                 </span>
-              )}
-              {subheading && banner.showSubheading !== false && (
-                <span
-                  className="mt-2 font-medium leading-relaxed drop-shadow"
-                  style={{
-                    color: banner.subheadingColor || "#ffffff",
-                    fontSize: `clamp(13px, ${Math.min(5, Math.max(1.5, (banner.subheadingFontSize || 20) / 10))}vw, ${Math.min(56, Math.max(12, banner.subheadingFontSize || 20))}px)`,
-                  }}
-                >
-                  {subheading}
-                </span>
-              )}
-              {description && description !== subheading && banner.showDescription !== false && (
-                <span className="mt-2 text-sm leading-relaxed drop-shadow sm:text-base">
-                  {description}
-                </span>
-              )}
-              {banner.promoDiscount && banner.showPromoDiscount !== false && (
-                <span className="mt-3 inline-flex w-fit rounded-full bg-primary px-4 py-1.5 text-xs font-bold text-white sm:text-sm">
-                  {banner.promoDiscount}
-                </span>
-              )}
-              {banner.promoCode && banner.showPromoCode && (
-                <span className="mt-2 text-sm font-bold drop-shadow">Code: {banner.promoCode}</span>
-              )}
-              {banner.showButton !== false && (
-                <span
-                  className="mt-4 inline-flex w-fit items-center rounded-full px-5 py-2.5 text-sm font-bold shadow-md sm:text-base"
-                  style={{
-                    backgroundColor: banner.buttonBackgroundColor || "#ffffff",
-                    color: banner.buttonTextColor || "#005f3f",
-                    alignSelf:
-                      alignment === "center"
-                        ? "center"
-                        : alignment === "right"
-                          ? "flex-end"
-                          : "flex-start",
-                  }}
-                >
-                  {buttonText}
-                </span>
-              )}
-            </span>
-          </span>
-        )}
-      </a>
+              </span>
+            </a>
+          );
+        })}
+      </div>
       {banners.length > 1 && (
         <div
-          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-2"
+          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-2"
           aria-label="Choose promotion"
         >
           {banners.map((item, index) => (
@@ -831,7 +988,7 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
               key={item.id}
               type="button"
               aria-label={`Show promotion ${index + 1}`}
-              aria-current={index === activeIndex}
+              aria-current={index === safeActiveIndex}
               onClick={(event) => {
                 if (Date.now() < suppressClickUntilRef.current) {
                   event.preventDefault();
@@ -840,7 +997,7 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
                 }
                 setActiveIndex(index);
               }}
-              className={`h-2 rounded-full transition-all ${index === activeIndex ? "w-6 bg-primary" : "w-2 bg-white/80"}`}
+              className={`h-2 rounded-full transition-all shadow-xs ${index === safeActiveIndex ? "w-6 bg-primary" : "w-2 bg-white/85"}`}
             />
           ))}
         </div>

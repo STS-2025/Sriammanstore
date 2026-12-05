@@ -7,6 +7,7 @@ import { ProductCard } from "../components/product/ProductCard";
 import { SmartImage } from "../components/ui/SmartImage";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
 import { productService } from "../services/productService";
+import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import type { Product, Category } from "../types";
 import { useLanguage } from "../context/LanguageContext";
 import { useIsKeepAliveHosted } from "../context/KeepAliveRoutesContext";
@@ -328,8 +329,13 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     };
   }, [loading, allProducts.length]);
 
+  const lastCatalogRefreshAtRef = useRef(0);
+  const isCatalogRefreshingRef = useRef(false);
+
   // Load products & categories from active data source
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (forceRefresh = false) => {
+    if (isCatalogRefreshingRef.current) return;
+    isCatalogRefreshingRef.current = true;
     if (!hasLoadedOnceRef.current) {
       setLoading(true);
     }
@@ -339,10 +345,15 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
       productService.setCatalogMode(targetMode);
       const [categoriesData, productsData] = await Promise.all([
         productService.getCategories(),
-        productService.getProducts(),
+        productService.getProducts(forceRefresh ? { forceRefresh: true } : undefined),
       ]);
+      lastCatalogRefreshAtRef.current = Date.now();
       setCategories(categoriesData || []);
-      setAllProducts(productsData || []);
+      setAllProducts(
+        (productsData || []).map(
+          (item) => productService.getCachedProductByIdSnapshot?.(item.id) ?? item,
+        ),
+      );
       hasLoadedOnceRef.current = true;
 
       if (targetMode === "production-readonly") {
@@ -377,13 +388,41 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         );
       }
     } finally {
+      isCatalogRefreshingRef.current = false;
       setLoading(false);
     }
   }, [catalogMode]);
 
   useEffect(() => {
-    void loadCatalog();
-  }, [loadCatalog]);
+    if (!isActive) return;
+    const isStale = Date.now() - lastCatalogRefreshAtRef.current >= 15_000;
+    const shouldForceRefresh = hasLoadedOnceRef.current && isStale;
+    if (lastCatalogRefreshAtRef.current === 0 || isStale) {
+      void loadCatalog(shouldForceRefresh);
+    }
+  }, [isActive, loadCatalog]);
+
+  useEffect(() => {
+    if (!isActive || typeof window === "undefined") return;
+    const refreshIfStale = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastCatalogRefreshAtRef.current >= 15_000) {
+        void loadCatalog(true);
+      }
+    };
+    window.addEventListener("focus", refreshIfStale);
+    document.addEventListener("visibilitychange", refreshIfStale);
+    return () => {
+      window.removeEventListener("focus", refreshIfStale);
+      document.removeEventListener("visibilitychange", refreshIfStale);
+    };
+  }, [isActive, loadCatalog]);
+
+  useEffect(() => {
+    return productService.subscribeCatalogUpdates?.((event) => {
+      setAllProducts((prev) => applyCatalogUpdateToProductList(prev, event));
+    });
+  }, []);
 
   useEffect(() => {
     if (!mobileFiltersOpen) return;

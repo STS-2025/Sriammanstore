@@ -147,3 +147,31 @@ test("supports email/password registration with dob, gender, and referral code w
   assert.equal(mapping.userDocId, "ONCUS0000051");
   assert.equal(mapping.collection, "onlineCustomers");
 });
+
+test("registerCustomer marks phoneVerified true when verified phone_number claim is present on linked email+phone account", async () => {
+  const fake = makeDb({ "meta/onlineCustomerSequence": { current: 51 } });
+  const linkedRequest = {
+    auth: {
+      uid: "linked-auth-uid-102",
+      token: {
+        email: "linked@sriamman.store",
+        phone_number: "+919876509999",
+        firebase: { sign_in_provider: "password" },
+      },
+    },
+    data: {
+      fullName: "Meena Sundar",
+      number: "9876509999",
+      countryCode: "+91",
+    },
+  };
+
+  const result = await handlerFor(fake)(linkedRequest);
+  assert.equal(result.customerId, "ONCUS0000052");
+
+  const createdProfile = fake.docs.get("onlineCustomers/ONCUS0000052");
+  assert.equal(createdProfile.email, "linked@sriamman.store");
+  assert.equal(createdProfile.phone, "+919876509999");
+  assert.equal(createdProfile.phoneVerified, true);
+  assert.equal(fake.docs.has("customerPhoneIndex/+919876509999"), true);
+});

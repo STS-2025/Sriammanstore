@@ -113,12 +113,20 @@ export function slugifyCategoryName(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+const CATEGORY_DOCS_CACHE_TTL_MS = 5 * 60_000;
+const cachedCategoryDocsByProject = new Map<
+  string,
+  { docs: ProductionCategoryDoc[]; fetchedAt: number }
+>();
+const pendingCategoryDocsByProject = new Map<string, Promise<ProductionCategoryDoc[]>>();
+
 /**
  * Fetches all raw category documents from the production Firestore `categories` collection.
+ * Cached for 5 minutes and deduplicated in-flight so per-product stock checks stay single-hop.
  * Strictly opt-in: throws if options.optIn is not enabled.
  */
 export async function fetchProductionCategoryDocs(
-  options?: ProductionPreviewOptions
+  options?: ProductionPreviewOptions & { forceRefresh?: boolean }
 ): Promise<ProductionCategoryDoc[]> {
   if (!isProductionPreviewOptedIn(options)) {
     throw new Error(
@@ -127,33 +135,59 @@ export async function fetchProductionCategoryDocs(
     );
   }
 
-  const { db } = getIsolatedProductionFirestore(options?.config);
-  const catColRef = collection(db, "categories");
-  const snap = await getDocs(catColRef);
+  const { db, config } = getIsolatedProductionFirestore(options?.config);
+  const projectKey = config.projectId;
+  const forceRefresh = options?.forceRefresh ?? false;
 
-  const docs: ProductionCategoryDoc[] = [];
-  snap.forEach((docSnap) => {
-    const data = docSnap.data() as Record<string, unknown>;
-    docs.push({
-      id: docSnap.id,
-      name: toCleanString(data["name"]) || docSnap.id,
-      tamilName: toCleanString(data["tamilName"]),
-      slug: toCleanString(data["slug"]),
-      subcategories: Array.isArray(data["subcategories"])
-        ? data["subcategories"].filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        : [],
-      bannerUrl: toCleanString(data["bannerUrl"]),
-      description: toCleanString(data["description"]),
-      isActive: data["isActive"] !== false,
-      displayOrder: typeof data["displayOrder"] === "number" ? data["displayOrder"] : 1,
-      showOnHomepage: data["showOnHomepage"] === true,
-      itemCount: typeof data["itemCount"] === "number" ? data["itemCount"] : 0,
-      createdAt: toCleanString(data["createdAt"]),
-      updatedAt: toCleanString(data["updatedAt"]),
+  if (!forceRefresh) {
+    const cached = cachedCategoryDocsByProject.get(projectKey);
+    if (cached && Date.now() - cached.fetchedAt < CATEGORY_DOCS_CACHE_TTL_MS) {
+      return cached.docs;
+    }
+    const pending = pendingCategoryDocsByProject.get(projectKey);
+    if (pending) {
+      return pending;
+    }
+  }
+
+  const request = (async () => {
+    const catColRef = collection(db, "categories");
+    const snap = await getDocs(catColRef);
+
+    const docs: ProductionCategoryDoc[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      docs.push({
+        id: docSnap.id,
+        name: toCleanString(data["name"]) || docSnap.id,
+        tamilName: toCleanString(data["tamilName"]),
+        slug: toCleanString(data["slug"]),
+        subcategories: Array.isArray(data["subcategories"])
+          ? data["subcategories"].filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [],
+        bannerUrl: toCleanString(data["bannerUrl"]),
+        description: toCleanString(data["description"]),
+        isActive: data["isActive"] !== false,
+        displayOrder: typeof data["displayOrder"] === "number" ? data["displayOrder"] : 1,
+        showOnHomepage: data["showOnHomepage"] === true,
+        itemCount: typeof data["itemCount"] === "number" ? data["itemCount"] : 0,
+        createdAt: toCleanString(data["createdAt"]),
+        updatedAt: toCleanString(data["updatedAt"]),
+      });
     });
-  });
 
-  return docs;
+    cachedCategoryDocsByProject.set(projectKey, { docs, fetchedAt: Date.now() });
+    return docs;
+  })();
+
+  pendingCategoryDocsByProject.set(projectKey, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingCategoryDocsByProject.get(projectKey) === request) {
+      pendingCategoryDocsByProject.delete(projectKey);
+    }
+  }
 }
 
 /**

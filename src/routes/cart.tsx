@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
@@ -15,12 +15,13 @@ import { useAuth } from "../context/AuthContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useLanguage } from "../context/LanguageContext";
 import { productService } from "../services/productService";
+import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import { addressService } from "../services/addressService";
 import { authManager } from "../services/authAdapter";
 import { settingsService, DEFAULT_DELIVERY_SETTINGS, type StoreDeliverySettings } from "../services/settingsService";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
+import { AddressAutocompleteInput } from "../components/location/AddressAutocompleteInput";
 import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
-import { findDeliveryLocation, getDeliveryAreaSuggestions } from "../lib/deliveryLocations";
 import {
   reverseGeocodeCoordinates,
   type ResolvedPostalAddress,
@@ -69,6 +70,7 @@ export function CartPage() {
     clearCart,
     addToCart,
     refreshCart,
+    revalidateCartItems,
   } = useCart();
   const {
     user,
@@ -147,25 +149,28 @@ export function CartPage() {
   }, [user?.id, user?.legacySassId, authLoading, isResolvingIdentity]);
 
   useEffect(() => {
-    if (pinnedAddress && (!selectedAddressId || selectedAddressId === pinnedAddress.id)) return;
-    if (addresses.length === 0) return;
-    if (!selectedAddressId || !addresses.some((addr) => addr.id === selectedAddressId)) {
-      const fallback = addresses.find((addr) => addr.isDefault) || addresses[0];
-      if (fallback) setSelectedAddressId?.(fallback.id);
+    if (!selectedAddressId) return;
+    if (pinnedAddress && selectedAddressId === pinnedAddress.id) return;
+    if (!user?.id || isAddressesLoading || addressesLoadedForUser !== user.id) return;
+    if (!addresses.some((addr) => addr.id === selectedAddressId)) {
+      setSelectedAddressId?.("");
     }
-  }, [addresses, pinnedAddress, selectedAddressId, setSelectedAddressId]);
+  }, [
+    addresses,
+    addressesLoadedForUser,
+    isAddressesLoading,
+    pinnedAddress,
+    selectedAddressId,
+    setSelectedAddressId,
+    user?.id,
+  ]);
 
   const selectedAddress = useMemo(() => {
-    if (pinnedAddress && (selectedAddressId === pinnedAddress.id || addresses.length === 0)) {
+    if (!selectedAddressId) return null;
+    if (pinnedAddress && selectedAddressId === pinnedAddress.id) {
       return pinnedAddress;
     }
-    if (addresses.length === 0) return null;
-    return (
-      addresses.find((addr) => addr.id === selectedAddressId) ||
-      addresses.find((addr) => addr.isDefault) ||
-      addresses[0] ||
-      null
-    );
+    return addresses.find((addr) => addr.id === selectedAddressId) || null;
   }, [addresses, pinnedAddress, selectedAddressId]);
 
   const addressServiceability = useMemo(() => {
@@ -280,10 +285,27 @@ export function CartPage() {
 
   const handleNewStreetChange = (value: string) => {
     setNewStreet(value);
-    const location = findDeliveryLocation(value, deliveryConfig.deliveryZones);
-    if (location) {
-      setNewCity(location.city);
-      setNewPincode(location.pincode);
+  };
+
+  const applyNewAddressAutocomplete = (
+    resolved: ResolvedPostalAddress & { lat?: number; lng?: number },
+    mode: "street" | "city",
+  ) => {
+    if (mode === "street" && resolved.street) {
+      setNewStreet(resolved.street);
+    }
+    if (resolved.city) {
+      setNewCity(resolved.city);
+    }
+    if (resolved.pincode) {
+      setNewPincode(resolved.pincode);
+    }
+    if (resolved.landmark && !newLandmark.trim()) {
+      setNewLandmark(resolved.landmark);
+    }
+    if (typeof resolved.lat === "number" && typeof resolved.lng === "number") {
+      setNewLat(resolved.lat);
+      setNewLng(resolved.lng);
     }
   };
 
@@ -463,14 +485,24 @@ export function CartPage() {
     }
   }, [deliverySlots, selectedSlotId, setSelectedSlotId]);
 
+  const hasRevalidatedCartOnMountRef = useRef(false);
+
+  useEffect(() => {
+    if (isLoading || hasRevalidatedCartOnMountRef.current || items.length === 0) return;
+    hasRevalidatedCartOnMountRef.current = true;
+    void revalidateCartItems?.().catch(() => undefined);
+  }, [isLoading, items.length, revalidateCartItems]);
+
   // Load quick-add staples
   useEffect(() => {
     async function loadQuickAddStaples() {
       try {
         const prods = await productService.getProducts();
-        // Pick 2 staples for quick add (e.g. turmeric or staples)
+        // Pick 2 active in-stock staples for quick add
         const staples = prods.filter(
           (p) =>
+            p.isActive !== false &&
+            (p.options[0]?.stock ?? 0) > 0 &&
             !items.some((i) => i.productId === p.id) &&
             (p.categorySlug === "staples-grains" || p.categorySlug === "organic-spices")
         );
@@ -481,6 +513,16 @@ export function CartPage() {
     }
     loadQuickAddStaples();
   }, [items]);
+
+  useEffect(() => {
+    return productService.subscribeCatalogUpdates?.((event) => {
+      setQuickAddProducts((prev) =>
+        applyCatalogUpdateToProductList(prev, event).filter(
+          (p) => p.isActive !== false && (p.options[0]?.stock ?? 0) > 0,
+        ),
+      );
+    });
+  }, []);
 
   const handleSaveToWishlist = async (item: (typeof items)[0]): Promise<boolean> => {
     try {
@@ -961,7 +1003,14 @@ export function CartPage() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => addToCart(p, 0, 1)}
+                              onClick={async () => {
+                                try {
+                                  await addToCart(p, 0, 1);
+                                  toast.success(`Added ${p.name} to cart`);
+                                } catch (err: any) {
+                                  toast.error(err?.message || "Failed to add to cart");
+                                }
+                              }}
                               className="px-3 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 shadow-sm bg-primary text-white hover:bg-primary-container cursor-pointer"
                             >
                               + Move to Cart
@@ -1147,7 +1196,7 @@ export function CartPage() {
                         </div>
                       ) : (
                         <>
-                          {selectedAddress && (
+                          {selectedAddress ? (
                             <div
                               data-testid="delivery-address-cart-banner"
                               className="rounded-2xl border border-primary/25 bg-primary/5 p-3.5 text-xs"
@@ -1192,6 +1241,19 @@ export function CartPage() {
                                   {expressEligibility.reason}
                                 </p>
                               )}
+                            </div>
+                          ) : (
+                            <div
+                              data-testid="select-address-cart-prompt"
+                              className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs flex items-center gap-2 text-on-surface"
+                            >
+                              <span className="material-symbols-outlined text-amber-700 text-[18px]">touch_app</span>
+                              <div>
+                                <p className="font-bold">Select a delivery address</p>
+                                <p className="text-[11px] text-on-surface-variant">
+                                  Choose one of your saved addresses below or pin a location to continue.
+                                </p>
+                              </div>
                             </div>
                           )}
 
@@ -1256,7 +1318,7 @@ export function CartPage() {
                                       <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                         {addr.isDefault && (
                                           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-black text-primary">
-                                            Selected Default
+                                            Saved Default
                                           </span>
                                         )}
                                         <span
@@ -1679,20 +1741,21 @@ export function CartPage() {
                     <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
                       Street & Area *
                     </label>
-                    <input
-                      type="text"
+                    <AddressAutocompleteInput
+                      mode="street"
                       required
+                      ariaLabel="Street & Area"
                       value={newStreet}
-                      onChange={(e) => handleNewStreetChange(e.target.value)}
-                      list="cart-delivery-areas"
+                      onChange={handleNewStreetChange}
+                      onSelectResolved={(resolved) => applyNewAddressAutocomplete(resolved, "street")}
+                      biasCoordinates={
+                        newLat !== 0 || newLng !== 0
+                          ? { lat: newLat, lng: newLng }
+                          : deliveryConfig.storeCoordinates
+                      }
                       placeholder="Type or choose a nearby area"
                       className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
                     />
-                    <datalist id="cart-delivery-areas">
-                      {getDeliveryAreaSuggestions(deliveryConfig.deliveryZones).map((area) => (
-                        <option key={area} value={area} />
-                      ))}
-                    </datalist>
                   </div>
 
                   <div>
@@ -1713,10 +1776,17 @@ export function CartPage() {
                       <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
                         City
                       </label>
-                      <input
-                        type="text"
+                      <AddressAutocompleteInput
+                        mode="city"
+                        ariaLabel="City"
                         value={newCity}
-                        onChange={(e) => setNewCity(e.target.value)}
+                        onChange={setNewCity}
+                        onSelectResolved={(resolved) => applyNewAddressAutocomplete(resolved, "city")}
+                        biasCoordinates={
+                          newLat !== 0 || newLng !== 0
+                            ? { lat: newLat, lng: newLng }
+                            : deliveryConfig.storeCoordinates
+                        }
                         placeholder={deliveryConfig.serviceAreaDistrict}
                         className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
                       />

@@ -17,6 +17,7 @@ const authMock = vi.hoisted(() => ({
   auth: { currentUser: null as unknown },
   deliveryAuth: { currentUser: null as unknown, name: "delivery-otp-auth" },
   linkWithPhoneNumber: vi.fn(),
+  linkWithCredential: vi.fn(),
   updatePhoneNumber: vi.fn(),
   signInWithPhoneNumber: vi.fn(),
   signOut: vi.fn(async () => undefined),
@@ -44,13 +45,20 @@ vi.mock("firebase/auth", async (importOriginal) => {
       return { phoneNumber: authMock.pendingPhone, code };
     }
   }
+  class MockEmailAuthProvider {
+    static credential(email: string, password: string) {
+      return { providerId: "password", email, password };
+    }
+  }
   return {
     ...actual,
     getAuth: () => authMock.deliveryAuth,
     initializeAuth: vi.fn(() => authMock.deliveryAuth),
     inMemoryPersistence: { type: "NONE" },
+    EmailAuthProvider: MockEmailAuthProvider,
     PhoneAuthProvider: MockPhoneAuthProvider,
     linkWithPhoneNumber: authMock.linkWithPhoneNumber,
+    linkWithCredential: authMock.linkWithCredential,
     updatePhoneNumber: authMock.updatePhoneNumber,
     signInWithPhoneNumber: authMock.signInWithPhoneNumber,
     signOut: authMock.signOut,
@@ -74,6 +82,7 @@ describe("authenticated phone number replacement", () => {
     authMock.auth.currentUser = authMock.user;
     authMock.pendingPhone = "";
     authMock.linkWithPhoneNumber.mockReset();
+    authMock.linkWithCredential.mockReset();
     authMock.updatePhoneNumber.mockReset();
     authMock.signInWithPhoneNumber.mockReset();
     authMock.signOut.mockClear();
@@ -226,5 +235,71 @@ describe("authenticated phone number replacement", () => {
     // Ordering user's primary Firebase Auth account remains untouched
     expect(authMock.auth.currentUser).toBe(authMock.user);
     expect(authMock.user.phoneNumber).toBe("+919811122233");
+  });
+
+  it("verifies signup mobile via OTP, rejects already-linked phone numbers, and connects Email+Password on Create Account", async () => {
+    authManager.setMode("production");
+    useMockProductionAuth();
+    vi.spyOn(phoneVerificationService, "initInvisibleRecaptcha").mockResolvedValue({} as never);
+    vi.spyOn(phoneVerificationService, "getActiveVerifier").mockReturnValue({} as never);
+
+    // 1. Existing phone already linked to email should be rejected cleanly
+    authMock.signInWithPhoneNumber.mockResolvedValueOnce({
+      confirm: vi.fn(async () => ({
+        user: {
+          uid: "existing-uid-1",
+          phoneNumber: "+919876500001",
+          providerData: [{ providerId: "phone" }, { providerId: "password" }],
+        },
+      })),
+    });
+    const existingPending = await phoneVerificationService.sendSignupPhoneOtp(
+      "+919876500001",
+      document.createElement("div"),
+    );
+    await expect(
+      phoneVerificationService.confirmSignupPhoneOtp(existingPending, "123456"),
+    ).rejects.toThrow(/already linked to an existing account/i);
+    expect(authMock.signOut).toHaveBeenCalled();
+
+    // 2. Fresh mobile number passes OTP, then connects Email+Password on Create Account
+    const freshUser = {
+      uid: "new-signup-uid-2",
+      phoneNumber: "+919876500002",
+      providerData: [{ providerId: "phone" }],
+    };
+    authMock.signInWithPhoneNumber.mockResolvedValueOnce({
+      confirm: vi.fn(async () => ({ user: freshUser })),
+    });
+    const loginSpy = vi.spyOn(authManager, "loginWithEmail").mockResolvedValue({
+      uid: "new-signup-uid-2",
+      email: "newuser@example.com",
+      emailVerified: false,
+      phoneNumber: "+919876500002",
+      providerId: "firebase-email",
+    });
+
+    const pending = await phoneVerificationService.sendSignupPhoneOtp(
+      "+919876500002",
+      document.createElement("div"),
+    );
+    const verifiedSession = await phoneVerificationService.confirmSignupPhoneOtp(pending, "654321");
+    expect(verifiedSession.phoneE164).toBe("+919876500002");
+
+    const linked = await phoneVerificationService.completeSignupWithVerifiedPhoneAndEmail(
+      verifiedSession,
+      "NewUser@Example.com",
+      "secretPass123",
+    );
+    expect(authMock.linkWithCredential).toHaveBeenCalledWith(
+      freshUser,
+      expect.objectContaining({ email: "newuser@example.com", password: "secretPass123" }),
+    );
+    expect(loginSpy).toHaveBeenCalledWith("newuser@example.com", "secretPass123");
+    expect(linked).toEqual({
+      uid: "new-signup-uid-2",
+      email: "newuser@example.com",
+      phoneNumber: "+919876500002",
+    });
   });
 });

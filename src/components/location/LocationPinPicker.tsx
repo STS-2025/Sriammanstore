@@ -362,7 +362,7 @@ export function LocationPinPicker({
       />
       <p className="text-[10px] text-on-surface-variant">
         {mapProvider === "google"
-          ? "Google Maps · Click a place to see its name and details."
+          ? ""
         : mapProvider === "osm"
             ? "OpenStreetMap · Add VITE_GOOGLE_MAPS_API_KEY to enable Google Maps."
             : mapProvider === "osm-fallback"
@@ -374,7 +374,7 @@ export function LocationPinPicker({
           Pin: {position.lat.toFixed(6)}, {position.lng.toFixed(6)}
         </p>
       ) : (
-        <p className="text-[10px] text-on-surface-variant">
+        <p className="text-[10px] text-on-surface-variant hidden text-[500px]">
           Choose a point on the map to save exact coordinates.
         </p>
       )}

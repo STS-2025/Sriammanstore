@@ -47,6 +47,31 @@ export interface ProductFilterParams {
   packSizes?: string[] | undefined;
   methods?: string[] | undefined;
   sort?: ("price_asc" | "price_desc" | "rating" | "popular" | "discount") | undefined;
+  forceRefresh?: boolean | undefined;
+}
+
+export type CatalogUpdateEvent =
+  | { type: "catalog-refreshed"; products: Product[] }
+  | { type: "product-updated"; product: Product }
+  | { type: "product-removed"; productId: string };
+
+export type CatalogUpdateListener = (event: CatalogUpdateEvent) => void;
+
+export function applyCatalogUpdateToProductList(
+  currentProducts: Product[],
+  event: CatalogUpdateEvent,
+): Product[] {
+  if (event.type === "catalog-refreshed") {
+    return event.products;
+  }
+  if (event.type === "product-updated") {
+    const exists = currentProducts.some((item) => item.id === event.product.id);
+    if (!exists) return currentProducts;
+    return currentProducts.map((item) =>
+      item.id === event.product.id ? event.product : item,
+    );
+  }
+  return currentProducts.filter((item) => item.id !== event.productId);
 }
 
 /**
@@ -66,7 +91,8 @@ export function resolveDefaultCatalogMode(): CatalogDataSourceMode {
  * - "production-preview": reads strictly allowlisted documents from production Firestore.
  * - "production-readonly": reads the full production catalogue using verified Firestore query patterns.
  */
-const CATALOG_CACHE_TTL_MS = 5 * 60_000;
+const CATALOG_CACHE_TTL_MS = 30_000;
+const STALE_SNAPSHOT_FALLBACK_MAX_MS = 10 * 60_000;
 
 function isFreshCacheTimestamp(timestamp: number, ttlMs = CATALOG_CACHE_TTL_MS): boolean {
   return timestamp > 0 && Date.now() - timestamp < ttlMs;
@@ -81,7 +107,13 @@ export class CatalogDataSource {
   private pendingCategoriesPromise: Promise<Category[]> | null = null;
   private cachedProductionCatalogueResult: ProductionCatalogueResult | null = null;
   private cachedProductionCataloguePromise: Promise<ProductionCatalogueResult> | null = null;
-  private cachedProductsById = new Map<string, { product: Product | null; fetchedAt: number }>();
+  private cachedProductsById = new Map<
+    string,
+    { product: Product | null; fetchedAt: number; seq: number }
+  >();
+  private inFlightProductRefreshes = new Map<string, Promise<Product | null>>();
+  private mutationSeq = 0;
+  private catalogListeners = new Set<CatalogUpdateListener>();
 
   constructor(initialMode?: CatalogDataSourceMode) {
     this.mode = initialMode ?? resolveDefaultCatalogMode();
@@ -117,6 +149,7 @@ export class CatalogDataSource {
     this.cachedProductionCatalogueResult = null;
     this.cachedProductionCataloguePromise = null;
     this.cachedProductsById.clear();
+    this.inFlightProductRefreshes.clear();
   }
 
   public clearCategoryCache(): void {
@@ -156,15 +189,83 @@ export class CatalogDataSource {
     };
   }
 
+  public subscribeCatalogUpdates(listener: CatalogUpdateListener): () => void {
+    this.catalogListeners.add(listener);
+    return () => {
+      this.catalogListeners.delete(listener);
+    };
+  }
+
+  private emitCatalogUpdate(event: CatalogUpdateEvent): void {
+    for (const listener of this.catalogListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.warn("[CatalogDataSource] Catalog subscriber failed:", err);
+      }
+    }
+  }
+
+  private upsertProductIntoCache(product: Product): void {
+    const now = Date.now();
+    const seq = ++this.mutationSeq;
+    this.cachedProductsById.set(product.id, { product, fetchedAt: now, seq });
+
+    if (this.cachedProducts) {
+      const idx = this.cachedProducts.findIndex((item) => item.id === product.id);
+      this.cachedProducts =
+        idx >= 0
+          ? this.cachedProducts.map((item, i) => (i === idx ? product : item))
+          : [product, ...this.cachedProducts];
+    }
+
+    if (this.cachedProductionCatalogueResult) {
+      const existing = this.cachedProductionCatalogueResult.products;
+      const idx = existing.findIndex((item) => item.id === product.id);
+      this.cachedProductionCatalogueResult = {
+        ...this.cachedProductionCatalogueResult,
+        products:
+          idx >= 0
+            ? existing.map((item, i) => (i === idx ? product : item))
+            : [product, ...existing],
+      };
+    }
+
+    this.emitCatalogUpdate({ type: "product-updated", product });
+  }
+
+  private removeProductFromCache(productId: string): void {
+    const seq = ++this.mutationSeq;
+    this.cachedProductsById.set(productId, { product: null, fetchedAt: Date.now(), seq });
+    if (this.cachedProducts) {
+      this.cachedProducts = this.cachedProducts.filter((item) => item.id !== productId);
+    }
+    if (this.cachedProductionCatalogueResult) {
+      this.cachedProductionCatalogueResult = {
+        ...this.cachedProductionCatalogueResult,
+        products: this.cachedProductionCatalogueResult.products.filter(
+          (item) => item.id !== productId,
+        ),
+      };
+    }
+    this.emitCatalogUpdate({ type: "product-removed", productId });
+  }
+
   public getCachedProductsSnapshot(params?: ProductFilterParams): Product[] | null {
-    if (!this.cachedProducts || !isFreshCacheTimestamp(this.cachedProductsAt)) {
+    if (
+      !this.cachedProducts ||
+      !isFreshCacheTimestamp(this.cachedProductsAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
+    ) {
       return null;
     }
     return filterAndSortProducts(this.cachedProducts, this.buildFilterState(params));
   }
 
   public getCachedCategoriesSnapshot(): Category[] | null {
-    if (!this.cachedCategories || !isFreshCacheTimestamp(this.cachedCategoriesAt)) {
+    if (
+      !this.cachedCategories ||
+      !isFreshCacheTimestamp(this.cachedCategoriesAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
+    ) {
       return null;
     }
     return this.cachedCategories;
@@ -173,7 +274,7 @@ export class CatalogDataSource {
   public getCachedProductionCatalogueResultSnapshot(): ProductionCatalogueResult | null {
     if (
       !this.cachedProductionCatalogueResult ||
-      !isFreshCacheTimestamp(this.cachedProductsAt)
+      !isFreshCacheTimestamp(this.cachedProductsAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
     ) {
       return null;
     }
@@ -181,15 +282,21 @@ export class CatalogDataSource {
   }
 
   public getCachedProductByIdSnapshot(id: string): Product | null {
-    if (this.cachedProducts && isFreshCacheTimestamp(this.cachedProductsAt)) {
+    const cachedEntry = this.cachedProductsById.get(id);
+    if (
+      cachedEntry &&
+      isFreshCacheTimestamp(cachedEntry.fetchedAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
+    ) {
+      return cachedEntry.product;
+    }
+    if (
+      this.cachedProducts &&
+      isFreshCacheTimestamp(this.cachedProductsAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
+    ) {
       const fromCatalog = this.cachedProducts.find((item) => item.id === id);
       if (fromCatalog) {
         return fromCatalog;
       }
-    }
-    const cachedEntry = this.cachedProductsById.get(id);
-    if (cachedEntry && isFreshCacheTimestamp(cachedEntry.fetchedAt)) {
-      return cachedEntry.product;
     }
     return null;
   }
@@ -209,9 +316,29 @@ export class CatalogDataSource {
    * Retrieves products based on the active catalogue mode and applies
    * the common filtering and sorting engine.
    */
+  private mergeNewerProductOverrides(items: Product[], fetchStartSeq: number): Product[] {
+    if (this.cachedProductsById.size === 0) return items;
+    let changed = false;
+    const merged: Product[] = [];
+    for (const item of items) {
+      const entry = this.cachedProductsById.get(item.id);
+      if (entry && entry.seq > fetchStartSeq) {
+        changed = true;
+        if (entry.product) {
+          merged.push(entry.product);
+        }
+      } else {
+        merged.push(item);
+      }
+    }
+    return changed ? merged : items;
+  }
+
   public async getProducts(
     params?: ProductFilterParams & { fullCatalogue?: boolean },
   ): Promise<Product[]> {
+    const forceRefresh = params?.forceRefresh ?? false;
+    const fetchStartSeq = ++this.mutationSeq;
     let items: Product[] = [];
 
     if (
@@ -219,18 +346,42 @@ export class CatalogDataSource {
       (this.mode === "production-preview" && params?.fullCatalogue)
     ) {
       // Full production catalogue read-only query
-      const result = await this.loadProductionCatalogue();
+      const result = await this.loadProductionCatalogue(forceRefresh);
       items = result.products;
     } else if (this.mode === "production-preview") {
       // Strictly read from allowlisted production product documents
       const previews = await fetchAllProductionProductPreviews({ optIn: true });
-      items = previews.map((p) => p.product);
+      items = this.mergeNewerProductOverrides(
+        previews.map((p) => p.product),
+        fetchStartSeq,
+      );
+      const now = Date.now();
+      this.cachedProducts = items;
+      this.cachedProductsAt = now;
+      for (const prod of items) {
+        const existingEntry = this.cachedProductsById.get(prod.id);
+        if (!existingEntry || existingEntry.seq <= fetchStartSeq) {
+          this.cachedProductsById.set(prod.id, { product: prod, fetchedAt: now, seq: ++this.mutationSeq });
+        }
+      }
+      this.emitCatalogUpdate({ type: "catalog-refreshed", products: items });
     } else {
       // Test-only local catalogue. Normal runtime defaults to production-readonly above.
       const rawItems = await apiClient.get<unknown[]>("/products");
-      items = normalizeLegacyProductList(rawItems);
+      items = this.mergeNewerProductOverrides(
+        normalizeLegacyProductList(rawItems),
+        fetchStartSeq,
+      );
+      const now = Date.now();
       this.cachedProducts = items;
-      this.cachedProductsAt = Date.now();
+      this.cachedProductsAt = now;
+      for (const prod of items) {
+        const existingEntry = this.cachedProductsById.get(prod.id);
+        if (!existingEntry || existingEntry.seq <= fetchStartSeq) {
+          this.cachedProductsById.set(prod.id, { product: prod, fetchedAt: now, seq: ++this.mutationSeq });
+        }
+      }
+      this.emitCatalogUpdate({ type: "catalog-refreshed", products: items });
     }
 
     return filterAndSortProducts(items, this.buildFilterState(params));
@@ -239,14 +390,41 @@ export class CatalogDataSource {
   /**
    * Retrieves a single product by identifier.
    */
-  public async getProductById(id: string): Promise<Product | null> {
-    const cachedHit = this.getCachedProductByIdSnapshot(id);
-    if (cachedHit) {
-      return cachedHit;
+  public async getProductById(
+    id: string,
+    options?: { forceRefresh?: boolean },
+  ): Promise<Product | null> {
+    const forceRefresh = options?.forceRefresh ?? false;
+    if (!forceRefresh) {
+      const cachedHit = this.getCachedProductByIdSnapshot(id);
+      if (cachedHit) {
+        return cachedHit;
+      }
     }
 
+    const inFlight = this.inFlightProductRefreshes.get(id);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const lookupPromise = this.fetchProductByIdUncached(id, forceRefresh);
+    this.inFlightProductRefreshes.set(id, lookupPromise);
+    try {
+      return await lookupPromise;
+    } finally {
+      if (this.inFlightProductRefreshes.get(id) === lookupPromise) {
+        this.inFlightProductRefreshes.delete(id);
+      }
+    }
+  }
+
+  private async fetchProductByIdUncached(
+    id: string,
+    forceRefresh: boolean,
+  ): Promise<Product | null> {
+
     if (this.mode === "production-readonly") {
-      if (this.cachedProductionCataloguePromise) {
+      if (!forceRefresh && this.cachedProductionCataloguePromise) {
         const result = await this.loadProductionCatalogue();
         const fromCatalog = result.products.find((item) => item.id === id);
         if (fromCatalog) {
@@ -255,10 +433,15 @@ export class CatalogDataSource {
       }
       try {
         const product = await fetchProductionProductById(id, { optIn: true });
-        this.cachedProductsById.set(id, { product, fetchedAt: Date.now() });
+        if (product) {
+          this.upsertProductIntoCache(product);
+        } else {
+          this.removeProductFromCache(id);
+        }
         return product;
       } catch (err: any) {
         if (err.message?.includes("404") || err.message?.includes("not found")) {
+          this.removeProductFromCache(id);
           return null;
         }
         throw err;
@@ -275,9 +458,13 @@ export class CatalogDataSource {
         const preview = await fetchProductionProductPreview(id, {
           optIn: true,
         });
+        if (preview.product) {
+          this.upsertProductIntoCache(preview.product);
+        }
         return preview.product;
       } catch (err: any) {
         if (err.message?.includes("404") || err.message?.includes("not found")) {
+          this.removeProductFromCache(id);
           return null;
         }
         throw err;
@@ -287,9 +474,16 @@ export class CatalogDataSource {
     // Local mode: fetch from apiClient (Firestore Emulator / JSON Server)
     try {
       const rawProduct = await apiClient.get<unknown>(`/products/${id}`);
-      return normalizeLegacyProduct(rawProduct, { docId: id });
+      const normalized = normalizeLegacyProduct(rawProduct, { docId: id });
+      if (normalized) {
+        this.upsertProductIntoCache(normalized);
+      } else {
+        this.removeProductFromCache(id);
+      }
+      return normalized;
     } catch (err: any) {
       if (err.message?.includes("404") || err.status === 404) {
+        this.removeProductFromCache(id);
         return null;
       }
       throw err;
@@ -329,26 +523,42 @@ export class CatalogDataSource {
     return this.loadProductionCatalogue();
   }
 
-  private loadProductionCatalogue(): Promise<ProductionCatalogueResult> {
-    if (this.cachedProductionCatalogueResult && isFreshCacheTimestamp(this.cachedProductsAt)) {
+  private loadProductionCatalogue(forceRefresh = false): Promise<ProductionCatalogueResult> {
+    if (
+      !forceRefresh &&
+      this.cachedProductionCatalogueResult &&
+      isFreshCacheTimestamp(this.cachedProductsAt)
+    ) {
       return Promise.resolve(this.cachedProductionCatalogueResult);
     }
     if (!this.cachedProductionCataloguePromise) {
+      const fetchStartSeq = ++this.mutationSeq;
       this.cachedProductionCataloguePromise = fetchFullProductionCatalogue({ optIn: true })
         .then((result) => {
           const now = Date.now();
-          this.cachedProductionCatalogueResult = result;
-          this.cachedProducts = result.products;
+          const mergedProducts = this.mergeNewerProductOverrides(result.products, fetchStartSeq);
+          const finalResult =
+            mergedProducts === result.products
+              ? result
+              : { ...result, products: mergedProducts };
+          this.cachedProductionCatalogueResult = finalResult;
+          this.cachedProducts = mergedProducts;
           this.cachedProductsAt = now;
-          if (result.categoryResult?.categories && result.categoryResult.categories.length > 0) {
-            this.cachedCategories = result.categoryResult.categories;
+          for (const prod of mergedProducts) {
+            const existingEntry = this.cachedProductsById.get(prod.id);
+            if (!existingEntry || existingEntry.seq <= fetchStartSeq) {
+              this.cachedProductsById.set(prod.id, { product: prod, fetchedAt: now, seq: ++this.mutationSeq });
+            }
+          }
+          if (finalResult.categoryResult?.categories && finalResult.categoryResult.categories.length > 0) {
+            this.cachedCategories = finalResult.categoryResult.categories;
             this.cachedCategoriesAt = now;
           }
-          return result;
+          this.emitCatalogUpdate({ type: "catalog-refreshed", products: mergedProducts });
+          return finalResult;
         })
-        .catch((error) => {
+        .finally(() => {
           this.cachedProductionCataloguePromise = null;
-          throw error;
         });
     }
     return this.cachedProductionCataloguePromise;

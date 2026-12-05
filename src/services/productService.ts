@@ -4,6 +4,7 @@ import {
   catalogDataSource,
   type CatalogDataSourceMode,
   type CatalogDataSourceStatus,
+  type CatalogUpdateListener,
   type ProductFilterParams,
 } from "./catalogDataSource";
 import {
@@ -37,8 +38,15 @@ export const productService = {
   /**
    * Retrieves a single product by identifier.
    */
-  async getProductById(id: string): Promise<Product | null> {
-    return catalogDataSource.getProductById(id);
+  async getProductById(
+    id: string,
+    options?: { forceRefresh?: boolean },
+  ): Promise<Product | null> {
+    return catalogDataSource.getProductById(id, options);
+  },
+
+  subscribeCatalogUpdates(listener: CatalogUpdateListener): () => void {
+    return catalogDataSource.subscribeCatalogUpdates(listener);
   },
 
   /** Reads barcode metadata only for an order line snapshot. */

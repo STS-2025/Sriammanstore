@@ -3,7 +3,7 @@ import logo from "../../assests/logo.png"
 
 export function StoreFooter() {
   return (
-    <footer className="bg-surface-container-low text-on-surface border-t border-outline-variant/20 pt-5 sm:pt-8 pb-24 md:pb-8">
+    <footer className="bg-surface-container-low text-on-surface border-t border-outline-variant/20 pt-5 sm:pt-8 pb-14 md:pb-8">
       <div className="max-w-[1320px] mx-auto px-margin-desktop">
         <div className="grid grid-cols-1 justify-items-center gap-5 mb-6 text-center sm:gap-8 sm:mb-12 md:grid-cols-2 md:justify-items-stretch md:text-left lg:grid-cols-5">
           {/* Brand Info */}

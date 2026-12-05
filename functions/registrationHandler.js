@@ -25,12 +25,12 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
     const uid = request.auth.uid;
     const claims = request.auth.token || {};
     const verifiedPhone = normalizePhone(claims.phone_number);
-    const provider = claims.firebase && claims.firebase.sign_in_provider;
+    const hasVerifiedPhone = Boolean(verifiedPhone);
 
     const fullName = cleanString(request.data && request.data.fullName, MAX_NAME_LENGTH);
     if (fullName.length < 2) throw new HttpsError("invalid-argument", "Enter a valid customer name.");
 
-    // Support both phone auth and email/password registration
+    // Support phone auth, linked phone+email auth, and legacy email/password registration
     let phoneToUse = verifiedPhone;
     if (!phoneToUse && request.data && (request.data.phone || request.data.number)) {
       phoneToUse = normalizePhone(request.data.phone || request.data.number);
@@ -47,7 +47,7 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
       phoneToUse = `${countryCode}${nationalNumber}`;
     }
 
-    if (provider === "phone") {
+    if (hasVerifiedPhone) {
       if (!detectedCountryCode || verifiedPhone.length <= detectedCountryCode.length) {
         throw new HttpsError("failed-precondition", "The verified phone number uses an unsupported country code or invalid E.164 format.");
       }
@@ -129,7 +129,7 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
         number: nationalNumber,
         phone: phoneToUse,
         countryCode,
-        phoneVerified: provider === "phone",
+        phoneVerified: hasVerifiedPhone,
         email: email || null,
         smartCoins: 0,
         earnedCoins: 0,
@@ -144,8 +144,8 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
 
       tx.create(profileRef, profileData);
       tx.create(mappingRef, { uid, userDocId: customerId, collection: "onlineCustomers", accountType: "customer", createdAt: now });
-      // Only write to customerPhoneIndex when the phone has been verified via phone authentication
-      if (phoneIndexRef && provider === "phone") {
+      // Only write to customerPhoneIndex when the phone has been verified in Firebase Auth
+      if (phoneIndexRef && hasVerifiedPhone) {
         tx.create(phoneIndexRef, { uid, userDocId: customerId, collection: "onlineCustomers", phone: phoneToUse, createdAt: now });
       }
       tx.update(sequenceRef, { current: next, updatedAt: now });
