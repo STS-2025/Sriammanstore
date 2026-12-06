@@ -22,6 +22,8 @@ import { extractAddressFormPatch } from "../../lib/addressFormUtils";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
+  CLOSE_MOBILE_SEARCH_EVENT,
+  MOBILE_SEARCH_STATE_EVENT,
   shouldEnableMobileScrollHide,
   showMobileScrollChrome,
   useMobileScrollHide,
@@ -484,6 +486,11 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   }, [currentPath]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(new CustomEvent(MOBILE_SEARCH_STATE_EVENT, { detail: isMobileSearchOpen }));
+  }, [isMobileSearchOpen]);
+
+  useEffect(() => {
     if (mobileSearchFocusTick > 0) {
       mobileSearchInputRef.current?.focus({ preventScroll: true });
     }
@@ -498,9 +505,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       setIsMobileSearchOpen(true);
       setMobileSearchFocusTick((tick) => tick + 1);
     };
+    const handleCloseMobileSearch = () => {
+      setIsMobileSearchOpen(false);
+      setIsMobileSearchFocused(false);
+      mobileSearchInputRef.current?.blur();
+    };
     window.addEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
+    window.addEventListener(CLOSE_MOBILE_SEARCH_EVENT, handleCloseMobileSearch);
     return () => {
       window.removeEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
+      window.removeEventListener(CLOSE_MOBILE_SEARCH_EVENT, handleCloseMobileSearch);
     };
   }, [isHomePageProp]);
 

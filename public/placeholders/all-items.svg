@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="10" x2="145" y2="154" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F2FAF4" />
+      <stop offset="1" stop-color="#DCEFE2" />
+    </linearGradient>
+    <linearGradient id="bag" x1="80" y1="71" x2="80" y2="143" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#178458" />
+      <stop offset="1" stop-color="#07573C" />
+    </linearGradient>
+    <linearGradient id="oil" x1="120" y1="37" x2="133" y2="93" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE990" />
+      <stop offset="1" stop-color="#F7B928" />
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="34" fill="url(#bg)" />
+  <circle cx="80" cy="79" r="60" fill="#fff" fill-opacity=".54" />
+  <ellipse cx="81" cy="137" rx="45" ry="8" fill="#176B49" fill-opacity=".13" />
+
+  <!-- Pantry staples -->
+  <path d="M42 47h24l4 49H38l4-49Z" fill="#E6B85C" />
+  <path d="M42 47c0-7 5-12 12-12s12 5 12 12H42Z" fill="#C59035" />
+  <path d="M43 69h25" stroke="#B7822D" stroke-width="3" stroke-linecap="round" opacity=".58" />
+  <path d="M47 78h17" stroke="#B7822D" stroke-width="3" stroke-linecap="round" opacity=".58" />
+  <path d="M112 45h18v8h-18z" fill="#946322" />
+  <rect x="110" y="51" width="22" height="51" rx="7" fill="url(#oil)" stroke="#D49A23" stroke-width="2" />
+  <path d="M116 63v24" stroke="#fff" stroke-opacity=".55" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Fresh vegetables -->
+  <path d="M79 78c-5-19 0-31 12-40 5 14 2 29-12 40Z" fill="#64A84E" />
+  <path d="M79 78c-17-12-19-25-13-37 13 8 20 20 13 37Z" fill="#39894B" />
+  <path d="M79 77c8-18 21-22 32-16-5 13-16 20-32 16Z" fill="#8ABF59" />
+  <path d="M80 81c-3-17-1-27 5-36" stroke="#367749" stroke-width="2" stroke-linecap="round" />
+  <circle cx="99" cy="72" r="15" fill="#E95443" />
+  <path d="M98 56c2-7 7-9 12-8-1 5-5 9-12 9Z" fill="#438A4A" />
+  <path d="M98 57c-5-5-5-9-2-12 5 3 6 7 3 12Z" fill="#5EA452" />
+  <path d="M35 96c9-4 15-2 19 4l-9 24-12-5 2-23Z" fill="#F09A37" />
+  <path d="m37 98-5-9m10 7 2-11m3 12 8-8" stroke="#52864B" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Market tote -->
+  <path d="M37 83h89l-7 47a8 8 0 0 1-8 7H52a8 8 0 0 1-8-7l-7-47Z" fill="url(#bag)" />
+  <path d="M57 86c0-19 9-28 24-28s24 9 24 28" stroke="#07573C" stroke-width="8" stroke-linecap="round" />
+  <path d="M57 86c0-19 9-28 24-28s24 9 24 28" stroke="#47A879" stroke-width="3" stroke-linecap="round" />
+  <path d="M47 99h69M49 111h65M51 123h61" stroke="#72B58C" stroke-opacity=".5" stroke-width="2" />
+  <path d="M79 98h14v20H79z" rx="3" fill="#F7D77B" />
+  <path d="M82 104h8m-8 5h8" stroke="#946322" stroke-width="2" stroke-linecap="round" />
+  <circle cx="106" cy="94" r="2" fill="#D9F2DF" />
+</svg>

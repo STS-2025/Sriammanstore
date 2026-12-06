@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { ProductCard } from "../components/product/ProductCard";
 import { SmartImage } from "../components/ui/SmartImage";
 import { productService } from "../services/productService";
@@ -310,6 +311,11 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
 
   return (
     <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
+      {(loading || bannersLoading) && (
+        <StoreLoadingScreen
+          label={loading ? "Loading your store…" : "Getting the latest offers…"}
+        />
+      )}
       <StoreHeader isHomePage />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
@@ -430,7 +436,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                   />
                   <Benefit
                     icon="verified_user"
-                    title="Quality Assured"
+                    title="Best Quality Assured"
                     detail="Doorstep inspection support"
                   />
                   <Benefit
@@ -587,7 +593,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                   </p>
                 </div>
                 <Link
-                  to="/rewards"
+                  to="/vip"
                   className="flex shrink-0 items-center gap-2 rounded-2xl bg-[#fea619] px-5 py-3 font-bold text-[#2a1700] shadow-lg transition hover:bg-[#ffb95f]"
                 >
                   Explore VIP Benefits{" "}

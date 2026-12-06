@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
-import { PageLoadingScreen } from "./components/layout/PageLoadingScreen";
+import { StoreLoadingScreen } from "./components/layout/StoreLoadingScreen";
 import { routeTree } from "./routeTree.gen";
 
 export const getRouter = () => {
@@ -23,9 +23,7 @@ export const getRouter = () => {
     defaultPreloadDelay: 50,
     defaultPreloadStaleTime: 0,
     defaultPendingMs: 120,
-    defaultPendingComponent: () => (
-      <PageLoadingScreen label="Loading page…" variant="cards" withChrome={false} />
-    ),
+    defaultPendingComponent: () => <StoreLoadingScreen label="Loading page…" />,
   });
 
   return router;

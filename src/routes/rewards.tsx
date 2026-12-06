@@ -9,14 +9,13 @@ import {
   getCoinExpiryDate,
   OFFICIAL_COIN_CONVERSION_RATE,
 } from "../services/coinService";
-import { orderService } from "../services/orderService";
 import { referralService } from "../services/referralService";
 import {
   LEGACY_CHECKOUT_DEFAULTS,
   settingsService,
   type LegacyCheckoutSettings,
 } from "../services/settingsService";
-import type { CoinTransaction, Order, ReferralFriend, StoreInfo } from "../types";
+import type { CoinTransaction, ReferralFriend, StoreInfo } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import { authManager } from "../services/authAdapter";
@@ -24,11 +23,11 @@ import { authManager } from "../services/authAdapter";
 export const Route = createFileRoute("/rewards")({
   head: () => ({
     meta: [
-      { title: "Smart Coins & VIP Privilege Hub — Sriman Smart Store" },
+      { title: "Smart Coins & Rewards — Sriman Smart Store" },
       {
         name: "description",
         content:
-          "Check your loyalty coin balance, view transaction ledger, share referral codes, and track 30-day VIP Privilege progress.",
+          "Check your loyalty coin balance, view transaction ledger, share referral codes, and manage referral rewards.",
       },
     ],
   }),
@@ -41,7 +40,6 @@ export function RewardsPage() {
   const { user, isLoading: authLoading, isResolvingIdentity, refreshUser } = useAuth();
 
   const [coinHistory, setCoinHistory] = useState<CoinTransaction[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
   const [referrals, setReferrals] = useState<ReferralFriend[]>([]);
   const [storeInfo, setStoreInfo] = useState<StoreInfo | null>(null);
   const [conversionRate, setConversionRate] = useState<number>(OFFICIAL_COIN_CONVERSION_RATE);
@@ -68,10 +66,9 @@ export function RewardsPage() {
     setRewardsError(null);
 
     try {
-      const [historyResult, ordersResult, referralsResult, storeResult, balanceResult, coinPolicyResult] =
+      const [historyResult, referralsResult, storeResult, balanceResult, coinPolicyResult] =
         await Promise.allSettled([
           coinService.getCoinHistory(user.id, user.legacySassId),
-          orderService.getOrders(user.id, user.legacySassId),
           referralService.getReferrals(user.id, user.legacySassId),
           settingsService.getStoreInfo(),
           coinService.getUserCoins(user.id, user.legacySassId),
@@ -88,13 +85,6 @@ export function RewardsPage() {
       } else {
         console.error("Failed to load coin history:", historyResult.reason);
         setCoinHistory([]);
-      }
-
-      if (ordersResult.status === "fulfilled") {
-        setOrders(ordersResult.value || []);
-      } else {
-        console.error("Failed to load user orders for VIP calculation:", ordersResult.reason);
-        setOrders([]);
       }
 
       if (referralsResult.status === "fulfilled") {
@@ -170,12 +160,6 @@ export function RewardsPage() {
     return OFFICIAL_COIN_CONVERSION_RATE;
   }, [storeInfo, conversionRate]);
 
-  // Verified binary VIP calculation: rolling 30-day delivered orders >= 5000
-  const vipStats = useMemo(() => {
-    const threshold = storeInfo?.vipSpendingThreshold || 5000;
-    return coinService.calculateVIPStatus(orders, threshold);
-  }, [orders, storeInfo]);
-
   // Derived referral statistics
   const referralStats = useMemo(() => {
     return referralService.calculateReferralStats(referrals, effectiveConversionRate);
@@ -240,7 +224,7 @@ export function RewardsPage() {
         <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] px-margin-desktop pb-16 pt-24">
           <div className="mb-5">
             <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
-              Smart Coins &amp; VIP Rewards
+              Smart Coins &amp; Rewards
             </h1>
             <p className="mt-1 text-xs text-on-surface-variant">
               Loading Amman rewards &amp; coins...
@@ -273,10 +257,10 @@ export function RewardsPage() {
             🪙
           </div>
           <h2 className="font-headline-lg text-xl font-bold text-on-surface mb-2">
-            Please Sign In to Access Amman Rewards & VIP Hub
+            Please Sign In to Access Amman Rewards
           </h2>
           <p className="text-xs text-on-surface-variant mb-6 max-w-md mx-auto">
-            Sign in with your mobile number to view your Smart Coins balance, transaction ledger, and VIP tier benefits.
+            Sign in with your mobile number to view your Smart Coins balance, transaction ledger, and reward history.
           </p>
           <Link
             to="/login"
@@ -309,7 +293,7 @@ export function RewardsPage() {
               My Account
             </Link>
             <span className="text-outline-variant">›</span>
-            <span className="text-on-surface font-semibold">Smart Coins & VIP Hub</span>
+            <span className="text-on-surface font-semibold">Smart Coins & Rewards</span>
           </nav>
 
           {/* Heading Bar with Live Conversion Pill */}
@@ -317,7 +301,7 @@ export function RewardsPage() {
             <div>
               <h1 className="font-headline-lg text-xl font-extrabold tracking-tight text-on-surface sm:text-2xl md:text-3xl">
                 <span className="sm:hidden">Rewards</span>
-                <span className="hidden sm:inline">Smart Coins & VIP Privilege Hub</span>
+                <span className="hidden sm:inline">Smart Coins & Rewards</span>
               </h1>
             </div>
 
@@ -367,10 +351,10 @@ export function RewardsPage() {
             </div>
           ) : (
             <>
-              {/* Top Two-Card Grid: Coins Vault & VIP Privilege Card */}
-              <div className="mb-8 grid grid-cols-1 gap-3 sm:gap-6 lg:mb-12 lg:grid-cols-12">
+              {/* Smart Coins balance */}
+              <div className="mb-8 grid grid-cols-1 gap-3 sm:gap-6 lg:mb-12">
             {/* Card 1: Available Balance / Smart Coins Vault (7 Cols) */}
-            <div className="flex flex-col justify-between rounded-2xl border border-amber-200/70 bg-gradient-to-br from-[#fffdf5] via-[#fffbf0] to-[#fbf7eb] p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8 lg:col-span-7">
+            <div className="flex flex-col justify-between rounded-2xl border border-amber-200/70 bg-gradient-to-br from-[#fffdf5] via-[#fffbf0] to-[#fbf7eb] p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8">
               <div>
                 {/* Header */}
                 <div className="mb-3 flex items-center justify-between sm:mb-4">
@@ -466,103 +450,12 @@ export function RewardsPage() {
               </div>
             </div>
 
-            {/* Card 2: VIP Privilege Card (5 Cols) */}
-            <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#1b3826] bg-[#102217] p-4 text-white shadow-lg sm:rounded-3xl sm:p-6 md:p-8 lg:col-span-5">
-              <div className="relative z-10">
-                {/* Header */}
-                <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
-                  <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-lg text-amber-400 shadow-xs sm:h-10 sm:w-10 sm:rounded-2xl sm:text-xl">
-                      👑
-                    </div>
-                    <div>
-                      <span className="font-headline-sm text-[10px] uppercase font-bold text-amber-400 tracking-wider block">
-                        PRIVILEGE STATUS
-                      </span>
-                      <h3 className="flex items-center gap-1.5 font-headline-lg text-sm font-bold text-white sm:text-lg">
-                        <span>{vipStats.isVIP ? "VIP Privilege Member" : "Standard Customer"}</span>
-                        {vipStats.isVIP && <span className="text-amber-400">★</span>}
-                      </h3>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="block text-[9px] font-extrabold uppercase text-white/60 sm:text-[10px]">
-                      MEMBERSHIP
-                    </span>
-                    <span className="text-[10px] font-bold text-amber-300 sm:text-xs">
-                      {vipStats.isVIP ? "Active (30-Day Window)" : "Rolling Evaluation"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Progress Bar (Binary ₹5,000 Rolling 30-Day Rule) */}
-                <div className="mb-3 rounded-xl border border-white/10 bg-white/5 p-3 sm:mb-5 sm:rounded-2xl sm:p-4">
-                  <div className="mb-2 flex justify-between text-[10px] font-bold sm:text-xs">
-                    <span className="text-white/90">
-                      Spent ₹{vipStats.rollingSpend.toLocaleString("en-IN")} of ₹5,000 threshold
-                    </span>
-                    <span className="text-amber-400 font-extrabold">
-                      {vipStats.percentage}% to VIP
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden mb-2">
-                    <div
-                      className="h-full bg-gradient-to-r from-amber-500 to-amber-300 rounded-full transition-all duration-700"
-                      style={{ width: `${vipStats.percentage}%` }}
-                    ></div>
-                  </div>
-                  <p className="text-[10px] leading-relaxed text-white/70 sm:text-[11px]">
-                    {vipStats.isVIP ? (
-                      <span className="text-emerald-400 font-semibold">
-                        ✔ ₹5,000 threshold achieved! You enjoy VIP wholesale prices and free express delivery.
-                      </span>
-                    ) : (
-                      <span>
-                        Current 30-day delivered spend: ₹{vipStats.rollingSpend}. Spend ₹{Math.max(0, 5000 - vipStats.rollingSpend).toLocaleString("en-IN")} more within 30 days to qualify.
-                      </span>
-                    )}
-                  </p>
-                </div>
-
-                {/* Active VIP Perks */}
-                <div className="mb-4 space-y-2 text-[11px] sm:mb-5 sm:space-y-2.5 sm:text-xs">
-                  <div className="flex items-center gap-2 text-white/90 sm:gap-2.5">
-                    <span className="material-symbols-outlined text-[16px] text-amber-400 sm:text-[18px]">bolt</span>
-                    <span className="font-medium"><span className="sm:hidden">Free express delivery</span><span className="hidden sm:inline">Unlimited Free 60-Min Express Deliveries</span></span>
-                  </div>
-                  <div className="flex items-center gap-2 text-white/90 sm:gap-2.5">
-                    <span className="material-symbols-outlined text-[16px] text-amber-400 sm:text-[18px]">percent</span>
-                    <span className="font-medium"><span className="sm:hidden">VIP prices</span><span className="hidden sm:inline">Guaranteed VIP Special Price Discounts</span></span>
-                  </div>
-                  <div className="flex items-center gap-2 text-white/90 sm:gap-2.5">
-                    <span className="material-symbols-outlined text-[16px] text-amber-400 sm:text-[18px]">toll</span>
-                    <span className="font-medium"><span className="sm:hidden">2× Smart Coins</span><span className="hidden sm:inline">2X Smart Coin Accrual on Delivered Orders</span></span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Support Link */}
-              <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10px] text-white/80 sm:pt-3 sm:text-xs">
-                <span className="flex items-center gap-1 text-emerald-400 font-semibold">
-                  <span>✔</span>
-                  <span>Evaluated in Real-Time</span>
-                </span>
-                <Link
-                  to="/help"
-                  className="text-amber-300 hover:text-amber-200 font-bold transition-colors flex items-center gap-1"
-                >
-                  <span className="sm:hidden">VIP Help</span>
-                  <span className="hidden sm:inline">VIP Guidelines & Support</span>
-                  <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                </Link>
-              </div>
-            </div>
           </div>
 
           {/* Middle Two Columns: Ledger & Referral */}
           <div className="mb-8 grid grid-cols-1 gap-4 lg:mb-16 lg:grid-cols-12 lg:gap-8">
             {/* Left Column: Coins Ledger & Activity (7 Cols) */}
-            <div className="rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8 lg:col-span-7">
+            <div className="rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8">
               <div className="mb-3 flex items-center justify-between sm:mb-4">
                 <div>
                   <h3 className="font-headline-lg text-base font-bold text-on-surface sm:text-lg">
@@ -919,7 +812,7 @@ export function RewardsPage() {
                 </div>
                 <div>
                   <h4 className="font-headline-sm text-xs font-bold text-on-surface sm:text-sm">
-                    Have questions about Smart Coins or VIP Perks?
+                    Have questions about Smart Coins or rewards?
                   </h4>
                   <p className="hidden text-xs text-on-surface-variant sm:block">
                     Our neighborhood Adyar concierge team is available daily from 6:30 AM to 10:00 PM.
@@ -946,50 +839,6 @@ export function RewardsPage() {
             </div>
           </section>
 
-          {/* Section: Sriman VIP Privilege Framework (Preserves strict binary ₹5,000 rule) */}
-          <div className="mb-8 rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:mb-12 sm:rounded-3xl sm:p-6 md:p-8">
-            <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
-              <div>
-                <h3 className="font-headline-lg text-sm font-bold text-on-surface sm:text-lg">
-                  Sriman VIP Privilege Framework
-                </h3>
-                <p className="mt-0.5 hidden text-xs text-on-surface-variant sm:block">
-                  Transparent qualification standards based strictly on verified delivered grocery orders.
-                </p>
-              </div>
-              <span className="rounded-full border border-amber-300 bg-amber-100/70 px-2 py-1 text-[9px] font-extrabold text-amber-900 sm:px-3 sm:text-[11px] text-center">
-                {vipStats.isVIP ? <><span className="sm:hidden">VIP Qualified</span><span className="hidden sm:inline">You are currently VIP Privilege Qualified</span></> : "Standard Tier"}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 pt-1 sm:gap-6 sm:pt-2 md:grid-cols-2">
-              <div className="rounded-xl border border-outline-variant/15 bg-surface-container-low/60 p-3 sm:rounded-2xl sm:p-5">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="material-symbols-outlined text-[18px] text-primary sm:text-[20px]">calendar_month</span>
-                  <h4 className="font-headline-sm text-xs font-bold text-on-surface sm:text-sm">
-                    Rolling 30-Day Evaluation
-                  </h4>
-                </div>
-                <p className="hidden text-[11px] leading-relaxed text-on-surface-variant sm:block sm:text-xs">
-                  Qualification is recalculated dynamically every morning based on delivered orders placed within the last 30 calendar days. Achieving the ₹5,000 delivered spend threshold activates VIP status immediately.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-outline-variant/15 bg-surface-container-low/60 p-3 sm:rounded-2xl sm:p-5">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="material-symbols-outlined text-[18px] text-primary sm:text-[20px]">verified</span>
-                  <h4 className="font-headline-sm text-xs font-bold text-on-surface sm:text-sm">
-                    Guaranteed VIP Benefits
-                  </h4>
-                </div>
-                <ul className="list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-on-surface-variant sm:text-xs">
-                  <li><span className="sm:hidden">Free express delivery</span><span className="hidden sm:inline">Zero express surge fees and free doorstep delivery on all orders.</span></li>
-                  <li><span className="sm:hidden">Wholesale prices</span><span className="hidden sm:inline">Exclusive wholesale special prices on cold-pressed oils, ghee, and staples.</span></li>
-                  <li><span className="sm:hidden">2× Smart Coins</span><span className="hidden sm:inline">2X coin accrual multipliers on every delivered grocery basket.</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
             </>
           )}
         </div>

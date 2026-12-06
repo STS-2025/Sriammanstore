@@ -8,7 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import favicon from "../assests//favicon.ico";
@@ -21,6 +21,63 @@ import { LanguageProvider } from "../context/LanguageContext";
 import { BackgroundPageHost } from "../components/layout/BackgroundPageHost";
 import { RouteNavigationProgress } from "../components/layout/RouteNavigationProgress";
 import { Toaster } from "sonner";
+import logo from "../assests/logo.png";
+
+const RETURN_VISIT_DELAY_MS = 30 * 60 * 1000;
+const RETURN_VISIT_ANIMATION_MS = 2200;
+const LAST_VISIT_STORAGE_KEY = "sriman-last-visit-at";
+
+function ReturnVisitAnimation() {
+  const [isVisible, setIsVisible] = useState(false);
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    let shouldAnimate = false;
+    try {
+      const previousVisit = Number(window.localStorage.getItem(LAST_VISIT_STORAGE_KEY));
+      shouldAnimate =
+        Number.isFinite(previousVisit) &&
+        previousVisit > 0 &&
+        Date.now() - previousVisit >= RETURN_VISIT_DELAY_MS;
+      window.localStorage.setItem(LAST_VISIT_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // Storage can be unavailable in private browsing; skip the optional animation.
+    }
+
+    if (!shouldAnimate) return;
+
+    setIsVisible(true);
+    const animationDuration = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 80
+      : RETURN_VISIT_ANIMATION_MS;
+    const timeout = window.setTimeout(() => setIsVisible(false), animationDuration);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  if (!isVisible) return null;
+
+  return (
+    <div
+      className="return-visit-splash"
+      role="status"
+      aria-label="Welcome back to Sriman Smart Store"
+    >
+      <div className="return-visit-mark">
+        <span className="return-visit-orbit return-visit-orbit-one" aria-hidden="true" />
+        <span className="return-visit-orbit return-visit-orbit-two" aria-hidden="true" />
+        <img src={logo} alt="Sriman Smart Store" className="return-visit-logo" />
+      </div>
+      <p className="return-visit-title">Welcome back</p>
+      <p className="return-visit-caption">Your everyday goodness, ready to go.</p>
+      <span className="return-visit-progress" aria-hidden="true">
+        <span />
+      </span>
+    </div>
+  );
+}
 
 function NotFoundComponent() {
   return (
@@ -135,6 +192,7 @@ function RootComponent() {
             <NotificationProvider>
               <LanguageProvider>
                 <RouteNavigationProgress />
+                <ReturnVisitAnimation />
                 <BackgroundPageHost>
                   <Outlet />
                 </BackgroundPageHost>

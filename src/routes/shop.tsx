@@ -82,6 +82,10 @@ function resolveInitialShopCache() {
 export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
   const rawSearchParams = useSearch({ strict: false }) as ShopSearchParams;
   const searchParams = isActive ? rawSearchParams : {};
+  const hasCategoryQuery = Boolean(
+    (searchParams.category && searchParams.category !== "all") ||
+      (searchParams.subCategory && searchParams.subCategory !== "all"),
+  );
   const navigate = useNavigate();
   const { language, t } = useLanguage();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -162,8 +166,14 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     paused: mobileFiltersOpen,
     mode: "top-end",
   });
+  const isSortFilterHidden = useMobileScrollHide({
+    resetKey: "/shop-sort-filter",
+    enabled: isActive,
+    paused: mobileFiltersOpen,
+    mode: "scroll-up",
+  });
   const [isMobileRailCollapsed, setIsMobileRailCollapsed] = useState(
-    restoredShopState?.isMobileRailCollapsed ?? false,
+    !hasCategoryQuery || (restoredShopState?.isMobileRailCollapsed ?? false),
   );
   const [activeRailItem, setActiveRailItem] = useState(restoredShopState?.activeRailItem ?? "all");
   const [isAllItemsView, setIsAllItemsView] = useState(restoredShopState?.isAllItemsView ?? true);
@@ -269,6 +279,16 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     searchParams.q,
     searchParams.deals,
     searchParams.sort,
+  ]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    setIsMobileRailCollapsed(!hasCategoryQuery);
+  }, [
+    isActive,
+    hasCategoryQuery,
+    searchParams.category,
+    searchParams.subCategory,
   ]);
 
   useEffect(() => {
@@ -999,11 +1019,11 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
 
       <main
         data-testid="shop-main-content"
-        className={`w-full bg-surface transition-[padding] duration-300 h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] overflow-hidden md:h-auto md:min-h-[calc(100vh-80px)] md:overflow-visible md:pt-20 md:pb-0 ${
+        className={`w-full bg-surface transition-[padding,height] duration-300 h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] overflow-hidden md:h-auto md:min-h-[calc(100vh-80px)] md:overflow-visible md:pt-20 md:pb-0 ${
           isMobileScrollHidden ? "pt-[env(safe-area-inset-top)]" : "pt-20"
-        }`}
+        } ${isSortFilterHidden ? "shop-main-controls-hidden" : ""}`}
       >
-        <div className="max-w-[1320px] pl-2 mx-auto px-margin-desktop py-space-md h-full flex flex-col md:block">
+        <div className="max-w-[1320px] pl-2 pt-1 pb-0 mx-auto px-margin-desktop py-space-md h-full flex flex-col md:block">
           <form
             ref={searchFormRef}
             onSubmit={(event) => {
@@ -1023,6 +1043,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               type="search"
               value={searchQuery}
               onFocus={() => {
+                setIsMobileRailCollapsed(true);
                 if (searchQuery.trim()) setIsSearchResultsOpen(true);
               }}
               onKeyDown={(event) => {
@@ -1033,6 +1054,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               }}
               onChange={(event) => {
                 const nextValue = event.target.value;
+                if (nextValue.trim()) setIsMobileRailCollapsed(true);
                 setSearchQuery(nextValue);
                 setIsSearchResultsOpen(Boolean(nextValue.trim()));
               }}
@@ -1045,6 +1067,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
             <VoiceSearchButton
               language={language}
               onTranscript={(transcript) => {
+                if (transcript.trim()) setIsMobileRailCollapsed(true);
                 setSearchQuery(transcript);
                 setIsSearchResultsOpen(Boolean(transcript.trim()));
               }}
@@ -1173,11 +1196,11 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 onClick={handleSelectOfferZone}
                 className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-tertiary-container text-on-tertiary-container sm:h-12 sm:w-12 md:h-14 md:w-14">
+                <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-tertiary-container text-on-tertiary-container sm:h-12 sm:w-12 md:h-14 md:w-14">
                   <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">local_offer</span>
                 </span>
                 <span className="line-clamp-2 text-[10px] font-bold leading-tight sm:text-[9px] md:text-[11px]">Offer Zone</span>
-                <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{offerProductCount}</span>
+                {/* <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{offerProductCount}</span> */}
               </button>
               <button
                 type="button"
@@ -1186,11 +1209,16 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 onClick={handleSelectAllItems}
                 className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${activeRailItem === "all" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-container-low text-primary sm:h-12 sm:w-12 md:h-14 md:w-14">
-                  <span className="material-symbols-outlined text-[20px] sm:text-[24px] md:text-[26px]">apps</span>
+                <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
+                  <SmartImage
+                    src="/placeholders/all-items.svg"
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
                 </span>
                 <span className="line-clamp-2 text-[10px] font-bold leading-tight sm:text-[9px] md:text-[11px]">All items</span>
-                <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{allProducts.length}</span>
+                {/* <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{allProducts.length}</span> */}
               </button>
               {railCategories.map((category) => {
                 const isActive = activeRailItem === category.slug;
@@ -1203,7 +1231,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                     onClick={() => handleSelectRailCategory(category.slug)}
                     className={`flex h-[85px] w-[90%] flex-col items-center justify-center gap-0.5 rounded-xl p-0.5 text-center transition-colors sm:h-[84px] md:gap-1.5 md:p-2 ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
-                    <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
+                    <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg bg-surface-container-low sm:h-12 sm:w-12 md:h-14 md:w-14">
                       <SmartImage
                         src={category.image}
                         alt=""
@@ -1217,7 +1245,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                       />
                     </span>
                     <span className="line-clamp-2 max-w-full text-[10px] font-semibold leading-tight sm:text-[10px] md:text-[11px]">{t(category.name, category.tamilName)}</span>
-                    <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{category.count}</span>
+                    {/* <span className="text-[8px] leading-none text-on-surface-variant sm:text-[9px] md:text-[10px]">{category.count}</span> */}
                   </button>
                 );
               })}
@@ -1331,7 +1359,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 </div>
               ) : (
                 <>
-                  <div className="space-y-5 pb-3 md:hidden">
+                  <div className="space-y-5 md:hidden">
                     {isAllItemsView ? (
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                         {mixedAllItemsProducts.map((product, index) => (
@@ -1343,6 +1371,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                               product={product}
                               readOnly={false}
                               compactAddToCart
+                              savingsBelowPrice
                               className="h-full"
                             />
                           </div>
@@ -1366,9 +1395,26 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                                 product={product}
                                 readOnly={false}
                                 compactAddToCart
+                                savingsBelowPrice
                               />
                             ))}
                           </div>
+                          <Link
+                            to="/help"
+                            search={{ tab: "request", category: section.name } as any}
+                            className="mt-3 flex min-h-24 items-center justify-between gap-3 rounded-2xl border border-dashed border-primary/30 bg-primary/5 px-4 py-3 transition-colors hover:bg-primary/10"
+                          >
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                              <span className="material-symbols-outlined">inventory_2</span>
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm font-bold text-on-surface">Can’t find something?</span>
+                              <span className="mt-0.5 block text-xs text-on-surface-variant">
+                                Request a product for {t(section.name, section.tamilName)}
+                              </span>
+                            </span>
+                            <span className="material-symbols-outlined shrink-0 text-primary">arrow_forward</span>
+                          </Link>
                         </div>
                       ))
                     )}
@@ -1383,6 +1429,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                           product={product}
                           readOnly={false}
                           compactAddToCart
+                          savingsBelowPrice
                           className="h-full"
                         />
                       </div>
@@ -1395,15 +1442,17 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         </div>
 
         <div
-          className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-14 items-center gap-3 border-t border-outline-variant/20 bg-surface-container-lowest px-4 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] md:hidden transition-all duration-300"
+          className={`shop-mobile-sort-filter fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-11 items-center px-1 md:hidden ${
+            isSortFilterHidden ? "is-hidden" : ""
+          }`}
         >
-          <label className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="text-xs font-bold text-on-surface">Sort</span>
+          <label className="flex flex-1 h-8 items-center gap-1 bg-primary border-r-2 rounded">
+            <span className="text-xs font-bold text-white ml-1 mb-1">Sort By <span className="font-extrabold text-[14px]">:</span></span>
             <select
               aria-label="Sort products"
               value={sortOption}
               onChange={(event) => setSortOption(event.target.value as typeof sortOption)}
-              className="h-10 min-w-0 flex-1 rounded-xl border border-outline-variant/25 bg-surface-container-lowest px-2 text-xs font-semibold text-on-surface"
+              className="h-7 min-w-0 flex-1 rounded-[11px] bg-primary border px-2 mr-0.25 text-xs font-semibold text-white"
             >
               <option value="popular">Popularity</option>
               <option value="price_asc">Price: low to high</option>
@@ -1417,10 +1466,10 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           <button
             type="button"
             onClick={() => setMobileFiltersOpen(true)}
-            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-primary px-3 text-xs font-bold text-white"
+            className="inline-flex h-8 w-[49%] shrink-0 items-center place-content-center gap-2 bg-primary rounded px-3 text-xs font-bold text-white"
           >
             <span className="material-symbols-outlined text-[18px]">tune</span>
-            Filter
+            Filter Options
             {filterCount > 0 && (
               <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px]">{filterCount}</span>
             )}

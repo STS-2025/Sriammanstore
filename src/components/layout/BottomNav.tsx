@@ -1,9 +1,11 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCart } from "../../context/CartContext";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
+  CLOSE_MOBILE_SEARCH_EVENT,
+  MOBILE_SEARCH_STATE_EVENT,
   shouldEnableMobileScrollHide,
   showMobileScrollChrome,
   useMobileScrollHide,
@@ -18,11 +20,13 @@ export function BottomNav() {
   const showMobileCartAdded = useCartFlyAnimation(mobileCartTargetRef, "mobile");
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const navigate = useNavigate();
   const isMobileScrolledPastTop = useMobileScrolledPastTop();
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: currentPath,
-    enabled: currentPath !== "/shop" && shouldEnableMobileScrollHide(currentPath),
+    enabled: shouldEnableMobileScrollHide(currentPath),
+    mode: currentPath === "/shop" ? "scroll-up" : undefined,
   });
   const isOverlaySuppressed = currentPath.includes("/cart") || currentPath.includes("/checkout");
   const { isOverlayVisible, isCollapsingIntoCart } = useMobileViewCartOverlay({
@@ -33,6 +37,19 @@ export function BottomNav() {
     cartIconRef: mobileCartTargetRef,
   });
 
+  useEffect(() => {
+    setIsMobileSearchOpen(false);
+  }, [currentPath]);
+
+  useEffect(() => {
+    const handleSearchState = (event: Event) => {
+      const searchEvent = event as CustomEvent<boolean>;
+      setIsMobileSearchOpen(searchEvent.detail);
+    };
+    window.addEventListener(MOBILE_SEARCH_STATE_EVENT, handleSearchState);
+    return () => window.removeEventListener(MOBILE_SEARCH_STATE_EVENT, handleSearchState);
+  }, []);
+
   const isActive = (path: string) => {
     if (path === "/" && currentPath === "/") return true;
     if (path !== "/" && currentPath.startsWith(path)) return true;
@@ -41,6 +58,16 @@ export function BottomNav() {
 
   const handleSearchClick = () => {
     showMobileScrollChrome();
+
+    if (isMobileSearchOpen) {
+      setIsMobileSearchOpen(false);
+      window.dispatchEvent(new CustomEvent(CLOSE_MOBILE_SEARCH_EVENT));
+      const activeInput = document.activeElement;
+      if (activeInput instanceof HTMLInputElement) activeInput.blur();
+      return;
+    }
+
+    setIsMobileSearchOpen(true);
 
     if (currentPath === "/shop" && !isMobileScrolledPastTop) {
       const inlineInput = document.getElementById("shop-product-search-input");
@@ -64,7 +91,7 @@ export function BottomNav() {
             currentPath === "/shop"
               ? isMobileScrollHidden
                 ? "bottom-[calc(3.75rem+env(safe-area-inset-bottom))]"
-                : "bottom-[calc(7rem+env(safe-area-inset-bottom))]"
+                : "bottom-[calc(6rem+env(safe-area-inset-bottom))]"
               : isMobileScrollHidden
                 ? "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]"
                 : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))]"
@@ -140,11 +167,12 @@ export function BottomNav() {
           <button
             type="button"
             onClick={handleSearchClick}
-            aria-label={currentPath === "/" ? "Search products" : "Browse all products"}
-            className="flex min-h-11 flex-col items-center py-1 text-on-surface-variant transition-colors hover:text-primary"
+            aria-label={isMobileSearchOpen ? "Cancel search" : currentPath === "/" ? "Search products" : "Browse all products"}
+            aria-pressed={isMobileSearchOpen}
+            className={`flex min-h-11 flex-col items-center py-1 transition-colors hover:text-primary ${isMobileSearchOpen ? "text-primary" : "text-on-surface-variant"}`}
           >
-            <span className="material-symbols-outlined text-[22px]">search</span>
-            <span className="mt-0.5 text-[10px] font-medium">Search</span>
+            <span className="material-symbols-outlined text-[22px]">{isMobileSearchOpen ? "close" : "search"}</span>
+            <span className="mt-0.5 text-[10px] font-medium">{isMobileSearchOpen ? "Cancel" : "Search"}</span>
           </button>
 
           <Link

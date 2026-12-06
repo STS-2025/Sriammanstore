@@ -20,6 +20,8 @@ let idleShowTimer: number | null = null;
 let attachedListener = false;
 
 export const OPEN_MOBILE_SEARCH_EVENT = "store:open-mobile-search";
+export const CLOSE_MOBILE_SEARCH_EVENT = "store:close-mobile-search";
+export const MOBILE_SEARCH_STATE_EVENT = "store:mobile-search-state";
 
 function notifyListeners(): void {
   for (const listener of listeners) {

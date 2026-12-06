@@ -14,6 +14,7 @@ export const Route = createFileRoute("/help")({
         ? search["tab"]
         : undefined,
     product: typeof search["product"] === "string" ? search["product"] : undefined,
+    category: typeof search["category"] === "string" ? search["category"] : undefined,
   }),
   head: () => ({
     meta: [
@@ -61,7 +62,9 @@ export function HelpPage() {
   // Request Product form
   const [reqName, setReqName] = useState(searchParams.product || "");
   const [reqBrand, setReqBrand] = useState("");
-  const [reqNotes, setReqNotes] = useState("");
+  const [reqNotes, setReqNotes] = useState(
+    searchParams.category ? `Category: ${searchParams.category}` : "",
+  );
   const [myRequests, setMyRequests] = useState<ProductRequest[]>([]);
 
   useEffect(() => {

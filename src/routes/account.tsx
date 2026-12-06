@@ -206,11 +206,17 @@ function AccountPage() {
       badge: `${summary.wishlistItems} Items`,
     },
     {
-      label: "Smart Coins, Rewards & VIP",
+      label: "Smart Coins & Rewards",
       detail: "Balance and reward history",
       icon: "monetization_on",
       to: "/rewards",
       badge: `${summary.smartCoins} Available`,
+    },
+    {
+      label: "VIP Benefits",
+      detail: "Status, savings, and delivery perks",
+      icon: "workspace_premium",
+      to: "/vip",
     },
     {
       label: "Refer & Earn",

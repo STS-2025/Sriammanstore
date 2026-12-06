@@ -20,11 +20,11 @@ export function StoreFooter() {
               </div>
               <div>
                 <span className="font-headline-md text-headline-md font-bold text-primary block">
-                  Sriman
+                  Srimanstore.in
                 </span>
-                <span className="font-label-badge text-[10px] tracking-wider uppercase text-secondary font-semibold">
+                {/* <span className="font-label-badge text-[10px] tracking-wider uppercase text-secondary font-semibold">
                   Smart Store
-                </span>
+                </span> */}
               </div>
             </div>
             <p className="hidden sm:block mx-auto max-w-sm font-body-sm text-body-sm leading-relaxed text-on-surface-variant md:mx-0">
@@ -63,7 +63,12 @@ export function StoreFooter() {
               </li>
               <li>
                 <Link to="/rewards" className="hover:text-primary transition-colors">
-                  Smart Coins & VIP
+                  Smart Coins & Rewards
+                </Link>
+              </li>
+              <li>
+                <Link to="/vip" className="hover:text-primary transition-colors">
+                  VIP Benefits
                 </Link>
               </li>
               <li>

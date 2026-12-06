@@ -22,6 +22,7 @@ interface ProductCardProps {
   readOnly?: boolean;
   compact?: boolean;
   compactAddToCart?: boolean;
+  savingsBelowPrice?: boolean;
   priority?: "high" | "low";
 }
 
@@ -125,6 +126,7 @@ export function ProductCard({
   readOnly = false,
   compact = false,
   compactAddToCart = false,
+  savingsBelowPrice = false,
 }: ProductCardProps) {
   const shareDialogTitleId = useId();
   const variantDialogTitleId = useId();
@@ -560,20 +562,32 @@ export function ProductCard({
         )}
 
         {/* Prices & Savings */}
-        <div className="flex flex-wrap items-baseline gap-x-space-xs gap-y-1 mb-2 sm:mb-space-md">
-          <span className="font-price-card text-price-card text-on-surface font-black text-sm sm:text-base">
-            ₹
-            {isVipCustomer && currentOption.specialPrice
-              ? currentOption.specialPrice
-              : currentOption.offerPrice}
-          </span>
-          {currentOption.mrp > currentOption.offerPrice && (
-            <span className="font-price-mrp text-xs text-outline line-through">
-              ₹{currentOption.mrp}
+        <div
+          className={
+            savingsBelowPrice
+              ? "mb-2 sm:mb-space-md"
+              : "mb-2 flex flex-wrap items-baseline gap-x-space-xs gap-y-1 sm:mb-space-md"
+          }
+        >
+          <div className="flex flex-wrap items-baseline gap-x-space-xs gap-y-1">
+            <span className="font-price-card text-price-card text-on-surface font-black text-sm sm:text-base">
+              ₹
+              {isVipCustomer && currentOption.specialPrice
+                ? currentOption.specialPrice
+                : currentOption.offerPrice}
             </span>
-          )}
+            {currentOption.mrp > currentOption.offerPrice && (
+              <span className="font-price-mrp text-xs text-outline line-through">
+                ₹{currentOption.mrp}
+              </span>
+            )}
+          </div>
           {currentOption.mrp > currentOption.offerPrice && (
-            <span className="font-body-sm text-[9px] text-primary font-bold ml-auto">
+            <span
+              className={`font-body-sm text-[9px] text-primary font-bold ${
+                savingsBelowPrice ? "mt-0.5" : "ml-auto"
+              }`}
+            >
               Save ₹{currentOption.mrp - currentOption.offerPrice}
             </span>
           )}

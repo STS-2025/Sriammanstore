@@ -36,37 +36,74 @@ export function SmartImage({
   onError,
   ...imgProps
 }: SmartImageProps) {
+  const wrapperRef = useRef<HTMLSpanElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const resolvedLoading = loading ?? (priority === "high" ? "eager" : "lazy");
+  const [shouldLoad, setShouldLoad] = useState(
+    () => priority === "high" || resolvedLoading === "eager",
+  );
   const [status, setStatus] = useState<"loading" | "loaded" | "error">(() =>
     src ? (priority === "high" ? "loaded" : "loading") : "error"
   );
 
   useEffect(() => {
     if (!src) {
+      setShouldLoad(false);
       setStatus("error");
       return;
     }
-    if (priority === "high") {
-      setStatus("loaded");
+
+    setStatus(priority === "high" ? "loaded" : "loading");
+    if (priority === "high" || resolvedLoading === "eager") {
+      setShouldLoad(true);
       return;
     }
+
+    setShouldLoad(false);
+    const wrapper = wrapperRef.current;
+    if (!wrapper) {
+      setShouldLoad(true);
+      return;
+    }
+
+    if (typeof IntersectionObserver === "undefined") {
+      setShouldLoad(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        setShouldLoad(true);
+        observer.disconnect();
+      },
+      { rootMargin: "250px 0px" },
+    );
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, [src, priority, resolvedLoading]);
+
+  useEffect(() => {
+    if (!src || !shouldLoad || priority === "high") return;
     const img = imgRef.current;
     if (img?.complete && img.naturalWidth > 0) {
       setStatus("loaded");
     } else {
       setStatus("loading");
     }
-  }, [src, priority]);
+  }, [src, priority, shouldLoad]);
 
   if (!src || status === "error") {
     return <>{fallback}</>;
   }
 
-  const resolvedLoading = loading ?? (priority === "high" ? "eager" : "lazy");
   const isLoaded = status === "loaded";
 
   return (
-    <span className={cn("relative block h-full w-full overflow-hidden", wrapperClassName)}>
+    <span
+      ref={wrapperRef}
+      className={cn("relative block h-full w-full overflow-hidden", wrapperClassName)}
+    >
       {priority !== "high" && (
         <span
           aria-hidden="true"
@@ -77,30 +114,32 @@ export function SmartImage({
           )}
         />
       )}
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt}
-        loading={resolvedLoading}
-        decoding={decoding}
-        {...(priority ? { fetchPriority: priority } : {})}
-        onLoad={(event) => {
-          setStatus("loaded");
-          onLoad?.(event);
-        }}
-        onError={(event) => {
-          setStatus("error");
-          onError?.(event);
-        }}
-        className={cn(
-          priority === "high"
-            ? "opacity-100"
-            : "transition-opacity duration-250 ease-out",
-          priority !== "high" && (isLoaded ? "opacity-100" : "opacity-[0.01]"),
-          className
-        )}
-        {...imgProps}
-      />
+      {shouldLoad && (
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt}
+          loading={resolvedLoading}
+          decoding={decoding}
+          {...(priority ? { fetchPriority: priority } : {})}
+          onLoad={(event) => {
+            setStatus("loaded");
+            onLoad?.(event);
+          }}
+          onError={(event) => {
+            setStatus("error");
+            onError?.(event);
+          }}
+          className={cn(
+            priority === "high"
+              ? "opacity-100"
+              : "transition-opacity duration-250 ease-out",
+            priority !== "high" && (isLoaded ? "opacity-100" : "opacity-[0.01]"),
+            className
+          )}
+          {...imgProps}
+        />
+      )}
     </span>
   );
 }

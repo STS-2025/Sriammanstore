@@ -626,7 +626,7 @@ export function ProductDetailsPage() {
                     </div>
                     {!isVip && (
                       <Link
-                        to="/rewards"
+                        to="/vip"
                         className="px-2.5 py-1 bg-secondary text-on-secondary rounded-lg font-headline-sm text-[10px] sm:text-[11px] font-bold shrink-0"
                       >
                         Join VIP
