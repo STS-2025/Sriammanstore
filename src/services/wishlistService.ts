@@ -21,6 +21,9 @@ export interface CustomerWishlistEntry {
   sku?: string;
 }
 
+const DEFAULT_WISHLIST_ID = "wl_default_collection";
+const DEFAULT_WISHLIST_TITLE = "Wishlist";
+
 function asEntry(raw: Record<string, unknown>): CustomerWishlistEntry {
   const productId = String(raw["productId"] ?? raw["id"] ?? "").trim();
   return {
@@ -138,7 +141,22 @@ export const wishlistService = {
   async getWishlists(_userId?: string): Promise<Wishlist[]> {
     const { customerId, adapter } = await resolveWishlistOwner();
     try {
-      const rows = await adapter.getCustomerWishlists(customerId);
+      let rows = await adapter.getCustomerWishlists(customerId);
+      if (!rows.some((row) => String(row["id"] ?? "").trim() === DEFAULT_WISHLIST_ID)) {
+        const defaultWishlist: Wishlist = {
+          id: DEFAULT_WISHLIST_ID,
+          userId: customerId,
+          title: DEFAULT_WISHLIST_TITLE,
+          description: "",
+          createdAt: new Date().toISOString(),
+        };
+        await adapter.createCustomerWishlist(
+          customerId,
+          DEFAULT_WISHLIST_ID,
+          defaultWishlist as unknown as Record<string, unknown>,
+        );
+        rows = [...rows, defaultWishlist as unknown as Record<string, unknown>];
+      }
       return rows.map((row) => {
         const createdAt = row["createdAt"];
         const createdAtText = typeof createdAt === "string"
@@ -153,7 +171,8 @@ export const wishlistService = {
           description: String(row["description"] ?? "").trim(),
           createdAt: createdAtText,
         };
-      }).filter((wishlist) => wishlist.id);
+      }).filter((wishlist) => wishlist.id)
+        .sort((a, b) => Number(b.id === DEFAULT_WISHLIST_ID) - Number(a.id === DEFAULT_WISHLIST_ID));
     } catch (error) {
       throw customerFacingStorageError(error);
     }
@@ -220,6 +239,7 @@ export const wishlistService = {
     }
   },
   async renameWishlist(id: string, title: string, description = ""): Promise<Wishlist> {
+    if (id === DEFAULT_WISHLIST_ID) throw new Error("The default Wishlist collection cannot be renamed.");
     const cleanTitle = title.trim();
     if (!cleanTitle || cleanTitle.length > 256) throw new Error("Enter a collection name up to 256 characters.");
     const { customerId, adapter } = await resolveWishlistOwner();
@@ -230,6 +250,7 @@ export const wishlistService = {
     } catch (error) { throw customerFacingStorageError(error); }
   },
   async deleteWishlist(id: string, _userId?: string): Promise<void> {
+    if (id === DEFAULT_WISHLIST_ID) throw new Error("The default Wishlist collection cannot be deleted.");
     const { customerId, adapter } = await resolveWishlistOwner();
     try {
       const products = await adapter.getCustomerWishlistFolderProducts(customerId, id);

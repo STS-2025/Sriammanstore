@@ -22,23 +22,32 @@ export async function getDrivingRoute(
   if (!baseUrl) return null;
 
   const coordinates = `${origin.lng},${origin.lat};${destination.lng},${destination.lat}`;
-  const response = await fetch(
-    `${baseUrl}/route/v1/driving/${coordinates}?overview=false&alternatives=false&steps=false`,
-  );
-  if (!response.ok) return null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(
+      `${baseUrl}/route/v1/driving/${coordinates}?overview=false&alternatives=false&steps=false`,
+      { signal: controller.signal },
+    );
+    if (!response.ok) return null;
 
-  const result = (await response.json()) as OsrmRouteResponse;
-  const route = result.routes?.[0];
-  if (
-    result.code !== "Ok" ||
-    !route ||
-    !Number.isFinite(route.distance) ||
-    !Number.isFinite(route.duration)
-  ) {
+    const result = (await response.json()) as OsrmRouteResponse;
+    const route = result.routes?.[0];
+    if (
+      result.code !== "Ok" ||
+      !route ||
+      !Number.isFinite(route.distance) ||
+      !Number.isFinite(route.duration)
+    ) {
+      return null;
+    }
+    return {
+      distanceKm: Math.round((route.distance! / 1000) * 10) / 10,
+      durationMinutes: Math.max(1, Math.ceil(route.duration! / 60)),
+    };
+  } catch {
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return {
-    distanceKm: Math.round((route.distance! / 1000) * 10) / 10,
-    durationMinutes: Math.max(1, Math.ceil(route.duration! / 60)),
-  };
 }

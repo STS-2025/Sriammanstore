@@ -1293,7 +1293,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               </div>
             )}
 
-            <section ref={productListRef} onScroll={handleProductListScroll} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain md:h-auto md:overflow-visible">
+            <section ref={productListRef} onScroll={handleProductListScroll} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain pb-[calc(7rem+env(safe-area-inset-bottom))] md:h-auto md:overflow-visible md:pb-0">
               {loading ? (
                 <div
                   data-testid="shop-grid-skeleton"

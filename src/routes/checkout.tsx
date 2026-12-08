@@ -282,11 +282,14 @@ export function CheckoutPage() {
     if (pinnedAddress?.id === selectedAddressId) return pinnedAddress;
     return addresses.find((a) => a.id === selectedAddressId) || addresses[0] || null;
   }, [addresses, pinnedAddress, selectedAddressId]);
-  const selectedAddressPhone = normalizePhoneForComparison(selectedAddress?.phone || user?.phone);
+  const accountPhone = user?.verifiedPhone?.trim() || user?.phone?.trim() || "";
+  const selectedAddressPhone = normalizePhoneForComparison(
+    selectedAddress?.phone?.trim() || accountPhone,
+  );
   const matchesAccountPhone = Boolean(
     user?.phoneVerified &&
     selectedAddressPhone &&
-    selectedAddressPhone === normalizePhoneForComparison(user.phone)
+    selectedAddressPhone === normalizePhoneForComparison(accountPhone)
   );
   const matchesOrderVerifiedPhone = Boolean(
     verifiedOrderDeliveryPhone &&
@@ -301,8 +304,8 @@ export function CheckoutPage() {
   );
   const activeOrderPhone =
     (!matchesAccountPhone && matchesOrderVerifiedPhone && verifiedOrderDeliveryPhone?.verifiedPhone) ||
-    selectedAddress?.phone ||
-    user?.phone ||
+    selectedAddress?.phone?.trim() ||
+    accountPhone ||
     "";
 
   const selectedSlot = useMemo(() => {
@@ -1512,7 +1515,7 @@ export function CheckoutPage() {
               toast.success(`Mobile number ${verifiedPhone} verified! You can now proceed.`);
             }
           }}
-          initialPhone={selectedAddress?.phone || user?.phone || ""}
+          initialPhone={selectedAddress?.phone?.trim() || accountPhone}
           title={user?.phoneVerified ? "Verify Delivery Phone Number" : "Verify Mobile Number"}
           subtitle={
             user?.phoneVerified

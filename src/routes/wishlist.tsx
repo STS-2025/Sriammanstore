@@ -503,7 +503,7 @@ export function WishlistPage() {
                         <span className="flex-1 truncate">{wl.title}</span>
                         <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10px]">{collectionCounts[wl.id] ?? 0}</span>
                       </button>
-                      {wl.id !== "all" && wl.id !== "wl_default" && (
+                      {wl.id !== "all" && wl.id !== "wl_default" && wl.id !== "wl_default_collection" && (
                         <>
                           <button type="button" aria-label={`Rename ${wl.title}`} onClick={() => { setRenameTargetId(wl.id); setRenameTitle(wl.title); setRenameDesc(wl.description || ""); setShowRenameModal(true); setIsFolderMenuOpen(false); }} className="rounded-lg p-1.5 text-on-surface-variant hover:bg-surface-container hover:text-primary">
                             <span className="material-symbols-outlined text-[16px]">edit</span>

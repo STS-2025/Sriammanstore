@@ -20,6 +20,7 @@ import { productionOrderReader } from "./productionOrderReader";
 import { getCustomerProfileEndpoint, resolveCustomerDataSource } from "./customerDataSourceResolver";
 import { productService } from "./productService";
 import { measureLoad } from "../lib/performanceDiagnostics";
+import { getDrivingRoute } from "./routingService";
 
 export const orderService = {
   async getOrders(userId?: string, legacySassId?: string): Promise<Order[]> {
@@ -151,9 +152,10 @@ export const orderService = {
       throw new Error("Cannot place an order with an empty cart");
     }
 
-    const [checkoutSettings, paymentSettings] = await Promise.all([
+    const [checkoutSettings, paymentSettings, deliverySettings] = await Promise.all([
       settingsService.getLegacyCheckoutSettings(),
       settingsService.getPaymentConfiguration(),
+      settingsService.getDeliveryConfiguration(),
     ]);
     const itemQuantity = params.cartItems.reduce(
       (total, item) => total + item.quantity,
@@ -206,17 +208,29 @@ export const orderService = {
     }
 
     // Enforce dynamic delivery geofence validation (Settings/delivery radius)
+    let estimatedDistance: number | undefined;
     if (params.address) {
-      const deliveryConfig = await settingsService.getDeliveryConfiguration();
       const serviceability = addressService.validateDeliveryServiceability(
         params.address,
-        deliveryConfig
+        deliverySettings
       );
       if (!serviceability.eligible) {
         throw new Error(
           serviceability.reason ||
-            `Delivery address is outside the ${deliveryConfig.deliveryRadiusKm}km delivery boundary.`
+            `Delivery address is outside the ${deliverySettings.deliveryRadiusKm}km delivery boundary.`
         );
+      }
+      const store = deliverySettings.storeCoordinates;
+      const destination = { lat: params.address.lat, lng: params.address.lng };
+      if (
+        Number.isFinite(store?.lat) && Number.isFinite(store?.lng) &&
+        Number.isFinite(destination.lat) && Number.isFinite(destination.lng) &&
+        (destination.lat !== 0 || destination.lng !== 0)
+      ) {
+        const straightLineDistance = serviceability.distanceKm;
+        const route = await getDrivingRoute(store, destination).catch(() => null);
+        estimatedDistance = route?.distanceKm ?? straightLineDistance;
+        if (!Number.isFinite(estimatedDistance)) estimatedDistance = undefined;
       }
     }
 
@@ -250,7 +264,11 @@ export const orderService = {
 
     // Confirm verified account status above (customerRecord.phoneVerified === true),
     // while preserving the order-specific delivery contact number when supplied.
-    const verifiedCanonicalPhone = (params.phone || "").trim() || customerRecord.phone;
+    const verifiedCanonicalPhone =
+      (params.phone || "").trim() ||
+      customerRecord.verifiedPhone?.trim() ||
+      customerRecord.phone?.trim() ||
+      "";
     if (!verifiedCanonicalPhone) {
       throw new Error(
         "Phone verification required: Customer profile does not have a verified contact number."
@@ -331,11 +349,18 @@ export const orderService = {
       }),
     );
 
+    const submittedCustomerName = (params.customerName || "").trim();
+    const isLocationPlaceholder = /^(current location|pinned delivery location|pinned location)$/i.test(submittedCustomerName);
+    const orderCustomerName =
+      !isLocationPlaceholder && submittedCustomerName
+        ? submittedCustomerName
+        : (customerRecord.name || "Customer").trim();
+
     const newOrder: Order = {
       id: orderId,
       orderId,
       userId: cleanUserId,
-      customerName: params.customerName,
+      customerName: orderCustomerName || "Customer",
       phone: verifiedCanonicalPhone,
       status: "pending",
       createdAt: new Date().toISOString(),
@@ -358,6 +383,7 @@ export const orderService = {
           params.deliverySlot.type === "express"
             ? "Within 60-90 minutes"
             : "Next scheduled delivery window",
+        ...(estimatedDistance !== undefined ? { estimatedDistance } : {}),
       },
       payment: {
         method: params.paymentMethod,

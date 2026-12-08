@@ -261,6 +261,8 @@ export interface Order {
     type: "standard" | "express";
     slot: string;
     estimatedTime?: string;
+    /** Estimated driving distance from the configured store in kilometers. */
+    estimatedDistance?: number;
     driver?: {
       name: string;
       phone: string;
