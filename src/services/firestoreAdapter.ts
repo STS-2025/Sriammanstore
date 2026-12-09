@@ -81,6 +81,7 @@ export const KNOWN_ARRAY_COLLECTIONS = new Set([
   "notifications",
   "reportedProblems",
   "productRequests",
+  "productReviews",
   "deliverySlots",
 ]);
 

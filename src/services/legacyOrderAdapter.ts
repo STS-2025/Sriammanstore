@@ -1,6 +1,7 @@
 import type {
   Order,
   OrderItem,
+  OrderRating,
   OrderStatus,
   OrderPricingSummary,
 } from "../types";
@@ -561,6 +562,69 @@ export function normalizeLegacyOrder(
   const orderNumber = doc["orderNumber"] ? String(doc["orderNumber"]) : undefined;
   const buyerUid = doc["buyerUid"] ? String(doc["buyerUid"]) : undefined;
 
+  const rawOrderRating = doc["orderRating"];
+  const rawRatingNumber =
+    typeof rawOrderRating === "object" &&
+    rawOrderRating !== null &&
+    typeof (rawOrderRating as Record<string, unknown>)["rating"] === "number"
+      ? Number((rawOrderRating as Record<string, unknown>)["rating"])
+      : typeof doc["rating"] === "number"
+        ? Number(doc["rating"])
+        : undefined;
+  const normalizedRatingValue =
+    typeof rawRatingNumber === "number" &&
+    Number.isFinite(rawRatingNumber) &&
+    rawRatingNumber >= 1 &&
+    rawRatingNumber <= 5
+      ? rawRatingNumber
+      : undefined;
+  const rawRatedAt =
+    typeof rawOrderRating === "object" &&
+    rawOrderRating !== null &&
+    (rawOrderRating as Record<string, unknown>)["submittedAt"]
+      ? parseLegacyDate((rawOrderRating as Record<string, unknown>)["submittedAt"])
+      : doc["ratedAt"]
+        ? parseLegacyDate(doc["ratedAt"])
+        : undefined;
+  const normalizedOrderRating: OrderRating | undefined =
+    normalizedRatingValue !== undefined
+      ? {
+          rating: normalizedRatingValue,
+          ...(typeof rawOrderRating === "object" &&
+          rawOrderRating !== null &&
+          typeof (rawOrderRating as Record<string, unknown>)["comment"] === "string" &&
+          String((rawOrderRating as Record<string, unknown>)["comment"]).trim()
+            ? {
+                comment: String(
+                  (rawOrderRating as Record<string, unknown>)["comment"],
+                ).trim(),
+              }
+            : {}),
+          submittedAt: rawRatedAt || parseLegacyDate(doc["updatedAt"] ?? createdAt),
+          ratedProductIds:
+            typeof rawOrderRating === "object" &&
+            rawOrderRating !== null &&
+            Array.isArray(
+              (rawOrderRating as Record<string, unknown>)["ratedProductIds"],
+            )
+              ? (
+                  (rawOrderRating as Record<string, unknown>)[
+                    "ratedProductIds"
+                  ] as unknown[]
+                )
+                  .map((idVal) => String(idVal || "").trim())
+                  .filter(Boolean)
+              : Array.from(
+                  new Set(items.map((item) => item.productId).filter(Boolean)),
+                ),
+          ...(typeof rawOrderRating === "object" &&
+          rawOrderRating !== null &&
+          typeof (rawOrderRating as Record<string, unknown>)["userId"] === "string"
+            ? { userId: String((rawOrderRating as Record<string, unknown>)["userId"]) }
+            : {}),
+        }
+      : undefined;
+
   return {
     id,
     orderId,
@@ -571,6 +635,13 @@ export function normalizeLegacyOrder(
     createdAt,
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(cancelledAt ? { cancelledAt } : {}),
+    ...(normalizedOrderRating
+      ? {
+          orderRating: normalizedOrderRating,
+          rating: normalizedOrderRating.rating,
+          ratedAt: normalizedOrderRating.submittedAt,
+        }
+      : {}),
     deliveryAddress,
     delivery,
     payment,

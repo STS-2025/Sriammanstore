@@ -1,5 +1,19 @@
+import { getFunctions, httpsCallable } from "firebase/functions";
 import { apiClient } from "./apiClient";
-import type { Order, OrderStatus, CartItem, Address, DeliverySlot, User } from "../types";
+import type {
+  Order,
+  OrderRating,
+  OrderStatus,
+  CartItem,
+  Address,
+  DeliverySlot,
+  User,
+} from "../types";
+import {
+  computeUpdatedProductRating,
+  extractUniqueOrderProducts,
+  isOrderRated,
+} from "../utils/ratingUtils";
 import { cartService } from "./cartService";
 import { addressService } from "./addressService";
 import {
@@ -943,5 +957,206 @@ export const orderService = {
     }
 
     return { addedCount, unavailableCount, unavailableNames };
+  },
+
+  /**
+   * Submits a single common 1-5 rating for a delivered order and propagates
+   * that rating to every unique product in the order.
+   */
+  async submitOrderRating(params: {
+    orderId: string;
+    rating: number;
+    comment?: string;
+    userId?: string;
+  }): Promise<{
+    orderId: string;
+    orderRating: OrderRating;
+    updatedProducts: Array<{ productId: string; rating: number; reviewCount: number }>;
+  }> {
+    const cleanOrderId = String(params.orderId || "").trim();
+    if (!cleanOrderId) {
+      throw new Error("Order ID is required to submit a rating.");
+    }
+
+    const numericRating = Number(params.rating);
+    if (
+      !Number.isFinite(numericRating) ||
+      !Number.isInteger(numericRating) ||
+      numericRating < 1 ||
+      numericRating > 5
+    ) {
+      throw new Error("Please select a star rating from 1 to 5.");
+    }
+
+    const cleanComment = String(params.comment || "").trim();
+    if (cleanComment.length > 1000) {
+      throw new Error("Feedback comment must be 1000 characters or fewer.");
+    }
+
+    const cleanUserId = String(params.userId || "").trim();
+
+    if (authManager.getMode() === "production") {
+      const functions = getFunctions(
+        authManager.getProductionAdapter().getAuthInstance().app,
+        "asia-south1",
+      );
+      const submitRatingCallable = httpsCallable<
+        { orderId: string; rating: number; comment?: string },
+        {
+          ok: boolean;
+          orderId: string;
+          orderRating: OrderRating;
+          updatedProducts?: Array<{
+            productId: string;
+            rating: number;
+            reviewCount: number;
+          }>;
+        }
+      >(functions, "submitOrderRating");
+
+      try {
+        const response = await submitRatingCallable({
+          orderId: cleanOrderId,
+          rating: numericRating,
+          ...(cleanComment ? { comment: cleanComment } : {}),
+        });
+        const data = response.data;
+        const updatedProducts = Array.isArray(data?.updatedProducts)
+          ? data.updatedProducts
+          : [];
+        if (updatedProducts.length > 0) {
+          productService.applyProductRatingUpdates(updatedProducts);
+        }
+        return {
+          orderId: data?.orderId || cleanOrderId,
+          orderRating: data.orderRating,
+          updatedProducts,
+        };
+      } catch (err: any) {
+        const code = String(err?.code || "").toLowerCase();
+        if (code === "functions/not-found" || code === "functions/unimplemented") {
+          throw new Error(
+            "The order rating service is not deployed yet. Please deploy the submitOrderRating Cloud Function and try again.",
+          );
+        }
+        throw new Error(
+          err?.message || "Could not submit your order rating. Please try again.",
+        );
+      }
+    }
+
+    // Local / emulator / test execution path
+    const order = await this.getOrderById(cleanOrderId, cleanUserId || undefined);
+    if (!order) {
+      throw new Error("Order not found.");
+    }
+
+    if (cleanUserId && order.userId !== cleanUserId) {
+      throw new Error("Access denied: You cannot rate another customer's order.");
+    }
+
+    if (order.status !== "delivered") {
+      throw new Error("Only delivered orders can be rated.");
+    }
+
+    if (isOrderRated(order)) {
+      throw new Error("This order has already been rated.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const canonicalOrderId = String(order.orderId || order.id).trim();
+    const uniqueProducts = extractUniqueOrderProducts(order.items);
+    const updatedProducts: Array<{
+      productId: string;
+      rating: number;
+      reviewCount: number;
+    }> = [];
+
+    for (const item of uniqueProducts) {
+      let existingProduct: Record<string, unknown> | null = null;
+      try {
+        existingProduct = await apiClient.get<Record<string, unknown>>(
+          `/products/${encodeURIComponent(item.productId)}`,
+        );
+      } catch {
+        existingProduct = null;
+      }
+
+      if (existingProduct) {
+        const nextMetrics = computeUpdatedProductRating(
+          existingProduct,
+          numericRating,
+        );
+        try {
+          await apiClient.patch(
+            `/products/${encodeURIComponent(item.productId)}`,
+            {
+              ...nextMetrics,
+              updatedAt: nowIso,
+            },
+          );
+          updatedProducts.push({
+            productId: item.productId,
+            rating: nextMetrics.rating,
+            reviewCount: nextMetrics.reviewCount,
+          });
+        } catch {
+          // Product update failure should not abort remaining products
+        }
+      }
+
+      const reviewId = `${canonicalOrderId}_${item.productId}`;
+      const variantLabel = item.variants.join(", ");
+      try {
+        await apiClient.put(
+          `/productReviews/${encodeURIComponent(reviewId)}`,
+          {
+            id: reviewId,
+            productId: item.productId,
+            orderId: canonicalOrderId,
+            userId: order.userId || cleanUserId,
+            customerName: order.customerName || "Verified Customer",
+            ...(order.deliveryAddress?.city
+              ? { city: order.deliveryAddress.city }
+              : {}),
+            rating: numericRating,
+            ...(cleanComment ? { comment: cleanComment } : {}),
+            ...(variantLabel ? { variantLabel } : {}),
+            verifiedPurchase: true,
+            source: "order_rating",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        );
+      } catch {
+        // Review document failure should not block order rating completion
+      }
+    }
+
+    const orderRating: OrderRating = {
+      rating: numericRating,
+      ...(cleanComment ? { comment: cleanComment } : {}),
+      submittedAt: nowIso,
+      ratedProductIds: uniqueProducts.map((p) => p.productId),
+      userId: order.userId || cleanUserId,
+    };
+
+    const targetDocId = order.id || canonicalOrderId;
+    await apiClient.patch<Order>(`/orders/${encodeURIComponent(targetDocId)}`, {
+      orderRating,
+      rating: numericRating,
+      ratedAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    if (updatedProducts.length > 0) {
+      productService.applyProductRatingUpdates(updatedProducts);
+    }
+
+    return {
+      orderId: canonicalOrderId,
+      orderRating,
+      updatedProducts,
+    };
   },
 };

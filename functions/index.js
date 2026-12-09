@@ -12,6 +12,7 @@ const { createUpdateCustomerVerifiedPhoneHandler } = require("./phoneSyncHandler
 const { createPhoneEligibilityHandler } = require("./phoneEligibilityHandler");
 const { createOrderStatusSyncHandler } = require("./orderStatusSync");
 const { createReferralSignupHandler } = require("./referralHandlers");
+const { createSubmitOrderRatingHandler } = require("./orderRatingHandler");
 
 setGlobalOptions({ region: "asia-south1" });
 
@@ -48,4 +49,9 @@ exports.syncOrderStatus = onDocumentUpdated(
 exports.recordCustomerReferral = onDocumentCreated(
   { document: "onlineCustomers/{customerId}", maxInstances: 10 },
   createReferralSignupHandler({ db, FieldValue })
+);
+
+exports.submitOrderRating = onCall(
+  { maxInstances: 5, timeoutSeconds: 30 },
+  createSubmitOrderRatingHandler({ db, HttpsError })
 );

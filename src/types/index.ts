@@ -237,6 +237,30 @@ export interface OrderPricingSummary {
   totalAmount: number;
 }
 
+export interface OrderRating {
+  rating: number;
+  comment?: string;
+  submittedAt: string;
+  ratedProductIds: string[];
+  userId?: string;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  orderId: string;
+  userId: string;
+  customerName: string;
+  city?: string;
+  rating: number;
+  comment?: string;
+  variantLabel?: string;
+  verifiedPurchase: boolean;
+  source?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface Order {
   id: string;
   orderId: string;
@@ -248,6 +272,9 @@ export interface Order {
   updatedAt?: string;
   deliveredAt?: string;
   cancelledAt?: string;
+  orderRating?: OrderRating;
+  rating?: number;
+  ratedAt?: string;
   deliveryAddress: {
     houseNo: string;
     street: string;

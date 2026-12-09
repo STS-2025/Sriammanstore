@@ -1,5 +1,5 @@
 import { apiClient } from "./apiClient";
-import type { Product, Category, Banner, Announcement } from "../types";
+import type { Product, Category, Banner, Announcement, ProductReview } from "../types";
 import {
   catalogDataSource,
   type CatalogDataSourceMode,
@@ -11,8 +11,9 @@ import {
   getHomepageCategories,
   getCachedHomepageCategoriesSnapshot,
 } from "./categoryService";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, limit, query, where } from "firebase/firestore";
 import { db } from "../firebase-config.jsx";
+import { getIsolatedProductionFirestore } from "./productionPreviewService";
 
 export type { ProductFilterParams };
 
@@ -313,5 +314,86 @@ export const productService = {
    */
   async getFullProductionCatalogueResult() {
     return catalogDataSource.getFullProductionCatalogueResult();
+  },
+
+  /**
+   * Synchronizes updated aggregate ratings into in-memory catalog caches immediately.
+   */
+  applyProductRatingUpdates(
+    updates: Array<{ productId: string; rating: number; reviewCount: number }>,
+  ): void {
+    catalogDataSource.applyProductRatingUpdates(updates);
+  },
+
+  /**
+   * Retrieves verified customer reviews for a product, sorted newest-first.
+   */
+  async getProductReviews(productId: string): Promise<ProductReview[]> {
+    const cleanId = String(productId || "").trim();
+    if (!cleanId) return [];
+
+    const sortReviews = (items: ProductReview[]) =>
+      [...items].sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() -
+          new Date(a.createdAt || 0).getTime(),
+      );
+
+    try {
+      const mode = catalogDataSource.getMode();
+      if (mode === "production-readonly" || mode === "production-preview") {
+        const { db: prodDb } = getIsolatedProductionFirestore();
+        const snap = await getDocs(
+          query(
+            collection(prodDb, "productReviews"),
+            where("productId", "==", cleanId),
+            limit(25),
+          ),
+        );
+        const docs = snap.docs.map((docSnap) => {
+          const data = docSnap.data() as Record<string, unknown>;
+          return {
+            id: String(data["id"] || docSnap.id),
+            productId: String(data["productId"] || cleanId),
+            orderId: String(data["orderId"] || ""),
+            userId: String(data["userId"] || ""),
+            customerName: String(data["customerName"] || "Verified Customer"),
+            ...(typeof data["city"] === "string" && data["city"].trim()
+              ? { city: data["city"].trim() }
+              : {}),
+            rating: Number(data["rating"] || 0),
+            ...(typeof data["comment"] === "string" && data["comment"].trim()
+              ? { comment: data["comment"].trim() }
+              : {}),
+            ...(typeof data["variantLabel"] === "string" &&
+            data["variantLabel"].trim()
+              ? { variantLabel: data["variantLabel"].trim() }
+              : {}),
+            verifiedPurchase: data["verifiedPurchase"] !== false,
+            ...(typeof data["source"] === "string"
+              ? { source: data["source"] }
+              : {}),
+            createdAt: String(data["createdAt"] || new Date().toISOString()),
+          } satisfies ProductReview;
+        });
+        return sortReviews(docs.filter((r) => r.rating >= 1 && r.rating <= 5));
+      }
+
+      const raw = await apiClient.get<ProductReview[]>("/productReviews", {
+        productId: cleanId,
+      });
+      return sortReviews(
+        (raw || []).filter(
+          (r) =>
+            r &&
+            r.productId === cleanId &&
+            typeof r.rating === "number" &&
+            r.rating >= 1 &&
+            r.rating <= 5,
+        ),
+      );
+    } catch {
+      return [];
+    }
   },
 };

@@ -7,7 +7,7 @@ import { SmartImage } from "../components/ui/SmartImage";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { productService } from "../services/productService";
 import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
-import type { Product } from "../types";
+import type { Product, ProductReview } from "../types";
 import { ProductCard } from "../components/product/ProductCard";
 import { sortProductOptions } from "../lib/productUtils";
 import { getSimilarProducts, getComplementaryProducts } from "../lib/recommendationUtils";
@@ -100,6 +100,8 @@ export function ProductDetailsPage() {
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<"specs" | "reviews">("specs");
   const [isSpecsOpen, setIsSpecsOpen] = useState(true);
+  const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
   const [loading, setLoading] = useState(() => !initialProduct);
   const [error, setError] = useState<string | null>(null);
 
@@ -198,6 +200,30 @@ export function ProductDetailsPage() {
       setOtherProducts((prev) => applyCatalogUpdateToProductList(prev, event));
     });
   }, [productId]);
+
+  useEffect(() => {
+    setReviews([]);
+  }, [productId]);
+
+  useEffect(() => {
+    if (activeTab !== "reviews" || !product?.id) return;
+    let cancelled = false;
+    setReviewsLoading(true);
+    void (productService.getProductReviews?.(product.id) ?? Promise.resolve([]))
+      .then((items) => {
+        if (!cancelled) {
+          setReviews(items);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setReviewsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, product?.id, product?.reviewCount]);
 
   if (loading) {
     return (
@@ -835,43 +861,84 @@ export function ProductDetailsPage() {
             {activeTab === "reviews" &&
               typeof product.reviewCount === "number" &&
               product.reviewCount > 0 && (
-                <div className="space-y-4 max-w-3xl">
-                  <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-full bg-primary text-white font-bold flex items-center justify-center text-xs">
-                          SK
-                        </div>
-                        <div>
-                          <span className="font-headline-sm text-xs font-bold block">
-                            S. Kalyanasundaram
-                          </span>
-                          <span className="text-[11px] text-primary flex items-center gap-1 font-semibold">
-                            <span className="material-symbols-outlined text-[13px]">verified</span>
-                            Verified Buyer • Gobichettipalayam
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-[11px] text-on-surface-variant">2 days ago</span>
+                <div className="space-y-4 max-w-3xl" data-testid="product-reviews-list">
+                  {reviewsLoading && reviews.length === 0 ? (
+                    <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20 text-xs text-on-surface-variant">
+                      Loading verified customer reviews…
                     </div>
-                    <div className="flex text-[#fea619] mb-2">
-                      {[...Array(5)].map((_, i) => (
-                        <span
-                          key={i}
-                          className="material-symbols-outlined text-[16px]"
-                          style={{ fontVariationSettings: "'FILL' 1" }}
+                  ) : reviews.length > 0 ? (
+                    reviews.map((review) => {
+                      const initials = review.customerName
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .map((part) => part[0]?.toUpperCase() || "")
+                        .join("") || "VC";
+                      const parsedDate = review.createdAt ? new Date(review.createdAt) : null;
+                      const dateText =
+                        parsedDate && !Number.isNaN(parsedDate.getTime())
+                          ? parsedDate.toLocaleDateString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            })
+                          : "";
+                      return (
+                        <div
+                          key={review.id}
+                          className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20"
                         >
-                          star
-                        </span>
-                      ))}
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center gap-2">
+                              <div className="w-8 h-8 rounded-full bg-primary text-white font-bold flex items-center justify-center text-xs">
+                                {initials}
+                              </div>
+                              <div>
+                                <span className="font-headline-sm text-xs font-bold block">
+                                  {review.customerName}
+                                </span>
+                                <span className="text-[11px] text-primary flex items-center gap-1 font-semibold">
+                                  <span className="material-symbols-outlined text-[13px]">verified</span>
+                                  Verified Buyer
+                                  {review.city ? ` • ${review.city}` : ""}
+                                  {review.variantLabel ? ` • ${review.variantLabel}` : ""}
+                                </span>
+                              </div>
+                            </div>
+                            {dateText && (
+                              <span className="text-[11px] text-on-surface-variant">{dateText}</span>
+                            )}
+                          </div>
+                          <div className="flex text-[#fea619] mb-2">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <span
+                                key={star}
+                                className={`material-symbols-outlined text-[16px] ${
+                                  star <= review.rating ? "text-[#fea619]" : "text-outline-variant"
+                                }`}
+                                style={{
+                                  fontVariationSettings:
+                                    star <= review.rating ? "'FILL' 1" : "'FILL' 0",
+                                }}
+                              >
+                                star
+                              </span>
+                            ))}
+                          </div>
+                          <p className="text-xs text-on-surface-variant leading-relaxed">
+                            {review.comment ||
+                              `Rated ${review.rating} out of 5 on delivered Order #${review.orderId}.`}
+                          </p>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20 text-xs text-on-surface-variant">
+                      Rated <strong className="text-on-surface">{product.rating}★</strong> across{" "}
+                      <strong className="text-on-surface">{product.reviewCount}</strong> verified delivered order
+                      {product.reviewCount === 1 ? "" : "s"}.
                     </div>
-                    <h5 className="font-headline-sm text-sm font-bold text-on-surface mb-1">
-                      Unbeatable natural aroma for dosas & sambar!
-                    </h5>
-                    <p className="text-xs text-on-surface-variant leading-relaxed">
-                      Been ordering regularly from Sriman Smart Store. When you temper mustard seeds, the entire kitchen fills with the nostalgic aroma of old village cooking. Authentic unrefined taste with pure sedimentation at the bottom.
-                    </p>
-                  </div>
+                  )}
                 </div>
               )}
             </div>

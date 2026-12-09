@@ -251,6 +251,33 @@ export class CatalogDataSource {
     this.emitCatalogUpdate({ type: "product-removed", productId });
   }
 
+  public applyProductRatingUpdates(
+    updates: Array<{ productId: string; rating: number; reviewCount: number }>,
+  ): void {
+    if (!Array.isArray(updates) || updates.length === 0) return;
+
+    for (const update of updates) {
+      const cleanId = String(update.productId || "").trim();
+      if (!cleanId) continue;
+
+      const existing =
+        this.cachedProductsById.get(cleanId)?.product ||
+        this.cachedProducts?.find((p) => p.id === cleanId) ||
+        this.cachedProductionCatalogueResult?.products.find((p) => p.id === cleanId) ||
+        null;
+
+      if (existing) {
+        this.upsertProductIntoCache({
+          ...existing,
+          rating: update.rating,
+          reviewCount: update.reviewCount,
+        });
+      } else {
+        this.cachedProductsById.delete(cleanId);
+      }
+    }
+  }
+
   public getCachedProductsSnapshot(params?: ProductFilterParams): Product[] | null {
     if (
       !this.cachedProducts ||
