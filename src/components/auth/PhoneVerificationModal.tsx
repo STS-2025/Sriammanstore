@@ -4,6 +4,9 @@ import { Loader2, AlertCircle, CheckCircle2, ShieldCheck, RefreshCw, X, ArrowLef
 import { useAuth } from "../../context/AuthContext";
 import {
   phoneVerificationService,
+  DEFAULT_INDIA_COUNTRY_CODE,
+  extractIndianNationalDigits,
+  sanitizeIndianPhoneInput,
   formatToE164,
   validatePhoneNumber,
   extractPhoneAuthErrorCode,
@@ -13,14 +16,6 @@ import {
 } from "../../services/phoneVerificationService";
 import { notificationService } from "../../services/notificationService";
 import { toast } from "sonner";
-
-const COUNTRY_CODES = [
-  { code: "+91", label: "India (+91)", digits: 10 },
-  { code: "+1", label: "USA/Canada (+1)", digits: 10 },
-  { code: "+44", label: "UK (+44)", digits: 10 },
-  { code: "+61", label: "Australia (+61)", digits: 9 },
-  { code: "+971", label: "UAE (+971)", digits: 9 },
-];
 
 export interface PhoneVerificationModalProps {
   isOpen: boolean;
@@ -41,20 +36,18 @@ export function PhoneVerificationModal({
   onClose,
   onSuccess,
   initialPhone = "",
-  initialCountryCode = "+91",
   title = "Verify Mobile Number",
   subtitle = "Verify your mobile number with OTP to continue with checkout and receive delivery rider updates.",
   purpose = "account",
 }: PhoneVerificationModalProps) {
   const { user, refreshUser } = useAuth();
 
-  // Extract initial national digits if initialPhone was already formatted (e.g. "+91 98400 12345")
-  const defaultDigits = (initialPhone || user?.phone || "")
-    .replace(/^\+\d{1,4}\s*/, "")
-    .replace(/\D/g, "")
-    .slice(-10);
+  // Extract 10 national digits safely from "+91..." / "91..." / "0..." without trimming leading digits
+  const defaultDigits = extractIndianNationalDigits(
+    initialPhone || user?.verifiedPhone || user?.phone || "",
+  );
 
-  const [countryCode, setCountryCode] = useState<string>(initialCountryCode);
+  const countryCode = DEFAULT_INDIA_COUNTRY_CODE;
   const [nationalNumber, setNationalNumber] = useState<string>(defaultDigits);
   const [otpCode, setOtpCode] = useState<string>("");
   const [step, setStep] = useState<VerificationStep>("phone_input");
@@ -75,14 +68,13 @@ export function PhoneVerificationModal({
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      setCountryCode(initialCountryCode);
       setNationalNumber(defaultDigits);
       setOtpCode("");
       setStep("phone_input");
       setErrorMessage("");
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, defaultDigits, initialCountryCode]);
+  }, [isOpen, defaultDigits]);
 
   // Cooldown countdown effect
   useEffect(() => {
@@ -414,29 +406,24 @@ export function PhoneVerificationModal({
                 Mobile Number
               </label>
               <div className="flex gap-2">
-                <select
-                  value={countryCode}
-                  onChange={(e) => setCountryCode(e.target.value)}
-                  disabled={isLoading}
-                  className="bg-surface-container-low px-3 py-2.5 rounded-xl border border-outline-variant/25 text-xs font-bold text-on-surface focus:border-primary focus:outline-none"
+                <span
+                  aria-label="Country code +91"
+                  className="inline-flex shrink-0 items-center gap-1 bg-surface-container-low px-3 py-2.5 rounded-xl border border-outline-variant/25 text-xs font-bold text-on-surface select-none"
                 >
-                  {COUNTRY_CODES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                  🇮🇳 +91
+                </span>
 
                 <div className="relative flex-1">
                   <input
                     id="pv-phone-input"
                     type="tel"
                     inputMode="numeric"
+                    maxLength={10}
                     required
                     disabled={isLoading}
                     value={nationalNumber}
-                    onChange={(e) => setNationalNumber(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                    placeholder="98400 12345"
+                    onChange={(e) => setNationalNumber(sanitizeIndianPhoneInput(e.target.value))}
+                    placeholder="10-digit mobile number"
                     className="w-full bg-surface-container-low px-3.5 py-2.5 rounded-xl border border-outline-variant/25 text-xs font-bold text-on-surface tracking-wide focus:border-primary focus:outline-none"
                   />
                 </div>

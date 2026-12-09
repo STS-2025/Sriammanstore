@@ -419,12 +419,14 @@ describe("Phase 4B-1: Customer Defaults & Profile Guard Safety Verification", ()
       });
 
       const nameInput = screen.getByPlaceholderText("Recipient full name") as HTMLInputElement;
-      const phoneInput = screen.getByPlaceholderText("+91 98400 12345") as HTMLInputElement;
+      const phoneInput = screen.getByLabelText("Contact Phone") as HTMLInputElement;
+      const prefix = screen.getByLabelText("Country code +91");
 
       expect(nameInput.value).toBe("Sundar Pichai");
-      expect(phoneInput.value).toBe("+91 98765 43210");
+      expect(prefix).toHaveTextContent("+91");
+      expect(phoneInput.value).toBe("9876543210");
       expect(nameInput.value).not.toBe("Arun Kumar");
-      expect(phoneInput.value).not.toBe("+91 99999 99999");
+      expect(phoneInput.value).not.toBe("9999999999");
     });
 
     it("initializes address form with empty string and neutral placeholders when user has no name or phone", async () => {
@@ -453,12 +455,12 @@ describe("Phase 4B-1: Customer Defaults & Profile Guard Safety Verification", ()
       });
 
       const nameInput = screen.getByPlaceholderText("Recipient full name") as HTMLInputElement;
-      const phoneInput = screen.getByPlaceholderText("+91 98400 12345") as HTMLInputElement;
+      const phoneInput = screen.getByLabelText("Contact Phone") as HTMLInputElement;
 
       expect(nameInput.value).toBe("");
       expect(phoneInput.value).toBe("");
       expect(nameInput.value).not.toBe("Arun Kumar");
-      expect(phoneInput.value).not.toBe("+91 99999 99999");
+      expect(phoneInput.value).not.toBe("9999999999");
     });
   });
 });

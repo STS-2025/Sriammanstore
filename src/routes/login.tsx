@@ -15,7 +15,12 @@ import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { useAuth, describeIdentityResolutionState } from "../context/AuthContext";
 import { authManager } from "../services/authAdapter";
 import { authService, NO_PHONE_ACCOUNT_MESSAGE } from "../services/authService";
-import { formatToE164, mapPhoneAuthError } from "../services/phoneVerificationService";
+import {
+  DEFAULT_INDIA_COUNTRY_CODE,
+  formatToE164,
+  mapPhoneAuthError,
+  sanitizeIndianPhoneInput,
+} from "../services/phoneVerificationService";
 import { checkCustomerPhoneEligibility, mapPhoneEligibilityError } from "../services/phoneEligibilityService";
 import { emailLinkAuthService, EmailLinkAuthError } from "../services/emailLinkAuthService";
 import { addressService } from "../services/addressService";
@@ -61,14 +66,6 @@ export const Route = createFileRoute("/login")({
   }),
   component: LoginPage,
 });
-
-const COUNTRY_CODES = [
-  { code: "+91", label: "India", flag: "🇮🇳" },
-  { code: "+1", label: "USA", flag: "🇺🇸" },
-  { code: "+44", label: "UK", flag: "🇬🇧" },
-  { code: "+61", label: "Australia", flag: "🇦🇺" },
-  { code: "+971", label: "UAE", flag: "🇦🇪" },
-];
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -116,7 +113,7 @@ export function LoginPage() {
   const searchParams = useSearch({ from: "/login" });
 
   // Mobile OTP Form State
-  const [countryCode, setCountryCode] = useState("+91");
+  const countryCode = DEFAULT_INDIA_COUNTRY_CODE;
   const [phone, setPhone] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
@@ -948,24 +945,19 @@ export function LoginPage() {
                 </div>
 
                 <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-low px-2 py-1 focus-within:ring-2 focus-within:ring-primary sm:py-1.5">
-                  <select
-                    value={countryCode}
-                    onChange={(e) => setCountryCode(e.target.value)}
-                    className="bg-transparent pr-2 text-xs font-bold text-on-surface focus:outline-none"
-                    aria-label="Select country code"
+                  <span
+                    aria-label="Country code +91"
+                    className="inline-flex shrink-0 items-center gap-1 pr-2 border-r border-outline-variant/20 text-xs font-bold text-on-surface select-none"
                   >
-                    {COUNTRY_CODES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.flag} {c.code}
-                      </option>
-                    ))}
-                  </select>
+                    🇮🇳 +91
+                  </span>
                   <input
                     id="phone-input"
                     type="tel"
+                    inputMode="numeric"
                     maxLength={10}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(sanitizeIndianPhoneInput(e.target.value))}
                     placeholder="Enter your phone number"
                     className="w-full bg-surface-container-low px-2 py-1 text-sm font-bold text-on-surface placeholder:text-on-surface-variant focus:outline-none"
                   />

@@ -154,6 +154,57 @@ function getPhoneVerificationAuth(purpose: PhoneVerificationPurpose = "account")
   return getPrimaryVerificationAuthAndMode().auth;
 }
 
+export const DEFAULT_INDIA_COUNTRY_CODE = "+91";
+
+/**
+ * Extracts the 10-digit Indian national mobile number from any formatted phone string
+ * (e.g. "+919840012345", "+91 98400 12345", "919840012345", "09840012345", or "9840012345")
+ * without accidentally cutting leading digits of a 10-digit number.
+ */
+export function extractIndianNationalDigits(raw?: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/^\+91(?:[^\d]|\d)/.test(trimmed)) {
+    return trimmed.slice(3).replace(/\D/g, "").slice(0, 10);
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+  return digits.slice(0, 10);
+}
+
+/**
+ * Sanitizes live mobile input edits and pastes (including +91 / 91 / 0 prefixes)
+ * strictly into at most 10 numeric digits.
+ */
+export function sanitizeIndianPhoneInput(raw: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/^\+91/.test(trimmed)) {
+    return trimmed.slice(3).replace(/\D/g, "").slice(0, 10);
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+  return digits.slice(0, 10);
+}
+
+/**
+ * Formats an Indian mobile number with the canonical "+91" country code for storage.
+ */
+export function formatStoredIndianPhone(raw?: string): string {
+  const digits = extractIndianNationalDigits(raw);
+  return digits ? `${DEFAULT_INDIA_COUNTRY_CODE}${digits}` : "";
+}
+
 /**
  * Normalizes a country code and national number into standard E.164 format.
  * Example: ("+91", "98400 12345") -> "+919840012345"

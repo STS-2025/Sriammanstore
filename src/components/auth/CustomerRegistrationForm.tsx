@@ -14,21 +14,16 @@ import {
   getCustomerRegistrationMethods,
 } from "../../services/customerRegistration";
 import {
+  DEFAULT_INDIA_COUNTRY_CODE,
+  extractIndianNationalDigits,
   formatToE164,
   mapPhoneAuthError,
   phoneVerificationService,
+  sanitizeIndianPhoneInput,
   validatePhoneNumber,
   type SignupOtpPendingSession,
   type SignupVerifiedPhoneSession,
 } from "../../services/phoneVerificationService";
-
-const COUNTRY_CODES = [
-  { code: "+91", label: "India (+91)" },
-  { code: "+1", label: "USA/Canada (+1)" },
-  { code: "+44", label: "UK (+44)" },
-  { code: "+61", label: "Australia (+61)" },
-  { code: "+971", label: "UAE (+971)" },
-];
 
 interface PartialAuthSession {
   uid: string;
@@ -53,7 +48,7 @@ export function CustomerRegistrationForm({
   redirectTo,
   initialEmail,
   initialPhone,
-  initialCountryCode,
+  initialCountryCode: _initialCountryCode,
   initialReferralCode,
 }: {
   redirectTo?: string | undefined;
@@ -74,16 +69,8 @@ export function CustomerRegistrationForm({
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const phonePrefill = initialPhone || googlePhone;
-  const inferredCountry = COUNTRY_CODES.find((item) => phonePrefill.startsWith(item.code));
-  const [countryCode, setCountryCode] = useState(
-    COUNTRY_CODES.some((item) => item.code === initialCountryCode) ? initialCountryCode! : inferredCountry?.code ?? "+91",
-  );
-  const [phone, setPhone] = useState(() => {
-    const digits = (phonePrefill || "").replace(/\D/g, "");
-    const prefixDigits = (COUNTRY_CODES.find((item) => phonePrefill.startsWith(item.code))?.code || "").replace(/\D/g, "");
-    const national = prefixDigits && digits.startsWith(prefixDigits) ? digits.slice(prefixDigits.length) : digits;
-    return national.length === 10 ? national : "";
-  });
+  const countryCode = DEFAULT_INDIA_COUNTRY_CODE;
+  const [phone, setPhone] = useState(() => extractIndianNationalDigits(phonePrefill));
   const [dob, setDob] = useState("");
   const [gender, setGender] = useState("");
   const [referralCode, setReferralCode] = useState(
@@ -699,25 +686,15 @@ export function CustomerRegistrationForm({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[8.5rem_1fr_auto]">
-            <select
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[7rem_1fr_auto]">
+            <div
               id="reg-countryCode"
-              aria-label="Country code"
-              value={countryCode}
-              disabled={isSubmitting || Boolean(partialAuth)}
-              onChange={(e) => {
-                setCountryCode(e.target.value);
-                resetPhoneOtpState();
-                clearFieldError("phone");
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              aria-label="Country code +91"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-md border border-input bg-muted/50 px-3 text-sm font-semibold text-on-surface select-none"
             >
-              {COUNTRY_CODES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
+              <span>🇮🇳</span>
+              <span>+91</span>
+            </div>
             <Input
               id="reg-phone"
               name="phone"
@@ -729,7 +706,7 @@ export function CustomerRegistrationForm({
               value={phone}
               disabled={isSubmitting || Boolean(partialAuth)}
               onChange={(e) => {
-                const nextDigits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                const nextDigits = sanitizeIndianPhoneInput(e.target.value);
                 setPhone(nextDigits);
                 resetPhoneOtpState();
                 clearFieldError("phone");

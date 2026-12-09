@@ -18,20 +18,24 @@ vi.mock("../context/AuthContext", () => ({
   }),
 }));
 
-vi.mock("../services/phoneVerificationService", () => ({
-  phoneVerificationService: {
-    clearRecaptcha: vi.fn(),
-    initInvisibleRecaptcha: mocks.initRecaptcha.mockImplementation(async () => ({})),
-    getActiveVerifier: vi.fn(() => ({})),
-    sendVerificationOtp: mocks.send,
-    confirmVerificationOtp: mocks.confirm,
-    persistVerifiedPhone: mocks.persist,
-  },
-  formatToE164: (countryCode: string, nationalNumber: string) =>
-    `${countryCode}${nationalNumber.replace(/\D/g, "")}`,
-  validatePhoneNumber: () => ({ valid: true }),
-  mapPhoneAuthError: (error: Error) => error.message,
-}));
+vi.mock("../services/phoneVerificationService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/phoneVerificationService")>();
+  return {
+    ...actual,
+    phoneVerificationService: {
+      clearRecaptcha: vi.fn(),
+      initInvisibleRecaptcha: mocks.initRecaptcha.mockImplementation(async () => ({})),
+      getActiveVerifier: vi.fn(() => ({})),
+      sendVerificationOtp: mocks.send,
+      confirmVerificationOtp: mocks.confirm,
+      persistVerifiedPhone: mocks.persist,
+    },
+    formatToE164: (countryCode: string, nationalNumber: string) =>
+      `${countryCode}${nationalNumber.replace(/\D/g, "")}`,
+    validatePhoneNumber: () => ({ valid: true }),
+    mapPhoneAuthError: (error: Error) => error.message,
+  };
+});
 
 vi.mock("../services/notificationService", () => ({
   notificationService: { createPhoneVerifiedNotification: vi.fn(async () => undefined) },

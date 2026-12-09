@@ -5,6 +5,13 @@ import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { addressService } from "../services/addressService";
 import {
+  DEFAULT_INDIA_COUNTRY_CODE,
+  extractIndianNationalDigits,
+  formatStoredIndianPhone,
+  sanitizeIndianPhoneInput,
+  validatePhoneNumber,
+} from "../services/phoneVerificationService";
+import {
   DEFAULT_DELIVERY_SETTINGS,
   settingsService,
   type StoreDeliverySettings,
@@ -86,7 +93,9 @@ export function AddressesPage() {
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [tag, setTag] = useState<"Home" | "Work" | "Other">("Home");
   const [name, setName] = useState(user?.name || "");
-  const [phone, setPhone] = useState(user?.phone || "");
+  const [phone, setPhone] = useState(() =>
+    extractIndianNationalDigits(user?.verifiedPhone || user?.phone),
+  );
   const [houseNo, setHouseNo] = useState("");
   const [street, setStreet] = useState("");
   const [landmark, setLandmark] = useState("");
@@ -100,7 +109,7 @@ export function AddressesPage() {
   const handleOpenAddModal = (position?: { lat: number; lng: number }) => {
     setEditingAddress(null);
     setName(user?.name || "");
-    setPhone(user?.phone || "");
+    setPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
     setHouseNo("");
     setStreet("");
     setLandmark("");
@@ -117,7 +126,7 @@ export function AddressesPage() {
     setEditingAddress(address);
     setTag(address.tag);
     setName(address.name);
-    setPhone(address.phone);
+    setPhone(extractIndianNationalDigits(address.phone));
     setHouseNo(address.houseNo);
     setStreet(address.street);
     setLandmark(address.landmark || "");
@@ -265,11 +274,16 @@ export function AddressesPage() {
       toast.error("Please enter house number and street");
       return;
     }
+    const phoneValidation = validatePhoneNumber(phone, DEFAULT_INDIA_COUNTRY_CODE);
+    if (!phoneValidation.valid) {
+      toast.error(phoneValidation.error || "Please enter a valid 10-digit mobile number.");
+      return;
+    }
     try {
       const addressData = {
         tag,
         name,
-        phone,
+        phone: formatStoredIndianPhone(phone),
         houseNo,
         street,
         landmark,
@@ -565,15 +579,28 @@ export function AddressesPage() {
               </div>
 
               <div>
-                <label className="font-bold text-on-surface block mb-1">Contact Phone</label>
-                <input
-                  type="text"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 98400 12345"
-                  className="w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
-                />
+                <label className="font-bold text-on-surface block mb-1" htmlFor="address-contact-phone">
+                  Contact Phone
+                </label>
+                <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-low focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
+                  <span
+                    aria-label="Country code +91"
+                    className="shrink-0 border-r border-outline-variant/20 px-3 py-2 text-xs font-bold text-on-surface select-none"
+                  >
+                    🇮🇳 +91
+                  </span>
+                  <input
+                    id="address-contact-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(sanitizeIndianPhoneInput(e.target.value))}
+                    placeholder="10-digit mobile number"
+                    className="w-full bg-transparent px-3 py-2 text-xs text-on-surface focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>

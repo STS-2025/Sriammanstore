@@ -35,6 +35,7 @@ import { getCustomerProfileEndpoint, resolveCustomerDataSource } from "./custome
 import { productService } from "./productService";
 import { measureLoad } from "../lib/performanceDiagnostics";
 import { getDrivingRoute } from "./routingService";
+import { formatStoredIndianPhone } from "./phoneVerificationService";
 
 export const orderService = {
   async getOrders(userId?: string, legacySassId?: string): Promise<Order[]> {
@@ -278,11 +279,14 @@ export const orderService = {
 
     // Confirm verified account status above (customerRecord.phoneVerified === true),
     // while preserving the order-specific delivery contact number when supplied.
-    const verifiedCanonicalPhone =
+    const rawCanonicalPhone =
       (params.phone || "").trim() ||
       customerRecord.verifiedPhone?.trim() ||
       customerRecord.phone?.trim() ||
       "";
+    const verifiedCanonicalPhone = /^\+91/.test(rawCanonicalPhone)
+      ? rawCanonicalPhone
+      : formatStoredIndianPhone(rawCanonicalPhone) || rawCanonicalPhone;
     if (!verifiedCanonicalPhone) {
       throw new Error(
         "Phone verification required: Customer profile does not have a verified contact number."

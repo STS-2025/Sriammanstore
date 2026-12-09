@@ -17,6 +17,13 @@ import { useLanguage } from "../context/LanguageContext";
 import { productService } from "../services/productService";
 import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import { addressService } from "../services/addressService";
+import {
+  DEFAULT_INDIA_COUNTRY_CODE,
+  extractIndianNationalDigits,
+  formatStoredIndianPhone,
+  sanitizeIndianPhoneInput,
+  validatePhoneNumber,
+} from "../services/phoneVerificationService";
 import { authManager } from "../services/authAdapter";
 import { settingsService, DEFAULT_DELIVERY_SETTINGS, type StoreDeliverySettings } from "../services/settingsService";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
@@ -101,7 +108,9 @@ export function CartPage() {
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [newTag, setNewTag] = useState<"Home" | "Work" | "Other">("Home");
   const [newName, setNewName] = useState(user?.name || "");
-  const [newPhone, setNewPhone] = useState(user?.phone || "");
+  const [newPhone, setNewPhone] = useState(() =>
+    extractIndianNationalDigits(user?.verifiedPhone || user?.phone),
+  );
   const [newHouseNo, setNewHouseNo] = useState("");
   const [newStreet, setNewStreet] = useState("");
   const [newLandmark, setNewLandmark] = useState("");
@@ -253,7 +262,9 @@ export function CartPage() {
   const handleOpenNewAddressModal = () => {
     setEditingAddress(null);
     if (!newName && user?.name) setNewName(user.name);
-    if (!newPhone && user?.phone) setNewPhone(user.phone);
+    if (!newPhone && (user?.verifiedPhone || user?.phone)) {
+      setNewPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    }
     setNewHouseNo("");
     setNewStreet("");
     setNewLandmark("");
@@ -270,7 +281,7 @@ export function CartPage() {
     setEditingAddress(address);
     setNewTag(address.tag);
     setNewName(address.name);
-    setNewPhone(address.phone);
+    setNewPhone(extractIndianNationalDigits(address.phone));
     setNewHouseNo(address.houseNo);
     setNewStreet(address.street);
     setNewLandmark(address.landmark || "");
@@ -319,11 +330,20 @@ export function CartPage() {
       toast.error("Please fill in house number and street name");
       return;
     }
+    const phoneDigits =
+      newPhone.trim() || extractIndianNationalDigits(user?.verifiedPhone || user?.phone);
+    if (phoneDigits) {
+      const phoneCheck = validatePhoneNumber(phoneDigits, DEFAULT_INDIA_COUNTRY_CODE);
+      if (!phoneCheck.valid) {
+        toast.error(phoneCheck.error || "Please enter a valid 10-digit mobile number.");
+        return;
+      }
+    }
     try {
       const addressData = {
         tag: newTag,
         name: newName.trim() || user.name || "Customer",
-        phone: newPhone.trim() || user.phone || "",
+        phone: formatStoredIndianPhone(phoneDigits),
         houseNo: newHouseNo.trim(),
         street: newStreet.trim(),
         landmark: newLandmark.trim(),
@@ -1713,16 +1733,27 @@ export function CartPage() {
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1">
+                      <label className="text-[11px] font-bold text-on-surface-variant block mb-1" htmlFor="cart-address-phone">
                         Phone Number
                       </label>
-                      <input
-                        type="text"
-                        value={newPhone}
-                        onChange={(e) => setNewPhone(e.target.value)}
-                        placeholder="+91..."
-                        className="w-full px-3 py-2 rounded-xl bg-surface-container-low text-xs border border-outline-variant/20 focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
+                      <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-low focus-within:ring-1 focus-within:ring-primary">
+                        <span
+                          aria-label="Country code +91"
+                          className="shrink-0 border-r border-outline-variant/20 px-2.5 py-2 text-xs font-bold text-on-surface select-none"
+                        >
+                          +91
+                        </span>
+                        <input
+                          id="cart-address-phone"
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          value={newPhone}
+                          onChange={(e) => setNewPhone(sanitizeIndianPhoneInput(e.target.value))}
+                          placeholder="10-digit number"
+                          className="w-full min-w-0 bg-transparent px-2.5 py-2 text-xs text-on-surface focus:outline-none"
+                        />
+                      </div>
                     </div>
                   </div>
 
