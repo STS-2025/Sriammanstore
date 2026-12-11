@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { orderService } from "../services/orderService";
 import { addressService } from "../services/addressService";
 import { wishlistService } from "../services/wishlistService";
-import { coinService } from "../services/coinService";
+import { calculateVaultCoins, coinService } from "../services/coinService";
 import { notificationService } from "../services/notificationService";
 import { toast } from "sonner";
 
@@ -27,6 +27,7 @@ interface AccountSummary {
   savedAddresses: number;
   wishlistItems: number;
   smartCoins: number;
+  vaultCoins: number;
   unreadNotifications: number;
   isVip: boolean;
 }
@@ -37,6 +38,7 @@ const EMPTY_SUMMARY: AccountSummary = {
   savedAddresses: 0,
   wishlistItems: 0,
   smartCoins: 0,
+  vaultCoins: 0,
   unreadNotifications: 0,
   isVip: false,
 };
@@ -83,6 +85,7 @@ function AccountPage() {
           coinsResult.status === "fulfilled" && typeof coinsResult.value === "number"
             ? coinsResult.value
             : user.smartCoins ?? user.coins ?? 0,
+        vaultCoins: Math.max(calculateVaultCoins(orders), user.vaultCoins ?? 0),
         unreadNotifications: notifications.filter((notification) => !notification.read).length,
         isVip: calculatedVip || Boolean(user.isVIP),
       };
@@ -210,7 +213,10 @@ function AccountPage() {
       detail: "Balance and reward history",
       icon: "monetization_on",
       to: "/rewards",
-      badge: `${summary.smartCoins} Available`,
+      badge:
+        summary.vaultCoins > 0
+          ? `${summary.smartCoins} Redeemable · ${summary.vaultCoins} Vault`
+          : `${summary.smartCoins} Available`,
     },
     {
       label: "VIP Benefits",

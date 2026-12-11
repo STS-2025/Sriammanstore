@@ -4,11 +4,13 @@ import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import {
+  calculateVaultCoins,
   coinService,
   convertCoinsToRupees,
   getCoinExpiryDate,
   OFFICIAL_COIN_CONVERSION_RATE,
 } from "../services/coinService";
+import { orderService } from "../services/orderService";
 import { referralService } from "../services/referralService";
 import {
   LEGACY_CHECKOUT_DEFAULTS,
@@ -19,6 +21,7 @@ import type { CoinTransaction, ReferralFriend, StoreInfo } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import { authManager } from "../services/authAdapter";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 export const Route = createFileRoute("/rewards")({
   head: () => ({
@@ -47,10 +50,12 @@ export function RewardsPage() {
   const [loading, setLoading] = useState(true);
   const [rewardsError, setRewardsError] = useState<string | null>(null);
   const [verifiedBalance, setVerifiedBalance] = useState<number | null>(null);
+  const [vaultBalance, setVaultBalance] = useState<number | null>(null);
 
   // Activity filter & pagination
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [displayCount, setDisplayCount] = useState<number>(5);
+  const [copiedCode, triggerCopiedCode] = useTransientFlag(1500);
 
   const activeRequestRef = useRef<number>(0);
 
@@ -66,14 +71,23 @@ export function RewardsPage() {
     setRewardsError(null);
 
     try {
-      const [historyResult, referralsResult, storeResult, balanceResult, coinPolicyResult] =
-        await Promise.allSettled([
-          coinService.getCoinHistory(user.id, user.legacySassId),
-          referralService.getReferrals(user.id, user.legacySassId),
-          settingsService.getStoreInfo(),
-          coinService.getUserCoins(user.id, user.legacySassId),
-          settingsService.getLegacyCheckoutSettings(),
-        ]);
+      const [
+        historyResult,
+        referralsResult,
+        storeResult,
+        balanceResult,
+        coinPolicyResult,
+        ordersResult,
+        vaultResult,
+      ] = await Promise.allSettled([
+        coinService.getCoinHistory(user.id, user.legacySassId),
+        referralService.getReferrals(user.id, user.legacySassId),
+        settingsService.getStoreInfo(),
+        coinService.getUserCoins(user.id, user.legacySassId),
+        settingsService.getLegacyCheckoutSettings(),
+        orderService.getOrders(user.id, user.legacySassId),
+        coinService.getVaultCoins(user.id, user.legacySassId),
+      ]);
 
       // If a newer request was dispatched while this was in flight, discard this result
       if (requestId !== activeRequestRef.current) {
@@ -106,6 +120,16 @@ export function RewardsPage() {
         setVerifiedBalance(balanceResult.value);
       }
       if (coinPolicyResult.status === "fulfilled") setCoinPolicy(coinPolicyResult.value);
+
+      const orderVault =
+        ordersResult.status === "fulfilled"
+          ? calculateVaultCoins(ordersResult.value || [])
+          : 0;
+      const profileVault =
+        vaultResult.status === "fulfilled" && typeof vaultResult.value === "number"
+          ? vaultResult.value
+          : user.vaultCoins ?? 0;
+      setVaultBalance(Math.max(orderVault, profileVault));
 
       // Terminal error state: if both coin history and balance failed, display actionable error
       if (historyResult.status === "rejected" && balanceResult.status === "rejected") {
@@ -191,6 +215,7 @@ export function RewardsPage() {
 
   // Balance display: prefers authoritative balance from storage, fallback to user.smartCoins or ledger net balance
   const coinBalance = verifiedBalance ?? user?.smartCoins ?? user?.coins ?? ledgerStats.netBalance;
+  const vaultCoins = vaultBalance ?? user?.vaultCoins ?? 0;
   const cashEquivalent = convertCoinsToRupees(coinBalance, effectiveConversionRate).toFixed(2);
 
   // Referral copy handler
@@ -200,7 +225,10 @@ export function RewardsPage() {
       toast.error("Referral code not available");
       return;
     }
-    navigator.clipboard.writeText(code);
+    if (navigator?.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code);
+    }
+    triggerCopiedCode();
     toast.success(`Referral code "${code}" copied to clipboard!`);
   };
 
@@ -364,10 +392,10 @@ export function RewardsPage() {
                     </div>
                     <div>
                       <span className="font-headline-sm text-[10px] uppercase font-bold text-amber-800 tracking-wider block">
-                        AVAILABLE BALANCE
+                        REDEEMABLE BALANCE
                       </span>
                       <h3 className="font-headline-lg text-base font-bold text-on-surface sm:text-lg">
-                        Smart Coins Vault
+                        Redeemable Coins &amp; Vault
                       </h3>
                     </div>
                   </div>
@@ -393,8 +421,35 @@ export function RewardsPage() {
                 </div>
 
                 <p className="mb-4 hidden text-xs leading-relaxed text-on-surface-variant sm:mb-6 sm:block">
-                  Apply seamlessly on your cart summary during checkout with no minimum order constraints. Valid across Mara Chekku Oils, Heirloom Rice, & Farm Fresh Greens.
+                  Redeemable coins can be applied right away on Payment. Coins earned from placed orders stay in your Vault and unlock once delivered.
                 </p>
+
+                {/* Separate Redeemable vs Coins in Vault breakdown */}
+                <div className="mb-4 grid grid-cols-2 gap-2 sm:mb-5 sm:gap-3">
+                  <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/70 p-2.5 sm:rounded-2xl sm:p-3.5">
+                    <span className="block text-[9px] font-bold uppercase text-emerald-800 sm:text-[10px]">
+                      Redeemable Coins
+                    </span>
+                    <span
+                      data-testid="rewards-redeemable-coins"
+                      className="font-headline-sm text-sm font-black text-emerald-900 sm:text-base"
+                    >
+                      {coinBalance} Coins
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 p-2.5 sm:rounded-2xl sm:p-3.5">
+                    <span className="flex items-center gap-1 text-[9px] font-bold uppercase text-amber-800 sm:text-[10px]">
+                      <span className="material-symbols-outlined text-[12px]">lock</span>
+                      Coins in Vault
+                    </span>
+                    <span
+                      data-testid="rewards-vault-coins"
+                      className="font-headline-sm text-sm font-black text-amber-900 sm:text-base"
+                    >
+                      {vaultCoins} Coins
+                    </span>
+                  </div>
+                </div>
 
                 {/* Monthly Ledger Stats Pills */}
                 <div className="mb-4 grid grid-cols-2 gap-2 sm:mb-6 sm:gap-3">
@@ -661,11 +716,18 @@ export function RewardsPage() {
                     </span>
                     <button
                       type="button"
+                      aria-label="Copy referral code"
                       onClick={handleCopyReferral}
-                      className="bg-[#005f3f] hover:bg-[#004e33] text-white px-3.5 py-1.5 rounded-xl font-headline-sm text-xs font-bold flex items-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer"
+                      className={`text-white px-3.5 py-1.5 rounded-xl font-headline-sm text-xs font-bold flex items-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer ${
+                        copiedCode
+                          ? "action-copy-confetti bg-emerald-600 ring-2 ring-emerald-300"
+                          : "bg-[#005f3f] hover:bg-[#004e33]"
+                      }`}
                     >
-                      <span className="material-symbols-outlined text-[15px]">content_copy</span>
-                      <span>Copy</span>
+                      <span className="material-symbols-outlined text-[15px]">
+                        {copiedCode ? "check" : "content_copy"}
+                      </span>
+                      <span>{copiedCode ? "Copied ✓" : "Copy"}</span>
                     </button>
                   </div>
                 </div>

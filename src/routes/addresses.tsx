@@ -21,6 +21,7 @@ import type { Address } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
 import { AddressAutocompleteInput } from "../components/location/AddressAutocompleteInput";
+import { useTransientValue } from "../hooks/useTransientAction";
 import { LazyLocationPinPicker } from "../components/location/LazyLocationPinPicker";
 import {
   reverseGeocodeCoordinates,
@@ -87,6 +88,7 @@ export function AddressesPage() {
   const [loading, setLoading] = useState(true);
   const [deliveryConfig, setDeliveryConfig] =
     useState<StoreDeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
+  const [highlightedAddressId, triggerHighlightedAddress] = useTransientValue<string>(1400);
 
   // Modal state
   const [showModal, setShowModal] = useState(false);
@@ -249,6 +251,7 @@ export function AddressesPage() {
     if (!user) return;
     try {
       await addressService.setDefaultAddress(id, user.id);
+      triggerHighlightedAddress(id);
       toast.success("Default delivery address updated");
       await loadAddresses();
     } catch (err: any) {
@@ -299,13 +302,15 @@ export function AddressesPage() {
           userId: user.id,
         });
         setAddresses((current) => current.map((address) => address.id === updated.id ? updated : address));
+        triggerHighlightedAddress(updated.id);
         toast.success("Address updated successfully!");
       } else {
-        await addressService.addAddress({
+        const created = await addressService.addAddress({
           ...addressData,
           userId: user.id,
           isDefault: addresses.length === 0 || searchParams.makeDefault === true,
         });
+        if (created?.id) triggerHighlightedAddress(created.id);
         toast.success("Address added successfully!");
       }
 
@@ -379,9 +384,9 @@ export function AddressesPage() {
               <button
               type="button"
               onClick={handleOpenAddModal}
-              className="inline-flex w-[45%] h-10 ml-auto items-center justify-center rounded-xl bg-green-800 text-sm font-bold text-white shadow-md transition hover:bg-green-900 sm:w-auto md:px-7 md:py-4 md:text-lg"
+              className="inline-flex w-[45%] h-7 gap-1 ml-auto items-center justify-center rounded-xl bg-green-800 text-sm font-bold text-white shadow-md transition hover:bg-green-900 sm:w-auto md:px-7 md:py-4 md:text-lg"
             >
-              <Plus size={22} strokeWidth={2.5} />
+              <Plus size={20} strokeWidth={2.5} />
               <span>Add New Address</span>
             </button>
             </div>
@@ -451,21 +456,32 @@ export function AddressesPage() {
                 return (
                   <div
                     key={addr.id}
-                    className={`grid grid-cols-[32px_minmax(0,1fr)] rounded-2xl border p-2 pt-0 shadow-sm transition-colors sm:grid-cols-[76px_minmax(0,1fr)_auto] sm:gap-5 sm:p-6 ${addr.isDefault ? "border-green-200 bg-green-50/70" : "border-gray-200 bg-white"}`}
+                    data-testid={`saved-address-card-${addr.id}`}
+                    className={`grid grid-cols-[32px_minmax(0,1fr)] rounded-2xl border p-2 pt-0 -mt-4 shadow-sm transition-colors sm:grid-cols-[76px_minmax(0,1fr)_auto] sm:gap-5 sm:p-6 sm:mt-0 ${
+                      highlightedAddressId === addr.id ? "action-card-flash ring-2 ring-emerald-400/50 " : ""
+                    }${addr.isDefault ? "border-green-200 bg-green-50/70" : "border-gray-200 bg-white"}`}
                   >
-                    <span className={`flex h-6 w-6 mt-1.5 items-center justify-center self-start rounded-2xl sm:h-16 sm:w-16 ${addr.tag === "Home" ? "bg-green-100 text-green-700" : addr.tag === "Work" ? "bg-amber-100 text-amber-700" : "bg-violet-100 text-violet-700"}`}>
+                    <span className={`flex h-5 w-5 mt-1.5 items-center justify-center self-start rounded-2xl sm:h-16 sm:w-16 ${addr.tag === "Home" ? "bg-green-100 text-green-700" : addr.tag === "Work" ? "bg-amber-100 text-amber-700" : "bg-violet-100 text-violet-700"}`}>
                       {addr.tag === "Home" ? (
-                        <Home size={30} />
+                        <Home size={25} />
                       ) : addr.tag === "Work" ? (
-                        <BriefcaseBusiness size={30} />
+                        <BriefcaseBusiness size={25} />
                       ) : (
-                        <MapPin size={30} />
+                        <MapPin size={25} />
                       )}
                     </span>
                     <div className="min-w-0">
-                      <div className="mb-1 h-9 flex flex-wrap items-center gap-2">
-                        <h2 className="text-lg font-extrabold text-gray-950 sm:text-xl">{addr.tag}</h2>
-                        {addr.isDefault && <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">Default</span>}
+                      <div className="mb-1 h-9 flex flex-wrap items-center gap-1">
+                        <h3 className="text-lg font-extrabold text-gray-950 sm:text-xl">{addr.tag}</h3>
+                        {addr.isDefault && (
+                          <span
+                            className={`rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800 ${
+                              highlightedAddressId === addr.id ? "action-badge-stamp" : ""
+                            }`}
+                          >
+                            Default
+                          </span>
+                        )}
                       </div>
                       <p className="text-sm leading-relaxed text-gray-700 sm:text-base">
                         {[addr.houseNo, addr.street, addr.landmark, `${addr.city} – ${addr.pincode}`].filter(Boolean).join(", ")}
@@ -478,7 +494,7 @@ export function AddressesPage() {
                       </p>
                     </div>
 
-                    <div className="col-span-2 flex items-center justify-between border-t border-gray-200 pt-3 sm:col-span-1 sm:min-w-[150px] sm:flex-col sm:items-end sm:justify-between sm:border-0 sm:pt-0">
+                    <div className="col-span-2 flex items-center justify-between border-t border-gray-200 pt-1 sm:col-span-1 sm:min-w-[150px] sm:flex-col sm:items-end sm:justify-between sm:border-0 sm:pt-0">
                       <div className="flex gap-2">
                       <button
                         type="button"
@@ -500,8 +516,8 @@ export function AddressesPage() {
                       {addr.isDefault ? (
                         <span className="hidden items-center gap-2 text-sm font-bold text-green-800 sm:flex"><CheckCircle2 size={19} />Default Address</span>
                       ) : (
-                        <button type="button" onClick={() => handleSetDefault(addr.id)} className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 hover:text-green-700 sm:text-sm">
-                          <Circle size={19} />Set as Default
+                        <button type="button" onClick={() => handleSetDefault(addr.id)} className="inline-flex items-center gap-1 text-[10px] font-semibold text-gray-700 hover:text-green-700 sm:text-sm">
+                          <Circle size={15} />Set as Default
                         </button>
                       )}
                     </div>
@@ -517,7 +533,7 @@ export function AddressesPage() {
       {showModal && (
         <div className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md overflow-hidden rounded-3xl border border-outline-variant/20 bg-surface-container-lowest shadow-2xl">
-            <ScrollableListContainer className="max-h-[90vh] p-6">
+            <ScrollableListContainer containOverscroll className="max-h-[90vh] p-6">
             <div className="flex items-center justify-between gap-3 mb-4">
               <div role="group" aria-label="Address tag" className="flex flex-1 gap-2 text-xs">
                 {(["Home", "Work", "Other"] as const).map((t) => (

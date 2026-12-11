@@ -7,6 +7,11 @@ import { StoreFooter } from "../components/layout/StoreFooter";
 import { OrderProductImage } from "../components/product/OrderProductImage";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
+import {
+  WishlistImageAnimationOverlay,
+  WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+} from "../components/product/WishlistImageAnimationOverlay";
+import { useTransientValue } from "../hooks/useTransientAction";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { SmartImage } from "../components/ui/SmartImage";
 import { productService } from "../services/productService";
@@ -87,6 +92,9 @@ export function WishlistPage() {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const [movingItemId, setMovingItemId] = useState<string | null>(null);
+  const [justWishlistedProdId, triggerJustWishlistedProd] = useTransientValue<string>(
+    WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+  );
 
   useEffect(() => {
     if (activeWishlistId === "all" && wishlists.length > 0) {
@@ -778,7 +786,7 @@ export function WishlistPage() {
                                       <span className="material-symbols-outlined text-[18px]">close</span>
                                     </button>
                                   </div>
-                                  <ScrollableListContainer className="flex max-h-64 flex-col gap-1">
+                                  <ScrollableListContainer containOverscroll className="flex max-h-64 flex-col gap-1">
                                     {wishlists.map((wl) => (
                                       <button
                                         key={wl.id}
@@ -865,18 +873,20 @@ export function WishlistPage() {
                             className="h-full w-full scale-105 object-contain hover:scale-110 transition-transform duration-300 drop-shadow-sm select-none sm:scale-100 sm:hover:scale-105"
                             loading="lazy"
                           />
+                          <WishlistImageAnimationOverlay active={justWishlistedProdId === prod.id} />
                           <WishlistHeartButton
                             active={wish}
                             onToggle={async () => {
                               try {
                                 const added = await toggleWishlist(prod, 0);
                                 if (added) {
+                                  triggerJustWishlistedProd(prod.id);
                                   toast.success(`Added ${prod.name} to your wishlist`);
-                                } else {
-                                  toast.error("Failed to add to wishlist");
                                 }
+                                return added;
                               } catch (err: any) {
                                 toast.error(err.message || "Failed to toggle wishlist");
+                                return undefined;
                               }
                             }}
                             className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-surface-container-lowest/95 text-rose-600 shadow-md hover:scale-110 transition-transform"

@@ -14,6 +14,7 @@ import { orderService } from "../services/orderService";
 import { supportService } from "../services/supportService";
 import type { Order, OrderStatus } from "../types";
 import { extractUniqueOrderProducts, getOrderRatingRecord } from "../utils/ratingUtils";
+import { useTransientValue } from "../hooks/useTransientAction";
 
 const RATING_LABELS = ["Poor", "Fair", "Good", "Very Good", "Excellent"] as const;
 
@@ -289,6 +290,8 @@ export function OrdersPage() {
   const [reviewComment, setReviewComment] = useState("");
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
+  const [reorderedOrderId, triggerReorderedOrder] = useTransientValue<string>(1200);
+  const [justRatedOrderId, triggerJustRatedOrder] = useTransientValue<string>(1800);
 
   const loadOrders = useCallback(async () => {
     await ordersQuery.refetch();
@@ -349,6 +352,7 @@ export function OrdersPage() {
       const result = await orderService.reorder(order, user.id);
       await refreshCart();
       if (result.addedCount > 0) {
+        triggerReorderedOrder(order.orderId);
         toast.success(`Added ${result.addedCount} item${result.addedCount === 1 ? "" : "s"} to your cart${result.unavailableCount ? `; ${result.unavailableCount} unavailable` : ""}.`);
         void navigate({ to: "/cart" });
       } else {
@@ -435,9 +439,11 @@ export function OrdersPage() {
       toast.success(
         `Thanks for rating Order #${reviewOrder.orderId}! Applied ${reviewRating}★ to ${uniqueCount} product${uniqueCount === 1 ? "" : "s"}.`,
       );
+      const ratedId = reviewOrder.orderId;
       setReviewComment("");
       setReviewRating(5);
       setReviewOrder(null);
+      triggerJustRatedOrder(ratedId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not submit your review");
     } finally {
@@ -492,6 +498,8 @@ export function OrdersPage() {
               onReorder={() => void handleReorder(selectedOrder)}
               onReview={() => openReviewModal(selectedOrder)}
               isReordering={isReordering}
+              isJustReordered={reorderedOrderId === selectedOrder.orderId}
+              isJustRated={justRatedOrderId === selectedOrder.orderId}
             />
           ) : orders.length === 0 ? (
             <section data-testid="empty-orders-view" className="mx-auto max-w-xl rounded-3xl border border-outline-variant/20 bg-white p-10 text-center shadow-sm">
@@ -533,6 +541,8 @@ export function OrdersPage() {
                         onReorder={() => void handleReorder(order)}
                         onRate={() => openReviewModal(order)}
                         isReordering={isReordering}
+                        isJustReordered={reorderedOrderId === order.orderId}
+                        isJustRated={justRatedOrderId === order.orderId}
                       />
                     </div>
                   ))}
@@ -650,7 +660,7 @@ function FilterButton({ active, children, onClick }: { active: boolean; children
   return <button type="button" role="tab" aria-selected={active} onClick={onClick} className={`shrink-0 whitespace-nowrap rounded-full px-3 py-2 text-xs font-bold transition-colors sm:px-4 sm:py-2.5 ${active ? "bg-primary text-white shadow-xs" : "border border-outline-variant/20 bg-white text-on-surface-variant hover:text-primary"}`}>{children}</button>;
 }
 
-function OrderCard({ order, onOpen, onReorder, onRate, isReordering }: { order: Order; onOpen: () => void; onReorder: () => void; onRate: () => void; isReordering: boolean }) {
+function OrderCard({ order, onOpen, onReorder, onRate, isReordering, isJustReordered = false, isJustRated = false }: { order: Order; onOpen: () => void; onReorder: () => void; onRate: () => void; isReordering: boolean; isJustReordered?: boolean; isJustRated?: boolean }) {
   const itemCount = order.items.reduce((count, item) => count + item.quantity, 0);
   const placedAt = formatDate(order.createdAt, true);
   const productsToShow = order.items.slice(0, 2);
@@ -660,7 +670,7 @@ function OrderCard({ order, onOpen, onReorder, onRate, isReordering }: { order: 
   const canRate = order.status === "delivered" && !existingRating;
   return <article data-testid={`order-history-card-${order.orderId}`} tabIndex={0} onClick={onOpen} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }} className="cursor-pointer overflow-hidden rounded-2xl border border-outline-variant/20 bg-white shadow-sm transition-colors hover:border-primary/40 hover:shadow-md">
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-outline-variant/15 bg-surface-container-lowest px-4 py-3 sm:px-5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2"><h2 className="text-sm font-extrabold text-on-surface">Order #{order.orderId}</h2><span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${statusClasses(order)}`}>{getDisplayStatus(order)}</span>{existingRating && <span data-testid={`order-rated-badge-${order.orderId}`} className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-black text-amber-900">★ {existingRating.rating}/5 Rated</span>}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2"><h2 className="text-sm font-extrabold text-on-surface">Order #{order.orderId}</h2><span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${statusClasses(order)}`}>{getDisplayStatus(order)}</span>{existingRating && <span data-testid={`order-rated-badge-${order.orderId}`} className={`inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-black text-amber-900 ${isJustRated ? "action-badge-stamp ring-2 ring-amber-300/70" : ""}`}>★ {existingRating.rating}/5 Rated</span>}</div>
       <time className="text-xs text-on-surface-variant">{placedAt || "Date unavailable"}</time>
     </header>
     <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_210px] lg:items-center">
@@ -701,7 +711,7 @@ function OrderCard({ order, onOpen, onReorder, onRate, isReordering }: { order: 
               <span>★</span>Rate Order
             </button>
           )}
-          <button type="button" disabled={isReordering} onClick={(event) => { event.stopPropagation(); onReorder(); }} className="inline-flex min-h-10 items-center justify-center rounded-xl border border-primary/30 px-3 py-2 text-xs font-bold text-primary hover:bg-primary/5 disabled:opacity-60">Reorder</button>
+          <button type="button" aria-label="Reorder" disabled={isReordering} onClick={(event) => { event.stopPropagation(); onReorder(); }} className={`inline-flex min-h-10 items-center justify-center rounded-xl border px-3 py-2 text-xs font-bold transition-all disabled:opacity-60 ${isJustReordered ? "action-pop-sparkle border-emerald-400 bg-emerald-50 text-emerald-800" : "border-primary/30 text-primary hover:bg-primary/5"}`}>{isJustReordered ? "Added to Cart ✓" : "Reorder"}</button>
           <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary-container" aria-label={`View details for order ${order.orderId}`}>
             View Details<span className="material-symbols-outlined text-base">arrow_forward</span>
           </button>
@@ -711,7 +721,7 @@ function OrderCard({ order, onOpen, onReorder, onRate, isReordering }: { order: 
   </article>;
 }
 
-function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, onReorder, onReview, isReordering }: {
+function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, onReorder, onReview, isReordering, isJustReordered = false, isJustRated = false }: {
   order: Order;
   onBack: () => void;
   onInvoice: () => void;
@@ -721,6 +731,8 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
   onReorder: () => void;
   onReview: () => void;
   isReordering: boolean;
+  isJustReordered?: boolean;
+  isJustRated?: boolean;
 }) {
   const itemCount = order.items.reduce((count, item) => count + item.quantity, 0);
   const address = [order.deliveryAddress.houseNo, order.deliveryAddress.street, order.deliveryAddress.landmark, order.deliveryAddress.city, order.deliveryAddress.pincode].filter(Boolean).join(", ");
@@ -752,14 +764,35 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
 
         {order.status === "delivered" && (
           existingRating ? (
-            <section data-testid="order-submitted-rating-card" className="rounded-3xl border border-amber-200/80 bg-amber-50/70 p-5 sm:p-6">
+            <section data-testid="order-submitted-rating-card" className={`rounded-3xl border border-amber-200/80 bg-amber-50/70 p-5 sm:p-6 ${isJustRated ? "action-card-flash ring-2 ring-amber-300/60" : ""}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-extrabold text-on-surface">Your Order Rating</h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-extrabold text-on-surface">Your Order Rating</h2>
+                  {isJustRated && (
+                    <span className="action-badge-stamp rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
+                      Rated ✓
+                    </span>
+                  )}
+                </div>
                 <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">★ {existingRating.rating} / 5</span>
               </div>
               <div className="mt-2 flex items-center gap-1 text-amber-500" aria-label={`Rated ${existingRating.rating} out of 5 stars`}>
                 {[1, 2, 3, 4, 5].map((star) => (
-                  <span key={star} className={star <= existingRating.rating ? "text-lg text-amber-500" : "text-lg text-slate-300"}>★</span>
+                  <span
+                    key={star}
+                    style={
+                      star <= existingRating.rating && isJustRated
+                        ? { animationDelay: `${(star - 1) * 70}ms` }
+                        : undefined
+                    }
+                    className={`${
+                      star <= existingRating.rating
+                        ? `text-lg text-amber-500 ${isJustRated ? "action-star-wave" : ""}`
+                        : "text-lg text-slate-300"
+                    }`}
+                  >
+                    ★
+                  </span>
                 ))}
               </div>
               {existingRating.comment && (

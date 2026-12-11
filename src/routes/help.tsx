@@ -6,6 +6,7 @@ import { StoreFooter } from "../components/layout/StoreFooter";
 import { supportService, type ReportedProblem, type ProductRequest } from "../services/supportService";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 export const Route = createFileRoute("/help")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -66,6 +67,8 @@ export function HelpPage() {
     searchParams.category ? `Category: ${searchParams.category}` : "",
   );
   const [myRequests, setMyRequests] = useState<ProductRequest[]>([]);
+  const [ticketJustSent, triggerTicketJustSent] = useTransientFlag(2200);
+  const [requestJustSent, triggerRequestJustSent] = useTransientFlag(2200);
 
   useEffect(() => {
     if (searchParams.tab === "request") {
@@ -123,6 +126,7 @@ export function HelpPage() {
       setMyTickets((prev) => [ticket, ...prev]);
       setRepMessage("");
       setRepOrderId("");
+      triggerTicketJustSent();
       toast.success("Support ticket logged! Our team will contact you shortly.");
     } catch (err: any) {
       toast.error(err.message || "Failed to submit ticket");
@@ -147,6 +151,7 @@ export function HelpPage() {
       setReqName("");
       setReqBrand("");
       setReqNotes("");
+      triggerRequestJustSent();
       toast.success("Product request recorded! Our sourcing team has been notified.");
     } catch (err: any) {
       toast.error(err.message || "Failed to submit product request");
@@ -322,12 +327,25 @@ export function HelpPage() {
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    className="bg-primary hover:bg-primary-container text-white px-6 py-3 rounded-2xl font-headline-sm text-xs font-bold shadow-md cursor-pointer"
-                  >
-                    Submit Support Ticket
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      className="bg-primary hover:bg-primary-container text-white px-6 py-3 rounded-2xl font-headline-sm text-xs font-bold shadow-md cursor-pointer"
+                    >
+                      Submit Support Ticket
+                    </button>
+                    {ticketJustSent && (
+                      <span
+                        data-testid="ticket-sent-confirmation"
+                        className="action-pill-pop inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-black text-emerald-800"
+                      >
+                        <span className="action-plane-launch material-symbols-outlined text-[15px]">
+                          send
+                        </span>
+                        Sent ✓
+                      </span>
+                    )}
+                  </div>
                 </form>
               </div>
 
@@ -428,12 +446,25 @@ export function HelpPage() {
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    className="bg-primary hover:bg-primary-container text-white px-6 py-3 rounded-2xl font-headline-sm text-xs font-bold shadow-md cursor-pointer"
-                  >
-                    Submit Sourcing Request
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="submit"
+                      className="bg-primary hover:bg-primary-container text-white px-6 py-3 rounded-2xl font-headline-sm text-xs font-bold shadow-md cursor-pointer"
+                    >
+                      Submit Sourcing Request
+                    </button>
+                    {requestJustSent && (
+                      <span
+                        data-testid="request-sent-confirmation"
+                        className="action-pill-pop inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-black text-emerald-800"
+                      >
+                        <span className="action-plane-launch material-symbols-outlined text-[15px]">
+                          send
+                        </span>
+                        Sent ✓
+                      </span>
+                    )}
+                  </div>
                 </form>
               </div>
 

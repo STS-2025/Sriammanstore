@@ -8,7 +8,7 @@ import { CheckoutProgressBar } from "../components/checkout/CheckoutProgressBar"
 import { OrderBillSummary } from "../components/checkout/OrderBillSummary";
 import { SmartImage } from "../components/ui/SmartImage";
 import { CartDiscountControls } from "../components/checkout/CartDiscountControls";
-import { useCart } from "../context/CartContext";
+import { useCart, type VerifiedOrderDeliveryPhoneState } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
 import { addressService } from "../services/addressService";
@@ -26,6 +26,7 @@ import type { Address, DeliverySlot } from "../types";
 import { toast } from "sonner";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 /**
  * Safely normalizes and humanizes checkout errors so that internal Firestore
@@ -148,6 +149,8 @@ export function CheckoutPage() {
     finalTotal,
     selectedAddressId,
     pinnedAddress,
+    recipientPhone: contextRecipientPhone,
+    verifiedOrderDeliveryPhone: contextVerifiedOrderDeliveryPhone,
     selectedSlotId,
     paymentMethod,
     selectedUpiId,
@@ -155,6 +158,8 @@ export function CheckoutPage() {
     guestCartSyncError,
     syncGuestCart,
     setSelectedAddressId,
+    setRecipientPhone: setContextRecipientPhone,
+    setVerifiedOrderDeliveryPhone: setContextVerifiedOrderDeliveryPhone,
     setSelectedSlotId,
     setPaymentMethod,
     setSelectedUpiId,
@@ -205,6 +210,8 @@ export function CheckoutPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+  const [placedOrderEarnedCoins, setPlacedOrderEarnedCoins] = useState(0);
+  const [copiedUpiId, triggerCopiedUpiId] = useTransientFlag(1500);
 
   // Confirmation and payment form state
   const [includeGstin, setIncludeGstin] = useState(false);
@@ -212,10 +219,18 @@ export function CheckoutPage() {
   const [cardCvv, setCardCvv] = useState("");
   const [upiVerified, setUpiVerified] = useState(true);
   const [showPhoneVerificationModal, setShowPhoneVerificationModal] = useState(false);
-  const [verifiedOrderDeliveryPhone, setVerifiedOrderDeliveryPhone] = useState<{
-    verifiedPhone: string;
-    forAddressPhone: string;
-  } | null>(null);
+  const [localVerifiedOrderDeliveryPhone, setLocalVerifiedOrderDeliveryPhone] =
+    useState<VerifiedOrderDeliveryPhoneState | null>(null);
+  const verifiedOrderDeliveryPhone =
+    contextVerifiedOrderDeliveryPhone !== undefined
+      ? contextVerifiedOrderDeliveryPhone
+      : localVerifiedOrderDeliveryPhone;
+  const setVerifiedOrderDeliveryPhone = (
+    value: VerifiedOrderDeliveryPhoneState | null
+  ) => {
+    setLocalVerifiedOrderDeliveryPhone(value);
+    setContextVerifiedOrderDeliveryPhone?.(value);
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(new Date()), 30_000);
@@ -243,14 +258,11 @@ export function CheckoutPage() {
         }
         if (pConfig) setPaymentConfig(pConfig);
 
-        // Restore or initialize selected address
+        // Keep user's explicit selection only; never auto-select a default address behind their back.
         if (pinnedAddress?.id === selectedAddressId) {
           // Keep a pin-selected checkout location in place for this checkout session.
         } else if (selectedAddressId && addrList?.some((a) => a.id === selectedAddressId)) {
           // Keep current selected address
-        } else {
-          const defaultAddr = addrList?.find((a) => a.isDefault) || addrList?.[0];
-          if (defaultAddr) setSelectedAddressId(defaultAddr.id);
         }
 
         setConfiguredDeliverySlots(slots || []);
@@ -283,9 +295,11 @@ export function CheckoutPage() {
     return addresses.find((a) => a.id === selectedAddressId) || addresses[0] || null;
   }, [addresses, pinnedAddress, selectedAddressId]);
   const accountPhone = user?.verifiedPhone?.trim() || user?.phone?.trim() || "";
-  const selectedAddressPhone = normalizePhoneForComparison(
-    selectedAddress?.phone?.trim() || accountPhone,
-  );
+  const rawTargetDeliveryPhone =
+    contextRecipientPhone?.trim() ||
+    selectedAddress?.phone?.trim() ||
+    accountPhone;
+  const selectedAddressPhone = normalizePhoneForComparison(rawTargetDeliveryPhone);
   const matchesAccountPhone = Boolean(
     user?.phoneVerified &&
     selectedAddressPhone &&
@@ -298,14 +312,12 @@ export function CheckoutPage() {
       selectedAddressPhone === normalizePhoneForComparison(verifiedOrderDeliveryPhone.verifiedPhone))
   );
   const isDeliveryPhoneVerified = Boolean(
-    user?.phoneVerified &&
     selectedAddressPhone &&
     (matchesAccountPhone || matchesOrderVerifiedPhone)
   );
   const activeOrderPhone =
     (!matchesAccountPhone && matchesOrderVerifiedPhone && verifiedOrderDeliveryPhone?.verifiedPhone) ||
-    selectedAddress?.phone?.trim() ||
-    accountPhone ||
+    rawTargetDeliveryPhone ||
     "";
 
   const selectedSlot = useMemo(() => {
@@ -560,8 +572,14 @@ export function CheckoutPage() {
         throw new Error("Order creation did not return a valid order identifier.");
       }
 
+      const earnedForOrder =
+        typeof order.coinsEarned === "number" && Number.isFinite(order.coinsEarned)
+          ? Math.max(0, Math.floor(order.coinsEarned))
+          : Math.floor(Math.max(0, cartSubtotal));
+      setPlacedOrderEarnedCoins(earnedForOrder);
       setPlacedOrderId(order.orderId);
       setVerifiedOrderDeliveryPhone(null);
+      setContextRecipientPhone?.("");
       void queryClient.invalidateQueries({ queryKey: ["customer-orders", user!.id] });
       void queryClient.invalidateQueries({ queryKey: ["account-summary", user!.id] });
       // Clear customer's cart only after confirmed successful order creation
@@ -827,15 +845,15 @@ export function CheckoutPage() {
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       <StoreHeader />
 
-      <main className="w-full pt-20 bg-surface min-h-[calc(100vh-80px)]">
-        <div className="max-w-[1320px] mx-auto px-margin-desktop py-4 sm:py-6">
+      <main className="w-full pt-20 pb-24 sm:pb-12 bg-surface min-h-[calc(100vh-80px)]">
+        <div className="max-w-[1320px] mx-auto px-margin-desktop py-2 sm:py-6">
           {/* {deliverySettingsError && (
             <div role="status" className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900">
               Delivery settings could not be loaded. The legacy default charges are being shown. {deliverySettingsError}
             </div>
           )} */}
           {/* Combined cart/delivery and confirmation/payment progress */}
-          <div className="mb-8">
+          <div className="mb-3">
             <CheckoutProgressBar
               currentStep={progressStep}
               cartItemCount={cartCount}
@@ -854,15 +872,15 @@ export function CheckoutPage() {
             />
           </div>
 
-          {/* Desktop Two-Column Checkout Layout */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Step 2: Confirm Details. Step 3: Payment. */}
-            <div className="lg:col-span-8 space-y-6">
+          {/* Single-column Stacked Checkout Flow (matching mobile & desktop order) */}
+          <div className="mx-auto max-w-3xl space-y-6">
+            {/* Step 2: Review & Confirm Details. Step 3: Payment. */}
+            <div className="space-y-6">
               {/* Mandatory Phone Verification Banner */}
               {(!user?.phoneVerified || (selectedAddress && !isDeliveryPhoneVerified)) && (
                 <div
                   data-testid="checkout-phone-verification-banner"
-                  className="bg-amber-500/10 border border-amber-500/30 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                  className="bg-amber-500/10 border border-amber-500/30 rounded-3xl p-5 shadow-sm flex flex-col sm:flex-row items-center sm:items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3.5">
                     <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-900 flex items-center justify-center shrink-0">
@@ -901,9 +919,9 @@ export function CheckoutPage() {
                 <>
                   <section
                     data-testid="confirm-details-section"
-                    className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm"
+                    className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 mb-2 sm:p-6 shadow-sm"
                   >
-                    <div className="flex items-center justify-between gap-3 mb-4">
+                    <div className="flex items-center justify-between gap-3 mb-2">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-[22px]">location_on</span>
                         <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
@@ -990,69 +1008,50 @@ export function CheckoutPage() {
                     </div>
                   </section>
 
-                  <section className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm">
-                    <div className="mb-4 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary text-[22px]">shopping_bag</span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
-                          Confirm Items ({cartCount})
-                        </h2>
-                      </div>
-                      <Link to="/cart" className="shrink-0 text-primary text-xs font-bold hover:underline">
-                        Edit Cart
-                      </Link>
-                    </div>
-                    <div className="divide-y divide-outline-variant/15">
-                      {items.map((item) => (
-                        <div key={item.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1.5">
-                            <SmartImage src={item.image} alt={item.name} className="h-full w-full object-contain" loading="lazy" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="break-words text-xs font-bold text-on-surface">{item.name}</p>
-                            <p className="text-[10px] text-on-surface-variant">
-                              {item.unitSize} {item.unit} · Qty: {item.quantity}
-                            </p>
-                          </div>
-                          <span className="shrink-0 text-xs font-extrabold text-on-surface">
-                            ₹{(item.price * item.quantity).toLocaleString("en-IN")}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  <section className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 shadow-sm flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        id="gstin_check"
-                        checked={includeGstin}
-                        onChange={(event) => setIncludeGstin(event.target.checked)}
-                        className="mt-0.5 accent-primary cursor-pointer"
-                      />
-                      <div className="min-w-0">
-                        <label htmlFor="gstin_check" className="font-headline-sm text-xs font-bold text-on-surface cursor-pointer">
-                          Include GSTIN for Business Purchase
-                        </label>
-                        {includeGstin && (
+                  {/* 2. Order Summary with GST bill checkbox */}
+                  <OrderBillSummary
+                    mode="checkout"
+                    hideCta
+                    gstSection={
+                      <div className="flex items-start justify-between gap-3 rounded-2xl border border-outline-variant/20 bg-surface-container-low/40 p-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
                           <input
-                            type="text"
-                            value={gstinNumber}
-                            onChange={(event) => setGstinNumber(event.target.value.toUpperCase())}
-                            placeholder="Enter 15-digit GSTIN"
-                            className="mt-2 w-full max-w-sm rounded-xl border border-outline-variant/20 bg-surface px-3 py-2 text-xs font-bold uppercase focus:outline-none focus:ring-1 focus:ring-primary"
+                            type="checkbox"
+                            id="gstin_check"
+                            checked={includeGstin}
+                            onChange={(event) => setIncludeGstin(event.target.checked)}
+                            className="mt-0.5 accent-primary cursor-pointer"
                           />
-                        )}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor="gstin_check"
+                              className="font-headline-sm text-xs font-bold text-on-surface cursor-pointer"
+                            >
+                              Include GSTIN for Business Purchase (GST Bill)
+                            </label>
+                            {includeGstin && (
+                              <input
+                                type="text"
+                                value={gstinNumber}
+                                onChange={(event) => setGstinNumber(event.target.value.toUpperCase())}
+                                placeholder="Enter 15-digit GSTIN"
+                                className="mt-2 w-full max-w-sm rounded-xl border border-outline-variant/20 bg-white px-3 py-2 text-xs font-bold uppercase focus:outline-none focus:ring-1 focus:ring-primary"
+                              />
+                            )}
+                          </div>
+                        </div>
+                        <span className="material-symbols-outlined shrink-0 text-outline text-[20px]">
+                          receipt_long
+                        </span>
                       </div>
-                    </div>
-                    <span className="material-symbols-outlined shrink-0 text-outline text-[20px]">receipt_long</span>
-                  </section>
+                    }
+                  />
 
+                  {/* 3. End of page: Continue to Payment option with bill amount */}
                   <div className="flex items-center justify-between gap-3 pt-2">
                     <Link
                       to="/cart"
-                      className="shrink-0 whitespace-nowrap rounded-2xl border border-outline-variant/30 px-3 sm:px-5 py-2.5 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5"
+                      className="shrink-0 whitespace-nowrap rounded-2xl border border-outline-variant/30 px-3 sm:px-5 py-3 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5"
                     >
                       <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                       <span>Back to Cart</span>
@@ -1060,18 +1059,43 @@ export function CheckoutPage() {
                     <button
                       type="button"
                       onClick={handleContinueToPayment}
-                      className="flex-1 rounded-2xl bg-primary px-3 sm:px-6 py-3 text-xs font-bold text-white shadow-md transition-all hover:bg-primary-container cursor-pointer"
+                      className="flex-1 rounded-2xl bg-primary px-3 sm:px-6 py-3.5 text-xs font-bold text-white shadow-md transition-all hover:bg-primary-container cursor-pointer flex items-center justify-center gap-2"
                     >
-                      Continue to Payment <span className="material-symbols-outlined ml-1 align-middle text-[16px]">arrow_forward</span>
+                      <span>
+                        Continue to Payment · ₹{finalTotal.toLocaleString("en-IN")}
+                      </span>
+                      <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
                     </button>
                   </div>
                 </>
               ) : (
-                /* ================= STEP 3: PAYMENT ONLY ================= */
+                /* ================= STEP 3: COUPONS -> COINS -> ORDER SUMMARY -> PAYMENT -> PLACE ORDER ================= */
                 <>
-                  {/* Payment Method Section */}
-                  <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm space-y-3 sm:space-y-4">
-                    <div className="flex items-center justify-between mb-2">
+                  {/* 1 & 2. Discount Options dropdown (Apply Coupon & Use Smart Coins) */}
+                  <CartDiscountControls defaultOpen={false} />
+
+                  {/* 3. Order Summary (Total MRP, Delivery charges, Discounts & Smart Coins, Total Payable) */}
+                  {cartSubtotal < checkoutSettings.minimumOrderAmount && (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                      Minimum order: ₹{checkoutSettings.minimumOrderAmount}.
+                      Add ₹{Math.ceil(checkoutSettings.minimumOrderAmount - cartSubtotal)} more to continue.
+                    </p>
+                  )}
+                  {cartCount > checkoutSettings.maxItemsPerOrder && (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                      Orders are limited to {checkoutSettings.maxItemsPerOrder} items. Remove some items to continue.
+                    </p>
+                  )}
+                  {isOrderCutoffPassed(checkoutSettings.orderCutoffTime) && (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                      Today's order cutoff ({checkoutSettings.orderCutoffTime}) has passed.
+                    </p>
+                  )}
+                  <OrderBillSummary mode="checkout" hideCta />
+
+                  {/* 4. Payment Method Section */}
+                  <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-6 mt-3 shadow-sm space-y-2 sm:space-y-4">
+                    <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-[22px]">
                           account_balance_wallet
@@ -1161,15 +1185,24 @@ export function CheckoutPage() {
                                 type="button"
                                 onClick={() => {
                                   if (navigator?.clipboard?.writeText) {
-                                    navigator.clipboard.writeText(paymentConfig.merchantUpiId);
-                                    toast.success("Merchant UPI ID copied!");
+                                    void navigator.clipboard.writeText(paymentConfig.merchantUpiId);
                                   }
+                                  triggerCopiedUpiId();
+                                  toast.success("Merchant UPI ID copied!");
                                 }}
                                 title="Copy UPI ID"
-                                className="shrink-0 px-2 sm:px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                className={`shrink-0 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                  copiedUpiId
+                                    ? "action-copy-confetti bg-emerald-100 text-emerald-800 ring-1 ring-emerald-400/50"
+                                    : "bg-primary/10 text-primary hover:bg-primary/20"
+                                }`}
                               >
-                                <span className="material-symbols-outlined text-[14px]">content_copy</span>
-                                <span className="hidden sm:inline">Copy</span>
+                                <span className="material-symbols-outlined text-[14px]">
+                                  {copiedUpiId ? "check" : "content_copy"}
+                                </span>
+                                <span className={copiedUpiId ? "inline" : "hidden sm:inline"}>
+                                  {copiedUpiId ? "Copied" : "Copy"}
+                                </span>
                               </button>
                             </div>
 
@@ -1382,14 +1415,12 @@ export function CheckoutPage() {
                     </div>
                   </div>
 
-                  <CartDiscountControls className="lg:hidden" accordionOnMobile />
-
-                  {/* Step 3 Bottom Navigation Actions */}
+                  {/* Step 3 Bottom Navigation Actions (End of Page: Place Order) */}
                   <div className="flex items-center justify-between gap-2 pt-2">
                     <button
                       type="button"
                       onClick={() => handleStepNavigation(2)}
-                      className="shrink-0 whitespace-nowrap px-3 sm:px-5 py-2.5 rounded-2xl border border-outline-variant/30 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5 cursor-pointer"
+                      className="shrink-0 whitespace-nowrap px-3 sm:px-5 py-3 rounded-2xl border border-outline-variant/30 text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                       <span className="sm:hidden">Back</span>
@@ -1400,7 +1431,7 @@ export function CheckoutPage() {
                       type="button"
                       onClick={handlePlaceOrder}
                       disabled={isSubmitting || !canContinueToPayment}
-                      className="min-w-0 flex-1 px-2 sm:px-7 py-3.5 rounded-2xl bg-primary text-white font-headline-sm text-xs font-bold hover:bg-primary-container transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-95"
+                      className="min-w-0 flex-1 px-3 sm:px-7 py-3.5 rounded-2xl bg-primary text-white font-headline-sm text-xs font-bold hover:bg-primary-container transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-95"
                     >
                       {isSubmitting ? (
                         <span>Processing Order...</span>
@@ -1430,55 +1461,61 @@ export function CheckoutPage() {
                 </>
               )}
             </div>
-
-            {/* RIGHT COLUMN: Order Summary / Bill Summary */}
-            <div className="lg:col-span-4 sticky top-[190px]">
-              {cartSubtotal < checkoutSettings.minimumOrderAmount && (
-                <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-                  Minimum order: ₹{checkoutSettings.minimumOrderAmount}.
-                  Add ₹{Math.ceil(checkoutSettings.minimumOrderAmount - cartSubtotal)} more to continue.
-                </p>
-              )}
-              {cartCount > checkoutSettings.maxItemsPerOrder && (
-                <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-                  Orders are limited to {checkoutSettings.maxItemsPerOrder} items. Remove some items to continue.
-                </p>
-              )}
-              {isOrderCutoffPassed(checkoutSettings.orderCutoffTime) && (
-                <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-                  Today's order cutoff ({checkoutSettings.orderCutoffTime}) has passed.
-                </p>
-              )}
-              <OrderBillSummary
-                mode="checkout"
-                hideCtaOnMobile
-                ctaText={
-                  currentStep === 2
-                    ? "Continue to Payment"
-                    : `Pay ${String.fromCharCode(8377)}${finalTotal.toLocaleString("en-IN")} & Place Order`
-                }
-                onCtaClick={
-                  currentStep === 2
-                    ? handleContinueToPayment
-                    : handlePlaceOrder
-                }
-                isSubmitting={isSubmitting}
-                disabled={items.length === 0 || isSubmitting || (currentStep === 3 && !canContinueToPayment)}
-              />
-            </div>
           </div>
         </div>
 
         {placedOrderId && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+          <div
+            data-testid="order-placed-celebration"
+            className="fixed inset-0 z-[110] flex items-center justify-center overflow-hidden bg-slate-950/60 p-4 backdrop-blur-sm"
+          >
+            {/* Colour Paper Spread / Confetti Burst Animation */}
+            <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+              {[
+                { color: "#f59e0b", tx: "-180px", ty: "-220px", rot: "210deg", delay: "0s", w: "10px", h: "16px" },
+                { color: "#10b981", tx: "170px", ty: "-240px", rot: "-190deg", delay: "0.05s", w: "12px", h: "8px" },
+                { color: "#ec4899", tx: "-240px", ty: "-110px", rot: "310deg", delay: "0.08s", w: "9px", h: "15px" },
+                { color: "#3b82f6", tx: "230px", ty: "-130px", rot: "-260deg", delay: "0.04s", w: "11px", h: "14px" },
+                { color: "#8b5cf6", tx: "-120px", ty: "-280px", rot: "160deg", delay: "0.1s", w: "10px", h: "14px" },
+                { color: "#ef4444", tx: "110px", ty: "-270px", rot: "-140deg", delay: "0.06s", w: "12px", h: "10px" },
+                { color: "#14b8a6", tx: "-260px", ty: "20px", rot: "250deg", delay: "0.12s", w: "10px", h: "16px" },
+                { color: "#f97316", tx: "260px", ty: "10px", rot: "-220deg", delay: "0.09s", w: "11px", h: "9px" },
+                { color: "#eab308", tx: "-170px", ty: "140px", rot: "185deg", delay: "0.07s", w: "9px", h: "14px" },
+                { color: "#06b6d4", tx: "180px", ty: "150px", rot: "-205deg", delay: "0.11s", w: "12px", h: "10px" },
+                { color: "#f43f5e", tx: "-60px", ty: "-260px", rot: "290deg", delay: "0.03s", w: "10px", h: "15px" },
+                { color: "#22c55e", tx: "65px", ty: "-250px", rot: "-300deg", delay: "0.14s", w: "11px", h: "11px" },
+                { color: "#a855f7", tx: "-210px", ty: "-180px", rot: "240deg", delay: "0.16s", w: "8px", h: "14px" },
+                { color: "#fb923c", tx: "215px", ty: "-185px", rot: "-245deg", delay: "0.13s", w: "10px", h: "13px" },
+                { color: "#38bdf8", tx: "-145px", ty: "-150px", rot: "175deg", delay: "0.18s", w: "12px", h: "8px" },
+                { color: "#fbbf24", tx: "140px", ty: "-160px", rot: "-165deg", delay: "0.15s", w: "9px", h: "15px" },
+                { color: "#4ade80", tx: "-285px", ty: "-45px", rot: "275deg", delay: "0.2s", w: "11px", h: "9px" },
+                { color: "#e879f9", tx: "285px", ty: "-50px", rot: "-280deg", delay: "0.19s", w: "10px", h: "14px" },
+              ].map((piece, idx) => (
+                <span
+                  key={idx}
+                  className="order-confetti-piece"
+                  style={
+                    {
+                      backgroundColor: piece.color,
+                      width: piece.w,
+                      height: piece.h,
+                      "--tx": piece.tx,
+                      "--ty": piece.ty,
+                      "--rot": piece.rot,
+                      "--confetti-delay": piece.delay,
+                      "--confetti-duration": "2.4s",
+                    } as React.CSSProperties
+                  }
+                />
+              ))}
+            </div>
+
             <section
               role="dialog"
               aria-modal="true"
               aria-labelledby="order-success-title"
               className="relative w-full max-w-sm overflow-hidden rounded-3xl bg-white p-7 text-center shadow-2xl animate-in fade-in zoom-in-90 duration-300"
             >
-              <span className="pointer-events-none absolute left-8 top-8 h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-              <span className="pointer-events-none absolute right-10 top-12 h-2.5 w-2.5 rounded-full bg-emerald-300 animate-bounce" />
               <div className="mx-auto mb-4 flex h-20 w-20 animate-bounce items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
                 <span className="material-symbols-outlined text-[48px]">check_circle</span>
               </div>
@@ -1488,10 +1525,30 @@ export function CheckoutPage() {
               <p className="mt-2 text-sm text-on-surface-variant">
                 Your order <span className="font-bold text-primary">#{placedOrderId}</span> is confirmed.
               </p>
+
+              {placedOrderEarnedCoins > 0 && (
+                <div
+                  data-testid="order-earned-coins-banner"
+                  className="mt-4 rounded-2xl border border-amber-300/70 bg-gradient-to-br from-amber-50 to-yellow-50 p-3.5 text-center shadow-xs"
+                >
+                  <div className="flex items-center justify-center gap-1.5 text-amber-900">
+                    <span className="material-symbols-outlined text-[18px] text-amber-600">
+                      monetization_on
+                    </span>
+                    <span className="font-headline-sm text-sm font-black">
+                      You have earned {placedOrderEarnedCoins.toLocaleString("en-IN")} Smart Coins!
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-amber-800/90">
+                    Added to your Vault · becomes redeemable once your order is delivered.
+                  </p>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => navigate({ to: "/orders", search: { placed: placedOrderId } as any })}
-                className="mt-6 w-full rounded-2xl bg-primary px-5 py-3 text-sm font-bold text-white shadow-md transition hover:bg-primary-container"
+                className="mt-6 w-full rounded-2xl bg-primary px-5 py-3 text-sm font-bold text-white shadow-md transition hover:bg-primary-container cursor-pointer"
               >
                 View my order
               </button>
@@ -1515,7 +1572,7 @@ export function CheckoutPage() {
               toast.success(`Mobile number ${verifiedPhone} verified! You can now proceed.`);
             }
           }}
-          initialPhone={selectedAddress?.phone?.trim() || accountPhone}
+          initialPhone={rawTargetDeliveryPhone}
           title={user?.phoneVerified ? "Verify Delivery Phone Number" : "Verify Mobile Number"}
           subtitle={
             user?.phoneVerified

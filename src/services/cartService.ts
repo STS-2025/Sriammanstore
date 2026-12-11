@@ -5,7 +5,7 @@ import { authManager } from "./authAdapter";
 import { resolveCustomerDataSource } from "./customerDataSourceResolver";
 import { productService } from "./productService";
 
-export const CART_CACHE_TTL_MS = 30 * 60 * 1000;
+export const CART_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 const GUEST_CART_KEY = "sri_amman_guest_cart_v1";
 const USER_CART_KEY_PREFIX = "sri_amman_user_cart_v1_";

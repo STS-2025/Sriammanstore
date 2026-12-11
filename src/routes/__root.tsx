@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
@@ -16,7 +17,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthProvider } from "../context/AuthContext";
 import { CartProvider } from "../context/CartContext";
 import { WishlistProvider } from "../context/WishlistContext";
-import { NotificationProvider } from "../context/NotificationContext";
+import { NotificationProvider, notifyNotificationActivity } from "../context/NotificationContext";
 import { LanguageProvider } from "../context/LanguageContext";
 import { BackgroundPageHost } from "../components/layout/BackgroundPageHost";
 import { RouteNavigationProgress } from "../components/layout/RouteNavigationProgress";
@@ -181,6 +182,26 @@ function RootShell({ children }: { children: ReactNode }) {
     </html>
   );
 }
+function NotificationRouteActivityWatcher() {
+  const locationHref = useRouterState({
+    select: (state) => state.location.href,
+  });
+  const previousHrefRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (previousHrefRef.current === null) {
+      previousHrefRef.current = locationHref;
+      return;
+    }
+    if (previousHrefRef.current !== locationHref) {
+      previousHrefRef.current = locationHref;
+      notifyNotificationActivity({ isRouteChange: true });
+    }
+  }, [locationHref]);
+
+  return null;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
@@ -191,6 +212,7 @@ function RootComponent() {
           <WishlistProvider>
             <NotificationProvider>
               <LanguageProvider>
+                <NotificationRouteActivityWatcher />
                 <RouteNavigationProgress />
                 <ReturnVisitAnimation />
                 <BackgroundPageHost>

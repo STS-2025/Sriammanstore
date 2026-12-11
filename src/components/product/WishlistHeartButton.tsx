@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { preloadWishlistLottie } from "./WishlistImageAnimationOverlay";
 
 interface WishlistHeartButtonProps {
   active: boolean;
@@ -50,6 +51,7 @@ export function WishlistHeartButton({
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
+        preloadWishlistLottie();
         void Promise.resolve(onToggle()).then((added) => {
           if (added) setBurstId((current) => current + 1);
         }).catch(() => undefined);

@@ -11,6 +11,11 @@ import { buildCartKey, sortProductOptions } from "../../lib/productUtils";
 import { saveProductReturnTarget } from "../../lib/productScrollRestoration";
 import { CART_ADD_ANIMATION_EVENT, type CartAddAnimationDetail } from "../../hooks/useCartFlyAnimation";
 import { WishlistHeartButton } from "./WishlistHeartButton";
+import {
+  WishlistImageAnimationOverlay,
+  WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+} from "./WishlistImageAnimationOverlay";
+import { useTransientFlag } from "../../hooks/useTransientAction";
 import { ProductNameSlider } from "./ProductNameSlider";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import { SmartImage } from "../ui/SmartImage";
@@ -144,6 +149,9 @@ export function ProductCard({
   const [showVariantDialog, setShowVariantDialog] = useState(false);
   const [pendingOptionIndex, setPendingOptionIndex] = useState<number | null>(null);
   const [shareUrl, setShareUrl] = useState("");
+  const [showWishlistAnimation, triggerWishlistAnimation] = useTransientFlag(
+    WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+  );
   const currentOption = product.options[optIndex] || product.options[0];
 
   useEffect(() => {
@@ -266,6 +274,7 @@ export function ProductCard({
       const added = await toggleWishlist(product, optIndex);
       if (added === undefined) return false;
       if (added) {
+        triggerWishlistAnimation();
         toast.success("Saved to your wishlist");
       } else {
         toast.info("Removed from wishlist");
@@ -422,6 +431,8 @@ export function ProductCard({
             </span>
           )}
 
+          <WishlistImageAnimationOverlay active={showWishlistAnimation} compact={compact} />
+
           {product.productType && (
             <span
               data-testid="product-type-symbol"
@@ -565,7 +576,7 @@ export function ProductCard({
         <div
           className={
             savingsBelowPrice
-              ? "mb-2 sm:mb-space-md"
+              ? "sm:mb-space-md"
               : "mb-2 flex flex-wrap items-baseline gap-x-space-xs gap-y-1 sm:mb-space-md"
           }
         >

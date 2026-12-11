@@ -29,7 +29,19 @@ const NotificationContext = createContext<NotificationContextType | undefined>(
   undefined
 );
 
-const ORDER_STATUS_POLL_INTERVAL_MS = 10000;
+export const ORDER_STATUS_POLL_INTERVAL_MS = 10_000;
+export const NOTIFICATION_INACTIVITY_TIMEOUT_MS = 30_000;
+export const NOTIFICATION_ACTIVITY_EVENT = "sriman:notification-activity";
+const ACTIVITY_THROTTLE_MS = 1_000;
+
+export function notifyNotificationActivity(options?: { isRouteChange?: boolean }): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(NOTIFICATION_ACTIVITY_EVENT, {
+      detail: { isRouteChange: Boolean(options?.isRouteChange) },
+    }),
+  );
+}
 
 export function NotificationProvider({
   children,
@@ -48,6 +60,9 @@ export function NotificationProvider({
 
   const activeCustomerRef = useRef<string>(customerId);
   activeCustomerRef.current = customerId;
+  const legacySassId = user?.legacySassId;
+  const lastRefreshAtRef = useRef<number>(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
   const loadCustomerNotifications = useCallback(
     async (reconcileOrders = true) => {
@@ -58,42 +73,54 @@ export function NotificationProvider({
         return;
       }
 
-      try {
-        if (reconcileOrders) {
-          await notificationService
-            .reconcileOrderStatuses(customerId)
-            .catch((reconcileErr) => {
-              console.error(
-                "Order status reconciliation warning:",
-                reconcileErr
-              );
-            });
-        }
-
-        const list = await notificationService.getNotifications(
-          customerId,
-          user?.legacySassId
-        );
-        // Guard against stale response if customer switched or logged out mid-flight
-        if (activeCustomerRef.current !== customerId) {
-          return;
-        }
-        setNotifications(list || []);
-        setError(null);
-      } catch (err: any) {
-        console.error("Failed to load notifications:", err);
-        if (activeCustomerRef.current === customerId) {
-          setError(
-            err?.message || "Unable to load notifications from the server."
-          );
-        }
-      } finally {
-        if (activeCustomerRef.current === customerId) {
-          setIsLoading(false);
-        }
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
       }
+
+      const task = (async () => {
+        lastRefreshAtRef.current = Date.now();
+        try {
+          if (reconcileOrders) {
+            await notificationService
+              .reconcileOrderStatuses(customerId)
+              .catch((reconcileErr) => {
+                console.error(
+                  "Order status reconciliation warning:",
+                  reconcileErr
+                );
+              });
+          }
+
+          const list = await notificationService.getNotifications(
+            customerId,
+            legacySassId
+          );
+          // Guard against stale response if customer switched or logged out mid-flight
+          if (activeCustomerRef.current !== customerId) {
+            return;
+          }
+          lastRefreshAtRef.current = Date.now();
+          setNotifications(list || []);
+          setError(null);
+        } catch (err: any) {
+          console.error("Failed to load notifications:", err);
+          if (activeCustomerRef.current === customerId) {
+            setError(
+              err?.message || "Unable to load notifications from the server."
+            );
+          }
+        } finally {
+          inFlightRefreshRef.current = null;
+          if (activeCustomerRef.current === customerId) {
+            setIsLoading(false);
+          }
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
     },
-    [customerId]
+    [customerId, legacySassId]
   );
 
   const refreshNotifications = useCallback(async () => {
@@ -127,37 +154,168 @@ export function NotificationProvider({
     };
   }, [customerId, loadCustomerNotifications]);
 
-  // Lifecycle-aware polling for external order status changes while page is visible
+  // Activity- & route-aware polling: stops refreshing once the user is idle
+  // (no pointer/scroll movement, no button/key clicks, and no page navigation).
   useEffect(() => {
     if (!customerId || typeof window === "undefined") return;
 
-    const pollIfVisible = () => {
+    let intervalId: number | null = null;
+    let idleTimeoutId: number | null = null;
+    let lastActivityAt = Date.now();
+    let lastSignalHandledAt = 0;
+    let isIdle = false;
+
+    const isPageVisible = () =>
+      typeof document === "undefined" || document.visibilityState === "visible";
+
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (idleTimeoutId !== null) {
+        window.clearTimeout(idleTimeoutId);
+        idleTimeoutId = null;
+      }
+      isIdle = true;
+    };
+
+    const scheduleIdleStop = () => {
+      if (idleTimeoutId !== null) {
+        window.clearTimeout(idleTimeoutId);
+      }
+      idleTimeoutId = window.setTimeout(() => {
+        stopPolling();
+      }, NOTIFICATION_INACTIVITY_TIMEOUT_MS);
+    };
+
+    const pollIfActiveAndVisible = () => {
+      if (!isPageVisible()) {
+        stopPolling();
+        return;
+      }
+      if (Date.now() - lastActivityAt >= NOTIFICATION_INACTIVITY_TIMEOUT_MS) {
+        stopPolling();
+        return;
+      }
+      void loadCustomerNotifications(true);
+    };
+
+    const startPolling = () => {
+      if (!isPageVisible() || intervalId !== null) return;
+      isIdle = false;
+      intervalId = window.setInterval(
+        pollIfActiveAndVisible,
+        ORDER_STATUS_POLL_INTERVAL_MS
+      );
+      scheduleIdleStop();
+    };
+
+    const recordUserActivity = (options?: {
+      bypassThrottle?: boolean;
+      refreshIfStale?: boolean;
+    }) => {
+      const now = Date.now();
       if (
-        typeof document === "undefined" ||
-        document.visibilityState === "visible"
+        !options?.bypassThrottle &&
+        !isIdle &&
+        now - lastSignalHandledAt < ACTIVITY_THROTTLE_MS
       ) {
-        loadCustomerNotifications(true);
+        return;
+      }
+
+      lastSignalHandledAt = now;
+      lastActivityAt = now;
+      const wasIdle = isIdle;
+
+      if (!isPageVisible()) return;
+
+      if (wasIdle || intervalId === null) {
+        startPolling();
+      } else {
+        scheduleIdleStop();
+      }
+
+      if (
+        (wasIdle || options?.refreshIfStale) &&
+        now - lastRefreshAtRef.current >= ORDER_STATUS_POLL_INTERVAL_MS
+      ) {
+        void loadCustomerNotifications(true);
       }
     };
 
-    const intervalId = window.setInterval(
-      pollIfVisible,
-      ORDER_STATUS_POLL_INTERVAL_MS
-    );
+    const handleMoveOrScrollActivity = () => {
+      recordUserActivity();
+    };
+
+    const handleClickOrKeyActivity = () => {
+      recordUserActivity({ bypassThrottle: true });
+    };
+
+    const handleNavigationActivity = () => {
+      recordUserActivity({ bypassThrottle: true, refreshIfStale: true });
+    };
+
+    const handleCustomActivity = (event: Event) => {
+      const detail = (event as CustomEvent<{ isRouteChange?: boolean }>).detail;
+      recordUserActivity({
+        bypassThrottle: true,
+        refreshIfStale: Boolean(detail?.isRouteChange),
+      });
+    };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        loadCustomerNotifications(true);
+        recordUserActivity({ bypassThrottle: true, refreshIfStale: true });
+      } else {
+        stopPolling();
       }
     };
 
+    // Start polling & idle timeout only if page is visible at mount
+    if (isPageVisible()) {
+      startPolling();
+    } else {
+      isIdle = true;
+    }
+
+    const moveEvents = [
+      "mousemove",
+      "pointermove",
+      "touchmove",
+      "scroll",
+      "wheel",
+    ] as const;
+    const interactionEvents = [
+      "click",
+      "pointerdown",
+      "touchstart",
+      "keydown",
+    ] as const;
+
+    moveEvents.forEach((evt) =>
+      window.addEventListener(evt, handleMoveOrScrollActivity, { passive: true })
+    );
+    interactionEvents.forEach((evt) =>
+      window.addEventListener(evt, handleClickOrKeyActivity, { passive: true })
+    );
+    window.addEventListener("popstate", handleNavigationActivity);
+    window.addEventListener("hashchange", handleNavigationActivity);
+    window.addEventListener(NOTIFICATION_ACTIVITY_EVENT, handleCustomActivity);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("focus", pollIfVisible);
 
     return () => {
-      window.clearInterval(intervalId);
+      stopPolling();
+      moveEvents.forEach((evt) =>
+        window.removeEventListener(evt, handleMoveOrScrollActivity)
+      );
+      interactionEvents.forEach((evt) =>
+        window.removeEventListener(evt, handleClickOrKeyActivity)
+      );
+      window.removeEventListener("popstate", handleNavigationActivity);
+      window.removeEventListener("hashchange", handleNavigationActivity);
+      window.removeEventListener(NOTIFICATION_ACTIVITY_EVENT, handleCustomActivity);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("focus", pollIfVisible);
     };
   }, [customerId, loadCustomerNotifications]);
 

@@ -91,6 +91,11 @@ export function calculateSpendableCoinBalance(
   };
 
   for (const tx of transactions) {
+    const txStatus = String((tx as unknown as Record<string, unknown>)["status"] || "")
+      .trim()
+      .toLowerCase();
+    if (txStatus === "locked" || txStatus === "vault") continue;
+
     const txTime = new Date(tx.timestamp).getTime();
     if (!Number.isFinite(txTime) || !Number.isFinite(tx.amount) || tx.amount <= 0) continue;
     expireLots(txTime);
@@ -118,6 +123,22 @@ export function calculateSpendableCoinBalance(
 
   expireLots(now.getTime());
   return Math.max(0, Math.floor(lots.reduce((sum, lot) => sum + lot.amount, 0)));
+}
+
+export function calculateVaultCoins(orders: Order[]): number {
+  if (!Array.isArray(orders) || orders.length === 0) return 0;
+  return orders.reduce((sum, order) => {
+    const status = String(order.status || "").trim().toLowerCase();
+    if (status === "delivered" || status === "cancelled" || status === "returned") {
+      return sum;
+    }
+    if (order.coinsUnlocked) return sum;
+    const earned =
+      typeof order.coinsEarned === "number" && Number.isFinite(order.coinsEarned)
+        ? Math.max(0, Math.floor(order.coinsEarned))
+        : Math.floor(Math.max(0, order.pricingSummary?.subtotal || 0));
+    return sum + earned;
+  }, 0);
 }
 
 export const coinService = {
@@ -217,6 +238,43 @@ export const coinService = {
     } catch {
       return storedBalance;
     }
+  },
+
+  async getVaultCoins(userId?: string, legacySassId?: string): Promise<number> {
+    const cleanId = (userId || "").trim();
+    if (!cleanId) return 0;
+
+    let resolvedId = cleanId;
+    let resolvedLegacySassId = legacySassId;
+    try {
+      const ds = resolveCustomerDataSource(cleanId);
+      resolvedId = ds.canonicalCustomerId;
+      resolvedLegacySassId = legacySassId || ds.legacySassId;
+    } catch {
+      // fallback
+    }
+
+    try {
+      const endpoint = getCustomerProfileEndpoint(resolvedId);
+      const user = await apiClient.get<User>(endpoint);
+      if (user && typeof user.vaultCoins === "number" && Number.isFinite(user.vaultCoins)) {
+        return Math.max(0, Math.floor(user.vaultCoins));
+      }
+    } catch {
+      // Fall back below if profile endpoint lacks vaultCoins
+    }
+
+    if (authManager.getMode() === "production") {
+      try {
+        const currentUser = authService.getCurrentUser();
+        if (currentUser && typeof currentUser.vaultCoins === "number") {
+          return Math.max(0, Math.floor(currentUser.vaultCoins));
+        }
+      } catch {}
+    }
+
+    void resolvedLegacySassId;
+    return 0;
   },
 
   async getConversionRate(): Promise<number> {

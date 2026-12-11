@@ -3,6 +3,10 @@ import { createFileRoute, useSearch, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
+import {
+  WishlistImageAnimationOverlay,
+  WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+} from "../components/product/WishlistImageAnimationOverlay";
 import { SmartImage } from "../components/ui/SmartImage";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { productService } from "../services/productService";
@@ -17,6 +21,7 @@ import { useWishlist } from "../context/WishlistContext";
 import { useLanguage } from "../context/LanguageContext";
 import { toast } from "sonner";
 import { referralAttribution } from "../services/referralAttribution";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 const LazyProductImageZoomModal = lazy(() =>
   import("../components/product/ProductImageZoomModal").then((mod) => ({
@@ -98,6 +103,11 @@ export function ProductDetailsPage() {
   const inlineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const imageSwipeRef = useRef(false);
   const [quantity, setQuantity] = useState(1);
+  const [justAddedToCart, triggerJustAddedToCart] = useTransientFlag(1300);
+  const [qtyJustPopped, triggerQtyJustPopped] = useTransientFlag(320);
+  const [showWishlistAnimation, triggerWishlistAnimation] = useTransientFlag(
+    WISHLIST_IMAGE_ANIMATION_DURATION_MS,
+  );
   const [activeTab, setActiveTab] = useState<"specs" | "reviews">("specs");
   const [isSpecsOpen, setIsSpecsOpen] = useState(true);
   const [reviews, setReviews] = useState<ProductReview[]>([]);
@@ -317,6 +327,7 @@ export function ProductDetailsPage() {
   const handleAddToCart = async () => {
     try {
       await addToCart(product, selectedOptIndex, quantity);
+      triggerJustAddedToCart();
       toast.success(
         `Added ${quantity}x ${product.name} (${currentOption.unitSize}${currentOption.unit}) to cart`
       );
@@ -330,6 +341,7 @@ export function ProductDetailsPage() {
       const added = await toggleWishlist(product, selectedOptIndex);
       if (added === undefined) return false;
       if (added) {
+        triggerWishlistAnimation();
         toast.success("Saved to your wishlist");
       } else {
         toast.info("Removed from wishlist");
@@ -475,6 +487,7 @@ export function ProductDetailsPage() {
                       </span>
                     </div>
                   )}
+                  <WishlistImageAnimationOverlay active={showWishlistAnimation} />
                 </div>
               </div>
 
@@ -690,7 +703,10 @@ export function ProductDetailsPage() {
                     <div className="flex h-10 shrink-0 items-center rounded-xl border border-outline-variant/20 bg-surface-container-lowest p-0.5 shadow-sm sm:h-auto sm:rounded-2xl sm:p-1">
                       <button
                         type="button"
-                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                        onClick={() => {
+                          setQuantity((q) => Math.max(1, q - 1));
+                          triggerQtyJustPopped();
+                        }}
                         aria-label="Decrease quantity"
                         className="w-9 h-9 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
                       >
@@ -698,15 +714,18 @@ export function ProductDetailsPage() {
                       </button>
                       <span
                         data-testid="product-quantity-value"
-                        className="w-8 sm:w-9 text-center font-headline-sm text-sm font-extrabold text-on-surface"
+                        className={`w-8 sm:w-9 text-center font-headline-sm text-sm font-extrabold text-on-surface ${
+                          qtyJustPopped ? "action-qty-pop" : ""
+                        }`}
                       >
                         {quantity}
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setQuantity((q) => Math.min(currentOption.stock, q + 1))
-                        }
+                        onClick={() => {
+                          setQuantity((q) => Math.min(currentOption.stock, q + 1));
+                          triggerQtyJustPopped();
+                        }}
                         aria-label="Increase quantity"
                         className="w-9 h-9 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
                       >
@@ -720,12 +739,21 @@ export function ProductDetailsPage() {
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      className="flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3 py-2.5 font-headline-sm text-xs font-bold text-on-primary shadow-md transition-all hover:bg-primary-container hover:shadow-lg active:scale-[0.98] cursor-pointer sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2"
+                      aria-label={`Add to Cart • ₹${currentPrice * quantity}`}
+                      className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2.5 font-headline-sm text-xs font-bold shadow-md transition-all hover:shadow-lg active:scale-[0.98] cursor-pointer sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2 ${
+                        justAddedToCart
+                          ? "action-pop-sparkle bg-emerald-600 text-white hover:bg-emerald-700"
+                          : "bg-primary text-on-primary hover:bg-primary-container"
+                      }`}
                     >
                       <span className="material-symbols-outlined text-[16px] sm:text-[20px]">
-                        shopping_bag
+                        {justAddedToCart ? "check_circle" : "shopping_bag"}
                       </span>
-                      <span>Add to Cart • ₹{currentPrice * quantity}</span>
+                      <span>
+                        {justAddedToCart
+                          ? "Added to Cart ✓"
+                          : `Add to Cart • ₹${currentPrice * quantity}`}
+                      </span>
                     </button>
                   ) : (
                     <button

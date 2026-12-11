@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CheckoutPage } from "../routes/checkout";
 import { addressService } from "../services/addressService";
@@ -125,8 +125,10 @@ vi.mock("../context/CartContext", () => ({
     couponDiscount: 0,
     redeemCoins: false,
     coinsRedeemed: 0,
-    coinsToRedeem: 0,
-    coinsAvailable: 0,
+    coinsToRedeem: 50,
+    coinsAvailable: 100,
+    vaultCoins: 240,
+    coinValueInRupees: 1,
     coinDiscount: 0,
     deliverySpeed: "express",
     deliveryFee: 49,
@@ -178,7 +180,7 @@ describe("CheckoutPage 3-Step Flow (Step 2 Confirm Details -> Step 3 Payment Onl
     vi.spyOn(settingsService, "getPaymentConfiguration").mockResolvedValue(DEFAULT_PAYMENT_SETTINGS);
   });
 
-  it("shows Confirm Details (Address & Slot summary, Confirm Items, GSTIN) in Step 2 without Payment Method", async () => {
+  it("Step 2 renders ONLY Delivery Address & Slot -> Order Summary with GSTIN -> Continue to Payment with bill amount (no Confirm Items)", async () => {
     mockSearchParams = { step: 2 };
     renderCheckout();
 
@@ -188,12 +190,26 @@ describe("CheckoutPage 3-Step Flow (Step 2 Confirm Details -> Step 3 Payment Onl
 
     expect(screen.getByText("2. Confirm Details")).toBeInTheDocument();
     expect(screen.getByText("3. Payment")).toBeInTheDocument();
-    expect(screen.getByText(/Confirm Items \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Include GSTIN for Business Purchase/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Confirm Items/i)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Payment Method" })).toBeNull();
+
+    const addressSection = screen.getByTestId("confirm-details-section");
+    const summarySection = screen.getByTestId("order-bill-summary");
+    const gstCheckbox = screen.getByLabelText(/Include GSTIN for Business Purchase/i);
+    const continueBtn = screen.getByRole("button", { name: /Continue to Payment · ₹344/i });
+
+    expect(summarySection).toContainElement(gstCheckbox);
+    expect(
+      addressSection.compareDocumentPosition(summarySection) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      summarySection.compareDocumentPosition(continueBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
-  it("shows ONLY Payment Method in Step 3 without duplicated Confirm Details sections", async () => {
+  it("Step 3 renders Apply Coupon (with 3 default coupons dropdown) -> Smart Coins (Redeemable vs Vault) -> Order Summary -> Payment Method -> Place Order", async () => {
     mockSearchParams = { step: 3 };
     renderCheckout();
 
@@ -202,8 +218,63 @@ describe("CheckoutPage 3-Step Flow (Step 2 Confirm Details -> Step 3 Payment Onl
     });
 
     expect(screen.queryByTestId("confirm-details-section")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Confirm Details" })).toBeNull();
-    expect(screen.queryByText(/Confirm Items \(1\)/i)).toBeNull();
+    expect(screen.queryByText(/Confirm Items/i)).toBeNull();
+
+    const couponCard = screen.getByTestId("payment-apply-coupon-card");
+    const coinsCard = screen.getByTestId("payment-smart-coins-card");
+    const couponToggle = screen.getByTestId("apply-coupon-card-toggle");
+    const coinsToggle = screen.getByTestId("smart-coins-card-toggle");
+
+    // Each discount card acts as its own independent collapsed dropdown by default on Step 3
+    expect(couponToggle).toHaveAttribute("aria-expanded", "false");
+    expect(coinsToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByPlaceholderText("Enter a promo code")).toBeNull();
+    expect(screen.queryByText(/Redeem \d+ Coins/i)).toBeNull();
+    expect(screen.queryByTestId("redeemable-coins-badge")).toBeNull();
+    expect(screen.queryByTestId("vault-coins-badge")).toBeNull();
+
+    // Expanding Apply Coupon leaves Smart Coins collapsed
+    fireEvent.click(couponToggle);
+    expect(couponToggle).toHaveAttribute("aria-expanded", "true");
+    expect(coinsToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByPlaceholderText("Enter a promo code")).toBeInTheDocument();
+
+    // Expanding Use Smart Coins reveals Redeem Coins independently
+    fireEvent.click(coinsToggle);
+    expect(coinsToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/Redeem \d+ Coins/i)).toBeInTheDocument();
+    const summarySection = screen.getByTestId("order-bill-summary");
+    const paymentHeading = screen.getByRole("heading", { name: "Payment Method" });
+    const placeOrderBtn = screen.getByRole("button", { name: /Place Order/i });
+
+    expect(
+      couponCard.compareDocumentPosition(coinsCard) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      coinsCard.compareDocumentPosition(summarySection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      summarySection.compareDocumentPosition(paymentHeading) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      paymentHeading.compareDocumentPosition(placeOrderBtn) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Separate Redeemable vs Vault coins pills
+    expect(screen.getByTestId("redeemable-coins-badge")).toHaveTextContent("100 Redeemable");
+    expect(screen.getByTestId("vault-coins-badge")).toHaveTextContent("240 in Vault");
+
+    // Coupon dropdown shows 3 default coupons with discount details
+    fireEvent.click(screen.getByTestId("coupon-dropdown-toggle"));
+    const dropdown = screen.getByTestId("coupon-dropdown-list");
+    expect(dropdown).toHaveTextContent("AMMAN50");
+    expect(dropdown).toHaveTextContent("Flat ₹50 Off");
+    expect(dropdown).toHaveTextContent("FRESH10");
+    expect(dropdown).toHaveTextContent("WELCOME25");
+
+    // Summary shows Total MRP and Delivery Charges
+    expect(summarySection).toHaveTextContent("Total MRP");
+    expect(summarySection).toHaveTextContent("Express Delivery Charges");
     expect(screen.getByRole("button", { name: /Back to Confirm Details/i })).toBeInTheDocument();
   });
 });

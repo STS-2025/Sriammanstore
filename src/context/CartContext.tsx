@@ -47,28 +47,16 @@ function removeStored(key: string): void {
   } catch {}
 }
 
-function getSessionStored<T>(key: string, defaultValue: T): T {
-  if (typeof window === "undefined") return defaultValue;
-  try {
-    const val = sessionStorage.getItem(key);
-    return val !== null ? JSON.parse(val) : defaultValue;
-  } catch {
-    return defaultValue;
-  }
-}
-
-function setSessionStored<T>(key: string, value: T): void {
-  if (typeof window === "undefined") return;
-  try {
-    sessionStorage.setItem(key, JSON.stringify(value));
-  } catch {}
-}
-
 function removeSessionStored(key: string): void {
   if (typeof window === "undefined") return;
   try {
     sessionStorage.removeItem(key);
   } catch {}
+}
+
+export interface VerifiedOrderDeliveryPhoneState {
+  verifiedPhone: string;
+  forAddressPhone: string;
 }
 
 interface CartContextType {
@@ -90,6 +78,7 @@ interface CartContextType {
   coinsRedeemed: number;
   coinsToRedeem: number;
   coinsAvailable: number;
+  vaultCoins?: number;
   coinDiscount: number;
   coinValueInRupees: number;
   deliverySpeed: "standard" | "express";
@@ -103,12 +92,16 @@ interface CartContextType {
   finalTotal: number;
   selectedAddressId: string;
   pinnedAddress: Address | null;
+  recipientPhone?: string;
+  verifiedOrderDeliveryPhone?: VerifiedOrderDeliveryPhoneState | null;
   selectedSlotId: string;
   paymentMethod: "upi" | "card" | "netbanking" | "cod";
   selectedUpiId: string;
   setDeliverySpeed: (speed: "standard" | "express") => void;
   setSelectedAddressId: (id: string) => void;
   setPinnedAddress: (address: Address | null) => void;
+  setRecipientPhone?: (phone: string) => void;
+  setVerifiedOrderDeliveryPhone?: (value: VerifiedOrderDeliveryPhoneState | null) => void;
   setSelectedSlotId: (id: string) => void;
   setPaymentMethod: (method: "upi" | "card" | "netbanking" | "cod") => void;
   setSelectedUpiId: (id: string) => void;
@@ -164,6 +157,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const legacyPinnedAddressKey = `sri_amman_cart_pinned_address_${storageUserKey}`;
   const addressKey = `sri_amman_cart_session_address_${storageUserKey}`;
   const pinnedAddressKey = `sri_amman_cart_session_pinned_address_${storageUserKey}`;
+  const recipientPhoneKey = `sri_amman_cart_session_recipient_phone_${storageUserKey}`;
+  const verifiedDeliveryPhoneKey = `sri_amman_cart_session_verified_delivery_phone_${storageUserKey}`;
   const slotKey = `sri_amman_cart_slot_${storageUserKey}`;
   const paymentKey = `sri_amman_cart_payment_${storageUserKey}`;
   const upiKey = `sri_amman_cart_upi_${storageUserKey}`;
@@ -196,6 +191,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [deliverySettingsError, setDeliverySettingsError] = useState<string | null>(null);
   const [checkoutSettingsLoaded, setCheckoutSettingsLoaded] = useState(false);
   const [coinsAvailable, setCoinsAvailable] = useState(0);
+  const [vaultCoins, setVaultCoins] = useState(0);
   const [isExpressAddressEligible, setIsExpressAddressEligible] = useState(true);
   const currentHour = new Date().getHours();
   const isExpressDeliveryAvailable =
@@ -225,26 +221,43 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     if (!user) {
       setCoinsAvailable(0);
+      setVaultCoins(0);
       return () => { active = false; };
     }
-    coinService
-      .getUserCoins(user.id, user.legacySassId)
-      .then((balance) => {
-        if (active) setCoinsAvailable(balance);
-      })
-      .catch(() => {
-        if (active) setCoinsAvailable(user.smartCoins ?? user.coins ?? user.availableCoins ?? 0);
-      });
+    Promise.allSettled([
+      coinService.getUserCoins(user.id, user.legacySassId),
+      coinService.getVaultCoins(user.id, user.legacySassId),
+    ]).then(([availRes, vaultRes]) => {
+      if (!active) return;
+      if (availRes.status === "fulfilled") {
+        setCoinsAvailable(availRes.value);
+      } else {
+        setCoinsAvailable(user.smartCoins ?? user.coins ?? user.availableCoins ?? 0);
+      }
+      if (vaultRes.status === "fulfilled") {
+        setVaultCoins(vaultRes.value);
+      } else {
+        setVaultCoins(user.vaultCoins ?? 0);
+      }
+    });
     return () => { active = false; };
-  }, [user?.id, user?.legacySassId, user?.smartCoins, user?.coins, user?.availableCoins]);
+  }, [
+    user?.id,
+    user?.legacySassId,
+    user?.smartCoins,
+    user?.coins,
+    user?.availableCoins,
+    user?.vaultCoins,
+  ]);
 
-  const [selectedAddressId, setSelectedAddressIdState] = useState<string>(() =>
-    getSessionStored(addressKey, "")
-  );
+  const [selectedAddressId, setSelectedAddressIdState] = useState<string>("");
 
-  const [pinnedAddress, setPinnedAddressState] = useState<Address | null>(() =>
-    getSessionStored<Address | null>(pinnedAddressKey, null)
-  );
+  const [pinnedAddress, setPinnedAddressState] = useState<Address | null>(null);
+
+  const [recipientPhone, setRecipientPhoneState] = useState<string>("");
+
+  const [verifiedOrderDeliveryPhone, setVerifiedOrderDeliveryPhoneState] =
+    useState<VerifiedOrderDeliveryPhoneState | null>(null);
 
   const [selectedSlotId, setSelectedSlotIdState] = useState<string>(() =>
     getStored(slotKey, "slot_exp")
@@ -261,8 +274,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     removeStored(legacyAddressKey);
     removeStored(legacyPinnedAddressKey);
-    setSelectedAddressIdState(getSessionStored(addressKey, ""));
-    setPinnedAddressState(getSessionStored<Address | null>(pinnedAddressKey, null));
+    removeSessionStored(addressKey);
+    removeSessionStored(pinnedAddressKey);
+    removeSessionStored(recipientPhoneKey);
+    removeSessionStored(verifiedDeliveryPhoneKey);
+    setSelectedAddressIdState("");
+    setPinnedAddressState(null);
+    setRecipientPhoneState("");
+    setVerifiedOrderDeliveryPhoneState(null);
     setSelectedSlotIdState(getStored(slotKey, "slot_exp"));
     setPaymentMethodState(getStored(paymentKey, "upi"));
     setSelectedUpiIdState(getStored(upiKey, ""));
@@ -271,7 +290,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const legacy = getStored<string>("deliveryOption", "standard");
     const value = (saved ?? legacy).toLowerCase();
     setDeliverySpeedState(value === "express" || value === "fast" ? "express" : "standard");
-  }, [addressKey, slotKey, paymentKey, upiKey, speedKey]);
+  }, [
+    addressKey,
+    pinnedAddressKey,
+    recipientPhoneKey,
+    verifiedDeliveryPhoneKey,
+    slotKey,
+    paymentKey,
+    upiKey,
+    speedKey,
+  ]);
 
   // Sync state with storage
   const setRedeemCoins = useCallback(
@@ -294,11 +322,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const setSelectedAddressId = useCallback(
     (id: string) => {
       setSelectedAddressIdState(id);
-      if (id) {
-        setSessionStored(addressKey, id);
-      } else {
-        removeSessionStored(addressKey);
-      }
+      removeSessionStored(addressKey);
     },
     [addressKey]
   );
@@ -306,13 +330,25 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const setPinnedAddress = useCallback(
     (address: Address | null) => {
       setPinnedAddressState(address);
-      if (address) {
-        setSessionStored(pinnedAddressKey, address);
-      } else {
-        removeSessionStored(pinnedAddressKey);
-      }
+      removeSessionStored(pinnedAddressKey);
     },
     [pinnedAddressKey]
+  );
+
+  const setRecipientPhone = useCallback(
+    (phone: string) => {
+      setRecipientPhoneState(phone);
+      removeSessionStored(recipientPhoneKey);
+    },
+    [recipientPhoneKey]
+  );
+
+  const setVerifiedOrderDeliveryPhone = useCallback(
+    (value: VerifiedOrderDeliveryPhoneState | null) => {
+      setVerifiedOrderDeliveryPhoneState(value);
+      removeSessionStored(verifiedDeliveryPhoneKey);
+    },
+    [verifiedDeliveryPhoneKey]
   );
 
   const setSelectedSlotId = useCallback(
@@ -411,7 +447,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (itemsRef.current.length === 0) return;
       if (!cartService.isCartCacheExpired?.(ownerId)) return;
       void refreshCart();
-      toast.info("Your saved cart expired after 30 minutes.");
+      toast.info("Your saved cart expired after 6 hours.");
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") expireIfNeeded();
@@ -651,6 +687,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     removeSessionStored(addressKey);
     setPinnedAddressState(null);
     removeSessionStored(pinnedAddressKey);
+    setRecipientPhoneState("");
+    removeSessionStored(recipientPhoneKey);
+    setVerifiedOrderDeliveryPhoneState(null);
+    removeSessionStored(verifiedDeliveryPhoneKey);
     setIsLoading(false);
     if (options.skipRemote) return;
     void (async () => {
@@ -731,6 +771,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (code: string): Promise<{ success: boolean; message: string; discount?: number }> => {
       try {
         const promo = await fetchPromoByCode(code);
+        if (promo.minOrderAmount && cartSubtotal < promo.minOrderAmount) {
+          return {
+            success: false,
+            message: `Minimum order of ₹${promo.minOrderAmount} required to apply ${promo.code}.`,
+          };
+        }
         const discount = calculateLegacyPromoDiscount(promo, cartSubtotal);
         const val = { code: promo.code, amount: promo.amount, type: promo.type };
         setAppliedCoupon(val);
@@ -808,6 +854,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         coinsRedeemed,
         coinsToRedeem,
         coinsAvailable,
+        vaultCoins,
         coinDiscount,
         coinValueInRupees: legacyCheckoutSettings.coinValueInRupees,
         deliverySpeed,
@@ -821,12 +868,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         finalTotal,
         selectedAddressId,
         pinnedAddress,
+        recipientPhone,
+        verifiedOrderDeliveryPhone,
         selectedSlotId,
         paymentMethod,
         selectedUpiId,
         setDeliverySpeed,
         setSelectedAddressId,
         setPinnedAddress,
+        setRecipientPhone,
+        setVerifiedOrderDeliveryPhone,
         setSelectedSlotId,
         setPaymentMethod,
         setSelectedUpiId,

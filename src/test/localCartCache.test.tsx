@@ -75,31 +75,31 @@ describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", (
     expect(prodCartSpy).not.toHaveBeenCalled();
   });
 
-  it("expires cart cache automatically after 30 minutes and refreshes TTL window on updates", async () => {
+  it("expires cart cache automatically after 6 hours and refreshes TTL window on updates", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
-    expect(CART_CACHE_TTL_MS).toBe(30 * 60 * 1000);
+    expect(CART_CACHE_TTL_MS).toBe(6 * 60 * 60 * 1000);
 
     const userId = "ONCUS0000778";
     const added = await cartService.addToCart(sampleOil, 0, 1, userId);
 
-    // At 29 minutes: still cached
-    vi.advanceTimersByTime(29 * 60 * 1000);
+    // At 5 hours 59 minutes: still cached
+    vi.advanceTimersByTime((5 * 60 + 59) * 60 * 1000);
     expect(await cartService.getCart(userId)).toHaveLength(1);
     expect(cartService.isCartCacheExpired(userId)).toBe(false);
 
-    // Updating quantity resets the 30-minute timer
+    // Updating quantity resets the 6-hour timer
     await cartService.updateQuantity(added.cartKey!, 2, userId);
-    vi.advanceTimersByTime(20 * 60 * 1000);
+    vi.advanceTimersByTime(5 * 60 * 60 * 1000);
     expect(await cartService.getCart(userId)).toHaveLength(1);
 
-    // Advancing another 10 minutes reaches 30 minutes since the last update -> expired & cleared
-    vi.advanceTimersByTime(10 * 60 * 1000);
+    // Advancing another 1 hour reaches 6 hours since the last update -> expired & cleared
+    vi.advanceTimersByTime(1 * 60 * 60 * 1000);
     expect(cartService.isCartCacheExpired(userId)).toBe(true);
     expect(await cartService.getCart(userId)).toEqual([]);
   });
 
-  it("clears React CartContext state automatically on focus/interval after 30 minutes", async () => {
+  it("clears React CartContext state automatically on focus/interval after 6 hours", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
     authManager.setMode("emulator");
@@ -138,7 +138,7 @@ describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", (
     });
 
     await act(async () => {
-      vi.advanceTimersByTime(30 * 60 * 1000);
+      vi.advanceTimersByTime(6 * 60 * 60 * 1000);
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
     });

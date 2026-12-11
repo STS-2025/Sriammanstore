@@ -10,6 +10,8 @@ export interface OrderBillSummaryProps {
   mode?: "cart" | "checkout";
   className?: string;
   hideCtaOnMobile?: boolean;
+  hideCta?: boolean;
+  gstSection?: React.ReactNode;
 }
 
 export function OrderBillSummary({
@@ -21,6 +23,8 @@ export function OrderBillSummary({
   mode = "cart",
   className = "",
   hideCtaOnMobile = false,
+  hideCta = false,
+  gstSection,
 }: OrderBillSummaryProps) {
   const {
     items,
@@ -45,11 +49,11 @@ export function OrderBillSummary({
   return (
     <div
       data-testid="order-bill-summary"
-      className={`bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-4 sm:p-6 shadow-sm flex flex-col justify-between ${className}`}
+      className={`bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-6 shadow-sm flex flex-col justify-between mb-2 ${className}`}
     >
       <div>
         {/* Title */}
-        <h3 className="font-headline-sm text-base sm:text-lg font-extrabold text-on-surface mb-4 sm:mb-5">
+        <h3 className="font-headline-sm text-base sm:text-lg font-extrabold text-on-surface mb-2 sm:mb-5">
           {displayTitle}
         </h3>
 
@@ -57,11 +61,37 @@ export function OrderBillSummary({
         <div className="space-y-2.5 sm:space-y-3.5 text-xs">
           {/* Total Item MRP */}
           <div className="flex justify-between items-center text-on-surface-variant">
-            <span>Total Item MRP</span>
+            <span>Total MRP</span>
             <span className="font-bold text-on-surface text-sm">
               ₹{cartTotalMrp.toLocaleString("en-IN")}
             </span>
           </div>
+
+          {/* Delivery Charges Details */}
+          {(isCheckout || deliverySpeed === "express") && (
+            <div className="flex justify-between items-center text-on-surface-variant">
+              <span className="flex items-center gap-1 font-medium">
+                {deliverySpeed === "express" ? "Express Delivery Charges" : "Delivery Charges"}
+                <span
+                  className="material-symbols-outlined text-[14px] text-outline cursor-help"
+                  title={
+                    deliverySpeed === "express"
+                      ? "Express 60-min delivery charge"
+                      : "Standard scheduled delivery charge"
+                  }
+                >
+                  info
+                </span>
+              </span>
+              <span
+                className={`font-bold text-sm ${
+                  deliveryFee > 0 ? "text-on-surface" : "text-emerald-700"
+                }`}
+              >
+                {deliveryFee > 0 ? `₹${deliveryFee.toLocaleString("en-IN")}` : "FREE"}
+              </span>
+            </div>
+          )}
 
           {/* Store Product Discount */}
           {cartTotalSavings > 0 && (
@@ -85,7 +115,7 @@ export function OrderBillSummary({
           {couponDiscount > 0 && appliedCoupon && (
             <div className="flex justify-between items-center text-primary">
               <span className="flex items-center gap-1.5 font-medium">
-                Coupon ({appliedCoupon.code})
+                Coupon Discount ({appliedCoupon.code})
                 <span className="bg-primary/10 text-primary text-[10px] font-black px-1.5 py-0.5 rounded uppercase">
                   PROMO
                 </span>
@@ -100,28 +130,10 @@ export function OrderBillSummary({
           {coinDiscount > 0 && (
             <div className="flex justify-between items-center text-secondary">
               <span className="flex items-center gap-1.5 font-medium">
-                Coins Redeemed ({coinsRedeemed} Smart Coins)
+                Smart Coins Discount ({coinsRedeemed} Coins)
               </span>
               <span className="font-extrabold text-sm">
                 −₹{coinDiscount.toLocaleString("en-IN")}
-              </span>
-            </div>
-          )}
-
-          {/* Delivery Fee */}
-          {deliverySpeed === "express" && (
-            <div className="flex justify-between items-center text-on-surface-variant">
-              <span className="flex items-center gap-1 font-medium">
-                Express Delivery Fee
-                <span
-                  className="material-symbols-outlined text-[14px] text-outline cursor-help"
-                  title="Express 60-min delivery charge"
-                >
-                  info
-                </span>
-              </span>
-              <span className="font-bold text-sm text-on-surface">
-                &#8377;{deliveryFee.toLocaleString("en-IN")}
               </span>
             </div>
           )}
@@ -133,11 +145,16 @@ export function OrderBillSummary({
           </div>
         </div>
 
+        {/* Optional GSTIN checkbox section inside Summary */}
+        {gstSection && (
+          <div className="mt-2 border-t border-outline-variant/15">{gstSection}</div>
+        )}
+
         {/* Divider */}
-        <div className="border-t border-outline-variant/20 my-4" />
+        <div className="border-t border-outline-variant/20 my-1" />
 
         {/* Total Amount / Total Payable */}
-        <div className="flex justify-between items-baseline mb-4">
+        <div className="flex justify-between items-baseline px-1 mb-2">
           <div>
             <span className="font-headline-sm text-sm font-extrabold text-on-surface block">
               {isCheckout ? "Total Payable" : "Total Amount"}
@@ -179,6 +196,7 @@ export function OrderBillSummary({
       </div>
 
       {/* Action CTA & Trust lines */}
+      {!hideCta && (
       <div>
         <button
           type="button"
@@ -245,6 +263,7 @@ export function OrderBillSummary({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

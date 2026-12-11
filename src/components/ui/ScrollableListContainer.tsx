@@ -10,6 +10,8 @@ interface ScrollableListContainerProps {
   role?: string;
   "aria-label"?: string;
   "data-testid"?: string;
+  /** Lock overscroll inside modal/popup dialogs while letting inline page lists chain to window scroll. */
+  containOverscroll?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export function ScrollableListContainer({
   role,
   "aria-label": ariaLabel,
   "data-testid": dataTestId,
+  containOverscroll = false,
 }: ScrollableListContainerProps) {
   const scrollRef = useRef<HTMLDivElement & HTMLUListElement>(null);
   const [canScrollUp, setCanScrollUp] = useState(false);
@@ -112,7 +115,7 @@ export function ScrollableListContainer({
         role={role}
         aria-label={ariaLabel}
         data-testid={dataTestId}
-        className={`overflow-y-auto overscroll-contain ${className}`}
+        className={`overflow-y-auto ${containOverscroll ? "overscroll-contain" : "overscroll-auto"} ${className}`}
       >
         {children}
       </Component>

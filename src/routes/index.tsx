@@ -472,7 +472,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
 
             {/* Category Section */}
             <section aria-labelledby="shop-categories-heading">
-              <div className="mb-4 flex items-end justify-between gap-3">
+              <div className="mb-2 flex items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-primary hidden text-[500px]">
                     Curated Aisles
@@ -525,7 +525,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 <div
                   ref={categoryScroller}
                   aria-label="Browse product categories"
-                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-4 scrollbar-none sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 scrollbar-none sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
                   style={{ overscrollBehaviorX: "contain" }}
                 >
                   {visibleCategories.map((category) => (
@@ -541,7 +541,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
 
             <section
               aria-label="Shop products by category"
-              className="flex flex-col gap-8 lg:gap-10"
+              className="flex flex-col gap-5 lg:gap-10"
             >
               {loading ? (
                 <div className="space-y-3">
@@ -1097,7 +1097,7 @@ function ProductCategorySection({
 
   return (
     <div className={`min-w-0 ${deferPaint ? "deferred-section" : ""}`}>
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-1 flex items-center justify-between gap-3">
         <h2 className="min-w-0 truncate text-lg font-extrabold text-on-surface sm:text-xl">
           {title}
         </h2>
@@ -1133,7 +1133,7 @@ function ProductCategorySection({
 
 function Benefit({ icon, title, detail }: { icon: string; title: string; detail: string }) {
   return (
-    <div className="group flex w-[calc(50vw-1.0rem)] max-w-[280px] shrink-0 items-center justify-center gap-2 rounded-xl border border-outline-variant/65 bg-surface-container-lowest p-1.5 shadow-sm transition-all duration-200 ease-out hover:-translate-y-1 hover:border-primary/65 hover:shadow-lg motion-reduce:transform-none motion-reduce:transition-none sm:w-auto sm:max-w-none sm:min-w-0 sm:shrink sm:gap-3 sm:p-3">
+    <div className="group flex w-[calc(42vw-1.0rem)] max-w-[280px] shrink-0 items-center justify-center rounded-xl border border-outline-variant/65 bg-surface-container-lowest p-1 shadow-sm transition-all duration-200 ease-out hover:-translate-y-1 hover:border-primary/65 hover:shadow-lg motion-reduce:transform-none motion-reduce:transition-none sm:w-auto sm:max-w-none sm:min-w-0 sm:shrink sm:gap-3 sm:p-3">
       <span className="material-symbols-outlined shrink-0 text-xl text-primary transition-transform duration-200 group-hover:scale-110 sm:text-2xl motion-reduce:transform-none motion-reduce:transition-none">
         {icon}
       </span>

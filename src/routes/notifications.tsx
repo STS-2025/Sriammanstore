@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { coinService } from "../services/coinService";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { SmartImage } from "../components/ui/SmartImage";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 export const Route = createFileRoute("/notifications")({
   head: () => ({
@@ -110,6 +111,19 @@ export function NotificationsPage() {
   const [harvestAlerts, setHarvestAlerts] = useState(preferences.harvestAlerts);
   const [coinRewards, setCoinRewards] = useState(preferences.coinRewards);
   const [whatsappSmsMock, setWhatsappSmsMock] = useState(preferences.whatsappSmsMock);
+  const [justMarkedAllRead, triggerJustMarkedAllRead] = useTransientFlag(1600);
+  const [justSavedAlerts, triggerJustSavedAlerts] = useTransientFlag(1800);
+
+  useEffect(() => {
+    if (!showAlertSettingsModal) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowAlertSettingsModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showAlertSettingsModal]);
 
   // Filter categorization logic
   const isOrderCategory = (cat: NotificationCategory) => cat === "orders";
@@ -256,6 +270,7 @@ export function NotificationsPage() {
     if (unreadCount === 0) return;
     try {
       await markAllAsRead();
+      triggerJustMarkedAllRead();
       toast.success("All notifications marked as read");
     } catch {
       toast.error("Failed to mark all notifications as read");
@@ -272,6 +287,7 @@ export function NotificationsPage() {
       whatsappSmsMock,
     });
     setShowAlertSettingsModal(false);
+    triggerJustSavedAlerts();
     toast.success("Alert preferences saved successfully");
   };
 
@@ -625,11 +641,19 @@ export function NotificationsPage() {
                 <h1 className="font-headline-lg text-xl sm:text-3xl font-black text-on-surface">
                   Notifications
                 </h1>
-                {unreadCount > 0 && (
+                {unreadCount > 0 ? (
                   <span className="bg-rose-100 text-rose-800 text-[10px] sm:text-xs font-black px-2.5 py-0.5 rounded-full">
                     {unreadCount} Unread
                   </span>
-                )}
+                ) : justMarkedAllRead ? (
+                  <span
+                    data-testid="notifications-all-read-badge"
+                    className="action-pill-pop inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] sm:text-xs font-black text-emerald-800"
+                  >
+                    <span className="material-symbols-outlined text-[13px]">done_all</span>
+                    All Read ✓
+                  </span>
+                ) : null}
               </div>
 
               <div className="flex items-center gap-1 md:hidden">
@@ -669,10 +693,16 @@ export function NotificationsPage() {
               <button
                 type="button"
                 onClick={() => setShowAlertSettingsModal(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-outline-variant/25 text-[11px] sm:text-xs font-bold text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer shadow-xs sm:flex-none sm:px-3.5"
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] sm:text-xs font-bold transition-colors cursor-pointer shadow-xs sm:flex-none sm:px-3.5 ${
+                  justSavedAlerts
+                    ? "action-pop-sparkle border-emerald-400 bg-emerald-50 text-emerald-800"
+                    : "bg-white border-outline-variant/25 text-on-surface hover:bg-surface-container-low"
+                }`}
               >
-                <span className="material-symbols-outlined text-[16px]">tune</span>
-                <span>Alert Settings</span>
+                <span className="material-symbols-outlined text-[16px]">
+                  {justSavedAlerts ? "check_circle" : "tune"}
+                </span>
+                <span>{justSavedAlerts ? "Saved ✓" : "Alert Settings"}</span>
               </button>
             </div>
           </div>
@@ -974,17 +1004,41 @@ export function NotificationsPage() {
       {/* ALERT SETTINGS MODAL                                           */}
       {/* ============================================================== */}
       {showAlertSettingsModal && (
-        <div className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl sm:rounded-3xl">
+        <div
+          className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowAlertSettingsModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notification-settings-modal-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl sm:rounded-3xl"
+          >
             <ScrollableListContainer
+              containOverscroll
               className="max-h-[calc(100dvh-2rem)]"
               fadeFromClassName="from-white"
             >
-            <div className="border-b border-outline-variant/20 bg-surface-container-low px-4 py-3 sm:px-6 sm:py-4">
-              <h2 className="text-base font-black text-on-surface">Notification Settings</h2>
-              <p className="mt-0.5 text-xs text-on-surface-variant">
-                Manage your notification preferences
-              </p>
+            <div className="flex items-start justify-between gap-3 border-b border-outline-variant/20 bg-surface-container-low px-4 py-3 sm:px-6 sm:py-4">
+              <div>
+                <h2 id="notification-settings-modal-title" className="text-base font-black text-on-surface">
+                  Notification Settings
+                </h2>
+                <p className="mt-0.5 text-xs text-on-surface-variant">
+                  Manage your notification preferences
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close notification settings"
+                onClick={() => setShowAlertSettingsModal(false)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+              </button>
             </div>
 
             <div className="space-y-4 p-4 sm:p-6">
@@ -1154,16 +1208,22 @@ export function NotificationsPage() {
               </div>
             </div>
 
-            <div className="border-t border-outline-variant/15 bg-surface-container-low p-4 sm:px-6">
+            <form onSubmit={handleSaveAlertSettings} className="border-t border-outline-variant/15 bg-surface-container-low p-4 sm:px-6 flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setShowAlertSettingsModal(false)}
-                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#005f3f] px-5 text-sm font-black text-white shadow-md transition-colors hover:bg-[#004d32]"
+                className="min-h-12 rounded-2xl border border-outline-variant/30 bg-white px-4 text-sm font-bold text-on-surface transition-colors hover:bg-surface-container-low cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[20px]">check_circle</span>
+                Close
+              </button>
+              <button
+                type="submit"
+                className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#005f3f] px-5 text-sm font-black text-white shadow-md transition-colors hover:bg-[#004d32] cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check_circle</span>
                 Save Changes
               </button>
-            </div>
+            </form>
             </ScrollableListContainer>
           </div>
         </div>
@@ -1184,6 +1244,7 @@ export function NotificationsPage() {
             aria-labelledby="coin-reward-popup-title"
           >
             <ScrollableListContainer
+              containOverscroll
               className="max-h-[calc(100dvh-2rem)]"
               fadeFromClassName="from-white"
             >
@@ -1226,7 +1287,7 @@ export function NotificationsPage() {
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant hover:text-on-surface"
                       aria-label="Close reward details"
                     >
-                      <span className="material-symbols-outlined text-[20px]">close</span>
+                      <span className="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
                     </button>
                   </div>
 

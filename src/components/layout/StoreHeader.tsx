@@ -6,7 +6,7 @@ import { useCart } from "../../context/CartContext";
 import { useNotifications } from "../../context/NotificationContext";
 import { useLanguage } from "../../context/LanguageContext";
 import { productService } from "../../services/productService";
-import { addressService } from "../../services/addressService";
+import { addressService, STORE_ADDRESSES_UPDATED_EVENT } from "../../services/addressService";
 import {
   settingsService,
   DEFAULT_DELIVERY_SETTINGS,
@@ -20,6 +20,7 @@ import {
 } from "../../services/reverseGeocodingService";
 import { extractAddressFormPatch } from "../../lib/addressFormUtils";
 import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
+import { useTransientFlag } from "../../hooks/useTransientAction";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
   CLOSE_MOBILE_SEARCH_EVENT,
@@ -37,6 +38,12 @@ import { ChevronDown, MapPin, X } from "lucide-react";
 import { toast } from "sonner";
 import logo from "../../assests/logo.png";
 
+let cachedGuestHeaderAddress: Address | null = null;
+
+function resolveHeaderDefaultAddress(list: Address[]): Address | null {
+  return list.find((address) => address.isDefault) || list[0] || null;
+}
+
 export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boolean } = {}) {
   const { user, isLoading } = useAuth();
   const { cartCount, cartSubtotal } = useCart();
@@ -45,8 +52,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [categories, setCategories] = useState<Category[]>([]);
-  const [addresses, setAddresses] = useState<Address[]>([]);
-  const [defaultAddress, setDefaultAddress] = useState<Address | null>(null);
+  const initialCachedAddresses =
+    addressService.getCachedAddressesSnapshot?.(user?.id, user?.legacySassId) ?? null;
+  const [addresses, setAddresses] = useState<Address[]>(() => initialCachedAddresses ?? []);
+  const [defaultAddress, setDefaultAddress] = useState<Address | null>(() =>
+    user?.id
+      ? initialCachedAddresses
+        ? resolveHeaderDefaultAddress(initialCachedAddresses)
+        : null
+      : cachedGuestHeaderAddress
+  );
   const [deliveryConfig, setDeliveryConfig] =
     useState<StoreDeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
   const [routeDistanceKm, setRouteDistanceKm] = useState<number | null>(null);
@@ -54,6 +69,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const [isAddressPickerOpen, setIsAddressPickerOpen] = useState(false);
   const [addressSearch, setAddressSearch] = useState("");
   const [isTrackingLocation, setIsTrackingLocation] = useState(false);
+  const [pinBounceActive, triggerPinBounce] = useTransientFlag(700);
   const [liveLocation, setLiveLocation] = useState<LocationCoordinates | null>(null);
   const [liveLocationAccuracyMeters, setLiveLocationAccuracyMeters] = useState<number | null>(null);
   const [resolvedLiveAddress, setResolvedLiveAddress] =
@@ -290,11 +306,14 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         ]);
         setDefaultAddress(savedAddress);
       } else {
-        setDefaultAddress({ ...addressData, id: "live-location", userId: "" });
+        const liveGuestAddress = { ...addressData, id: "live-location", userId: "" };
+        cachedGuestHeaderAddress = liveGuestAddress;
+        setDefaultAddress(liveGuestAddress);
       }
 
       stopLiveLocation();
       setIsAddressPickerOpen(false);
+      triggerPinBounce();
       toast.success("Delivery location updated");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not set this delivery location.");
@@ -335,24 +354,54 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     };
   }, []);
 
+  const prevHeaderUserIdRef = useRef<string | undefined>(user?.id);
+
   useEffect(() => {
     let cancelled = false;
-    setAddresses([]);
-    setDefaultAddress(null);
-    if (!user?.id) return;
+    const userChanged = prevHeaderUserIdRef.current !== user?.id;
+    prevHeaderUserIdRef.current = user?.id;
+
+    if (!user?.id) {
+      setAddresses([]);
+      setDefaultAddress(cachedGuestHeaderAddress);
+      return;
+    }
+
+    const cached =
+      addressService.getCachedAddressesSnapshot?.(user.id, user.legacySassId) ?? null;
+    if (cached !== null) {
+      setAddresses(cached);
+      setDefaultAddress(resolveHeaderDefaultAddress(cached));
+    } else if (userChanged) {
+      setAddresses([]);
+      setDefaultAddress(null);
+    }
 
     addressService
       .getAddresses(user.id, user.legacySassId)
-      .then((addresses) => {
+      .then((fetched) => {
         if (!cancelled) {
-          setAddresses(addresses);
-          setDefaultAddress(addresses.find((address) => address.isDefault) || null);
+          setAddresses(fetched);
+          setDefaultAddress(resolveHeaderDefaultAddress(fetched));
         }
       })
       .catch((error) => console.error("Failed to load delivery addresses:", error));
 
+    const handleAddressesUpdated = () => {
+      if (cancelled) return;
+      const latest =
+        addressService.getCachedAddressesSnapshot?.(user.id, user.legacySassId) ?? null;
+      if (latest !== null) {
+        setAddresses(latest);
+        setDefaultAddress(resolveHeaderDefaultAddress(latest));
+        triggerPinBounce();
+      }
+    };
+
+    window.addEventListener(STORE_ADDRESSES_UPDATED_EVENT, handleAddressesUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener(STORE_ADDRESSES_UPDATED_EVENT, handleAddressesUpdated);
     };
   }, [user?.id, user?.legacySassId]);
 
@@ -402,6 +451,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       setDefaultAddress({ ...address, isDefault: true });
       setIsAddressPickerOpen(false);
       setAddressSearch("");
+      triggerPinBounce();
     } catch (error) {
       console.error("Failed to update default delivery address:", error);
     } finally {
@@ -415,7 +465,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     const parts = [
       // address.houseNo,
       address.street,
-      address.landmark,
+      // address.landmark,
       address.city,
       address.pincode,
     ]
@@ -547,7 +597,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         className={`w-full px-2 sm:px-4 ${
           isMobileSearchOnlyMode ? "hidden md:flex" : "flex"
         } items-start pt-2 md:items-center md:pt-0 justify-between gap-2 sm:gap-space-md transition-all duration-300 ${
-          isHeaderCompact ? "h-19 md:h-14" : "h-19"
+          isHeaderCompact ? "h-18 md:h-14" : "h-19"
         }`}
       >
         {/* Brand & Location */}
@@ -587,9 +637,9 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             onClick={() => setIsAddressPickerOpen((open) => !open)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
-            className="absolute left-0 top-10.75 flex w-70 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
+            className="absolute left-0 top-11.5 flex w-70 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
           >
-            <MapPin className="w-3 h-2.5 text-green-700"/>
+            <MapPin className={`w-3 h-2.5 text-green-700 ${pinBounceActive ? "action-pin-bounce" : ""}`}/>
             <span className="min-w-0 truncate whitespace-nowrap">
               {getFullAddressLine(defaultAddress)}
             </span>

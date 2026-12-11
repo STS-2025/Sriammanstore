@@ -305,6 +305,9 @@ export interface Order {
   pricingSummary: OrderPricingSummary;
   coinsRedeemed?: number;
   coinsUsed?: number;
+  coinsEarned?: number;
+  coinsUnlocked?: boolean;
+  coinsUnlockedAt?: string;
   coinsRefunded?: boolean;
   rawStatus?: string;
   legacyStatus?: string;
@@ -329,6 +332,8 @@ export interface User {
   availableCoins?: number;
   /** Lifetime earned coin total. */
   earnedCoins?: number;
+  /** Coins currently locked in Vault awaiting order delivery. */
+  vaultCoins?: number;
   primaryAddressId?: string;
   uid?: string;
   countryCode?: string;

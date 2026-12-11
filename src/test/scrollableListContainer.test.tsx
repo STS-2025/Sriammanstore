@@ -103,4 +103,27 @@ describe("ScrollableListContainer overflow indicators", () => {
     expect(screen.queryByTestId("scroll-down-indicator")).toBeNull();
     expect(screen.getByTestId("scroll-up-indicator")).toBeInTheDocument();
   });
+
+  it("chains overscroll to the window by default for inline lists and contains overscroll only for popup lists", () => {
+    const { rerender } = render(
+      <ScrollableListContainer data-testid="scroll-viewport" className="max-h-72">
+        <div>Row 1</div>
+      </ScrollableListContainer>,
+    );
+
+    expect(screen.getByTestId("scroll-viewport").className).toContain("overscroll-auto");
+    expect(screen.getByTestId("scroll-viewport").className).not.toContain("overscroll-contain");
+
+    rerender(
+      <ScrollableListContainer
+        data-testid="scroll-viewport"
+        containOverscroll
+        className="max-h-72"
+      >
+        <div>Row 1</div>
+      </ScrollableListContainer>,
+    );
+
+    expect(screen.getByTestId("scroll-viewport").className).toContain("overscroll-contain");
+  });
 });

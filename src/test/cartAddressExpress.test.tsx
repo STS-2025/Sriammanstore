@@ -367,9 +367,9 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
 
     renderCartWithProvider();
 
-    const summaryTotal = await screen.findByTestId("summary-final-total");
-    const checkoutBtn = screen.getByRole("button", { name: /Proceed to Checkout/i });
-    expect(checkoutBtn).toHaveTextContent(`Proceed to Checkout · ${summaryTotal.textContent}`);
+    const checkoutBtn = await screen.findByRole("button", { name: /Proceed to Checkout/i });
+    expect(screen.queryByTestId("order-bill-summary")).toBeNull();
+    expect(checkoutBtn).toHaveTextContent("Proceed to Checkout · ₹95");
 
     fireEvent.click(await screen.findByLabelText(/Home - Gobichettipalayam 638454/i));
     await waitFor(() => {
@@ -378,9 +378,51 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
 
     fireEvent.click(screen.getByLabelText(/Express 60-Min/i));
     await waitFor(() => {
-      const updatedTotal = screen.getByTestId("summary-final-total").textContent;
-      expect(updatedTotal).not.toBe("₹95");
-      expect(checkoutBtn).toHaveTextContent(`Proceed to Checkout · ${updatedTotal}`);
+      expect(checkoutBtn).not.toHaveTextContent("Proceed to Checkout · ₹95");
+      expect(checkoutBtn).toHaveTextContent(/Proceed to Checkout · ₹\d+/);
+    });
+  });
+
+  it("deselects the currently selected delivery address when clicked again", async () => {
+    vi.spyOn(addressService, "getAddresses").mockResolvedValue([
+      localExpressAddress,
+      erodeStandardOnlyAddress,
+    ]);
+
+    renderCartWithProvider();
+
+    const homeRadio = (await screen.findByLabelText(/Home - Gobichettipalayam 638454/i)) as HTMLInputElement;
+    const homeCard = screen.getByTestId(`address-card-${localExpressAddress.id}`);
+    const expressRadio = screen.getByLabelText(/Express 60-Min/i) as HTMLInputElement;
+
+    expect(homeRadio.checked).toBe(false);
+    expect(expressRadio).toBeDisabled();
+
+    // First click selects the address
+    fireEvent.click(homeRadio);
+    await waitFor(() => {
+      expect(homeRadio.checked).toBe(true);
+      expect(expressRadio).not.toBeDisabled();
+      expect(screen.getByRole("button", { name: "Edit selected delivery address" })).toBeInTheDocument();
+    });
+
+    // Clicking the selected address radio again deselects it
+    fireEvent.click(homeRadio);
+    await waitFor(() => {
+      expect(homeRadio.checked).toBe(false);
+      expect(expressRadio).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Edit selected delivery address" })).toBeNull();
+    });
+
+    // Re-selecting via the card label and clicking the card label again also toggles cleanly
+    fireEvent.click(homeCard);
+    await waitFor(() => {
+      expect(homeRadio.checked).toBe(true);
+    });
+
+    fireEvent.click(homeCard);
+    await waitFor(() => {
+      expect(homeRadio.checked).toBe(false);
     });
   });
 });

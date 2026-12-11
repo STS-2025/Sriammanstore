@@ -789,7 +789,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
 
   const renderFilterPanel = (mobile = false) => (
     <div className="shop-filter-panel bg-surface-container-lowest text-on-surface">
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-outline-variant/15 bg-surface-container-lowest px-4 py-3">
+      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-outline-variant/75 bg-surface-container-lowest px-4 py-3">
         <div>
           <h2 className={`${mobile ? "text-base" : "text-sm"} font-extrabold`}>Filters</h2>
           <p className={`${mobile ? "text-xs" : "text-[11px]"} text-on-surface-variant`}>{filteredProducts.length} products</p>
@@ -808,10 +808,10 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         </div>
       </div>
 
-      <div className="divide-y divide-outline-variant/15 px-4">
-        <details open className="py-3">
+      <div className="divide-y divide-outline-variant/75">
+        <details open className="py-2 px-3">
           <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Categories</summary>
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-2 ">
             {categories.map((category) => {
               const count = categoryProductCounts.get(category.slug) || 0;
               const checked = selectedCategories.includes(category.slug);
@@ -835,7 +835,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         </details>
 
         {railSubcategories.length > 0 && (
-          <details open className="py-3">
+          <details open className="py-3 px-3">
             <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Subcategory</summary>
             <div className="mt-3 space-y-2">
               {railSubcategories.map((subcategory) => (
@@ -854,7 +854,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           </details>
         )}
 
-        <details open className="py-3">
+        <details open className="py-3 px-3">
           <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Price range</summary>
           <div className="mt-3 space-y-3">
             <p className={`${mobile ? "text-sm" : "text-xs"} font-semibold text-on-surface`}>
@@ -897,7 +897,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         </details>
 
         {brandOptions.length > 0 && (
-          <details open className="py-3">
+          <details open className="py-3 px-3">
             <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Brand</summary>
             <div className="mt-3 space-y-2">
               {brandOptions.map(([brand, count]) => (
@@ -916,7 +916,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           </details>
         )}
 
-        <details open className="py-3">
+        <details open className="py-3 px-3">
           <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Customer rating</summary>
           <div className="mt-3 space-y-2">
             <p className={`${mobile ? "text-sm" : "text-xs"} font-semibold text-on-surface`}>
@@ -952,7 +952,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           </div>
         </details>
 
-        <details open className="py-3">
+        <details open className="py-3 px-3">
           <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Offers & availability</summary>
           <div className="mt-3 space-y-2">
             <label className={`flex cursor-pointer items-center gap-2 ${mobile ? "text-sm" : "text-xs"}`}>
@@ -973,7 +973,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
         </details>
 
         {packSizeOptions.length > 0 && (
-          <details className="py-3">
+          <details className="py-3 px-3">
             <summary className={`cursor-pointer list-none ${mobile ? "text-sm" : "text-xs"} font-extrabold`}>Pack size</summary>
             <div className="mt-3 space-y-2">
               {packSizeOptions.map(([size, count]) => (
@@ -1177,7 +1177,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           </header>
 
           {/* Category navigation and products scroll independently on mobile. */}
-          <div className={`grid min-h-0 flex-1 items-stretch gap-2 overflow-hidden md:h-auto md:min-h-0 md:flex-none md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
+          <div className={`grid min-h-0 flex-1 items-stretch gap-1 overflow-hidden md:h-auto md:min-h-0 md:flex-none md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[24px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
             {isMobileRailCollapsed && (
               <button
                 type="button"
@@ -1188,7 +1188,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 <span className="material-symbols-outlined text-[20px]">chevron_right</span>
               </button>
             )}
-            <aside ref={mobileCategoryRailRef} aria-label="Shop by category" className={`${isMobileRailCollapsed ? "hidden" : "flex"} h-full w-full min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain pb-2 scrollbar-none md:hidden`}>
+            <aside ref={mobileCategoryRailRef} aria-label="Shop by category" className={`${isMobileRailCollapsed ? "hidden" : "flex"} h-full w-full min-h-0 flex-col gap-1 border-r-2 overflow-y-auto overscroll-auto pb-2 scrollbar-none md:hidden`}>
               <button
                 type="button"
                 data-shop-rail-item="offers"
@@ -1251,7 +1251,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               })}
             </aside>
 
-            <aside aria-label="Shop by subcategory" className="hidden max-h-[calc(100dvh-112px)] w-[120%] flex-col gap-2 overflow-y-auto overscroll-contain pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
+            <aside aria-label="Shop by subcategory" className="hidden max-h-[calc(100dvh-112px)] w-[120%] flex-col gap-2 overflow-y-auto overscroll-auto pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
               <button
                 type="button"
                 aria-pressed={selectedSubcategories.length === 0}
@@ -1293,7 +1293,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               </div>
             )}
 
-            <section ref={productListRef} onScroll={handleProductListScroll} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain pb-[calc(7rem+env(safe-area-inset-bottom))] md:h-auto md:overflow-visible md:pb-0">
+            <section ref={productListRef} onScroll={handleProductListScroll} className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-auto pb-[calc(7rem+env(safe-area-inset-bottom))] md:h-auto md:overflow-visible md:pb-0">
               {loading ? (
                 <div
                   data-testid="shop-grid-skeleton"

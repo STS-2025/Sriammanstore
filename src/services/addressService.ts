@@ -13,32 +13,104 @@ import { resolveCustomerDataSource } from "./customerDataSourceResolver";
 import type { StoreDeliverySettings } from "./settingsService";
 import { measureLoad } from "../lib/performanceDiagnostics";
 
+export const STORE_ADDRESSES_UPDATED_EVENT = "sri-amman:addresses-updated";
+
+const cachedAddressesByUser = new Map<string, Address[]>();
+const inFlightAddressRequests = new Map<string, Promise<Address[]>>();
+
+function resolveAddressLookupIds(userId?: string, legacySassId?: string) {
+  const cleanUserId = (userId || "").trim();
+  if (!cleanUserId) {
+    return { cleanUserId: "", resolvedUserId: "", resolvedLegacySassId: legacySassId };
+  }
+  let resolvedUserId = cleanUserId;
+  let resolvedLegacySassId = legacySassId;
+  try {
+    const ds = resolveCustomerDataSource(cleanUserId);
+    resolvedUserId = ds.canonicalCustomerId;
+    resolvedLegacySassId = legacySassId || ds.legacySassId;
+  } catch {
+    // fallback to cleanUserId
+  }
+  return { cleanUserId, resolvedUserId, resolvedLegacySassId };
+}
+
+function notifyAddressesUpdated(userId: string, addresses: Address[]): void {
+  cachedAddressesByUser.set(userId, addresses);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(STORE_ADDRESSES_UPDATED_EVENT, {
+        detail: { userId, addresses },
+      })
+    );
+  }
+}
+
 export const addressService = {
+  getCachedAddressesSnapshot(userId?: string, legacySassId?: string): Address[] | null {
+    const { resolvedUserId } = resolveAddressLookupIds(userId, legacySassId);
+    if (!resolvedUserId) return null;
+    return cachedAddressesByUser.get(resolvedUserId) ?? null;
+  },
+
+  clearAddressCache(userId?: string): void {
+    if (!userId) {
+      cachedAddressesByUser.clear();
+      inFlightAddressRequests.clear();
+      return;
+    }
+    const { resolvedUserId } = resolveAddressLookupIds(userId);
+    if (resolvedUserId) {
+      cachedAddressesByUser.delete(resolvedUserId);
+      inFlightAddressRequests.delete(resolvedUserId);
+    }
+  },
+
   async getAddresses(userId?: string, legacySassId?: string): Promise<Address[]> {
-    const cleanUserId = (userId || "").trim();
+    const { cleanUserId, resolvedUserId, resolvedLegacySassId } = resolveAddressLookupIds(
+      userId,
+      legacySassId
+    );
     if (!cleanUserId) return [];
 
-    let resolvedUserId = cleanUserId;
-    let resolvedLegacySassId = legacySassId;
-    try {
-      const ds = resolveCustomerDataSource(cleanUserId);
-      resolvedUserId = ds.canonicalCustomerId;
-      resolvedLegacySassId = legacySassId || ds.legacySassId;
-    } catch {
-      // fallback to cleanUserId
+    const existingRequest = inFlightAddressRequests.get(resolvedUserId);
+    if (existingRequest) {
+      return existingRequest;
     }
 
-    if (authManager.getMode() === "production") {
-      if (resolvedLegacySassId) {
-        return measureLoad("data addresses", () =>
-          productionAddressReader.getCustomerAddresses(resolvedUserId, undefined, resolvedLegacySassId)
-        );
+    const requestPromise = (async () => {
+      let result: Address[];
+      if (authManager.getMode() === "production") {
+        if (resolvedLegacySassId) {
+          result = await measureLoad("data addresses", () =>
+            productionAddressReader.getCustomerAddresses(
+              resolvedUserId,
+              undefined,
+              resolvedLegacySassId
+            )
+          );
+        } else {
+          result = await measureLoad("data addresses", () =>
+            productionAddressReader.getCustomerAddresses(resolvedUserId)
+          );
+        }
+      } else {
+        const list = await apiClient.get<Address[]>("/addresses", { userId: resolvedUserId });
+        result = list || [];
       }
-      return measureLoad("data addresses", () => productionAddressReader.getCustomerAddresses(resolvedUserId));
-    }
 
-    const list = await apiClient.get<Address[]>("/addresses", { userId: resolvedUserId });
-    return list || [];
+      notifyAddressesUpdated(resolvedUserId, result);
+      return result;
+    })();
+
+    inFlightAddressRequests.set(resolvedUserId, requestPromise);
+    try {
+      return await requestPromise;
+    } finally {
+      if (inFlightAddressRequests.get(resolvedUserId) === requestPromise) {
+        inFlightAddressRequests.delete(resolvedUserId);
+      }
+    }
   },
 
   async addAddress(address: Omit<Address, "id">): Promise<Address> {
@@ -46,6 +118,7 @@ export const addressService = {
     if (!cleanUserId) {
       throw new Error("Cannot save an address without a valid customer userId");
     }
+    const { resolvedUserId } = resolveAddressLookupIds(cleanUserId);
     const newId = `addr_${Date.now()}`;
     const newAddress: Address = {
       ...address,
@@ -55,7 +128,16 @@ export const addressService = {
     if (newAddress.isDefault) {
       await this.clearOtherDefaults(cleanUserId);
     }
-    return apiClient.post<Address>("/addresses", newAddress);
+    const saved = await apiClient.post<Address>("/addresses", newAddress);
+    const prev = cachedAddressesByUser.get(resolvedUserId);
+    if (prev) {
+      const updated = [
+        saved,
+        ...(saved.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev),
+      ];
+      notifyAddressesUpdated(resolvedUserId, updated);
+    }
+    return saved;
   },
 
   async updateAddress(id: string, data: Partial<Address>): Promise<Address> {
@@ -63,13 +145,44 @@ export const addressService = {
       await this.clearOtherDefaults(data.userId, id);
     }
     const query = data.userId ? `?userId=${encodeURIComponent(data.userId)}` : "";
-    return apiClient.patch<Address>(`/addresses/${encodeURIComponent(id)}${query}`, data);
+    const updated = await apiClient.patch<Address>(
+      `/addresses/${encodeURIComponent(id)}${query}`,
+      data
+    );
+    const targetUser = data.userId || updated.userId;
+    if (targetUser) {
+      const { resolvedUserId } = resolveAddressLookupIds(targetUser);
+      const prev = cachedAddressesByUser.get(resolvedUserId);
+      if (prev) {
+        notifyAddressesUpdated(
+          resolvedUserId,
+          prev.map((a) =>
+            a.id === updated.id
+              ? updated
+              : updated.isDefault
+                ? { ...a, isDefault: false }
+                : a
+          )
+        );
+      }
+    }
+    return updated;
   },
 
   async deleteAddress(id: string, userId?: string): Promise<void> {
     const cleanUserId = (userId || "").trim();
     const query = cleanUserId ? `?userId=${encodeURIComponent(cleanUserId)}` : "";
     await apiClient.delete(`/addresses/${encodeURIComponent(id)}${query}`);
+    if (cleanUserId) {
+      const { resolvedUserId } = resolveAddressLookupIds(cleanUserId);
+      const prev = cachedAddressesByUser.get(resolvedUserId);
+      if (prev) {
+        notifyAddressesUpdated(
+          resolvedUserId,
+          prev.filter((a) => a.id !== id)
+        );
+      }
+    }
   },
 
   async setDefaultAddress(id: string, userId: string): Promise<void> {
@@ -77,11 +190,19 @@ export const addressService = {
     if (!cleanUserId) {
       throw new Error("Cannot set default address without a valid customer userId");
     }
+    const { resolvedUserId } = resolveAddressLookupIds(cleanUserId);
     await this.clearOtherDefaults(cleanUserId, id);
     await apiClient.patch<Address>(`/addresses/${encodeURIComponent(id)}`, {
       isDefault: true,
       userId: cleanUserId,
     });
+    const prev = cachedAddressesByUser.get(resolvedUserId);
+    if (prev) {
+      notifyAddressesUpdated(
+        resolvedUserId,
+        prev.map((a) => ({ ...a, isDefault: a.id === id }))
+      );
+    }
   },
 
   async clearOtherDefaults(userId: string, currentId?: string): Promise<void> {

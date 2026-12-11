@@ -8,6 +8,7 @@ import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModa
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { toast } from "sonner";
+import { useTransientFlag } from "../hooks/useTransientAction";
 
 export const Route = createFileRoute("/profile")({
   head: () => ({
@@ -24,6 +25,7 @@ export function ProfilePage() {
   const { language } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [justSavedProfile, triggerJustSavedProfile] = useTransientFlag(2000);
   const [showPhoneVerification, setShowPhoneVerification] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -60,6 +62,7 @@ export function ProfilePage() {
         ...(groceryRhythm.trim() ? { groceryRhythm: groceryRhythm.trim() } : {}),
       });
       setIsEditing(false);
+      triggerJustSavedProfile();
       toast.success("Profile information updated successfully.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save profile information.");
@@ -144,7 +147,7 @@ export function ProfilePage() {
         </ol>
       </nav>
 
-      <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-7">
+      <section className={`rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-7 ${justSavedProfile ? "action-card-flash" : ""}`}>
         <div className="mb-4 flex items-center justify-between gap-2 sm:mb-6 sm:gap-4">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-emerald-50 text-base font-black text-primary ring-1 ring-primary/10 sm:h-12 sm:w-12 sm:rounded-2xl sm:text-lg">
@@ -155,7 +158,18 @@ export function ProfilePage() {
               )}
             </div>
             <div className="min-w-0">
-              <h1 className="!text-base !leading-tight font-extrabold text-on-surface sm:!text-2xl">Profile Information</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="!text-base !leading-tight font-extrabold text-on-surface sm:!text-2xl">Profile Information</h1>
+                {!isEditing && justSavedProfile && (
+                  <span
+                    data-testid="profile-saved-badge"
+                    className="action-pill-pop inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-black text-emerald-800"
+                  >
+                    <span className="material-symbols-outlined text-[13px]">check_circle</span>
+                    Saved ✓
+                  </span>
+                )}
+              </div>
               <p className="mt-1 hidden text-sm text-on-surface-variant sm:block">Review and manage your personal details.</p>
             </div>
           </div>

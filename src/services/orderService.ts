@@ -423,6 +423,8 @@ export const orderService = {
       })),
       coinsRedeemed: coinsToDeduct,
       coinsUsed: coinsToDeduct,
+      coinsEarned: Math.floor(Math.max(0, params.subtotal)),
+      coinsUnlocked: false,
       pricingSummary: {
         subtotal: params.subtotal,
         productSavings: params.productSavings,
@@ -494,76 +496,43 @@ export const orderService = {
       }
     }
 
-    // Award one Smart Coin per rupee of purchased items, excluding delivery.
+    // Earned coins stay in Vault until the order is marked delivered.
     const earnedCoins = Math.floor(Math.max(0, params.subtotal));
-    if (earnedCoins > 0 && !alreadyEarned) {
-      try {
-        const earnedAt = createdOrder?.createdAt || new Date().toISOString();
-        await apiClient.post("/coinHistory", {
-          id: `coin_earn_${committedOrderId}`,
-          userId: cleanUserId,
-          orderId: committedOrderId,
-          amount: earnedCoins,
-          type: "earned",
-          description: `Smart Coins earned on Order #${committedOrderId}`,
-          timestamp: earnedAt,
-          expiresAt: getCoinExpiryDate(
-            new Date(earnedAt),
-            checkoutSettings.coinValidityMonths,
-          ),
-        });
-
-        // Trigger coin earned notification
-        try {
-          await notificationService.createCoinNotification({
-            userId: cleanUserId,
-            amount: earnedCoins,
-            type: "earned",
-            orderId: committedOrderId,
-          });
-        } catch {}
-      } catch (coinEarnErr) {
-        console.error("Failed to record earned coin history:", coinEarnErr);
-      }
-    }
-
-    // Update customer's coin balance in persistent storage with retry deduplication
     const effectiveDeduction = !alreadyBurned && coinsToDeduct > 0 ? coinsToDeduct : 0;
-    const effectiveAward = !alreadyEarned && earnedCoins > 0 ? earnedCoins : 0;
 
-    if (effectiveDeduction > 0 || effectiveAward > 0) {
+    if (effectiveDeduction > 0 || earnedCoins > 0) {
       try {
         const userEndpoint = getCustomerProfileEndpoint(cleanUserId);
         const latestUser = await apiClient.get<User>(userEndpoint);
         if (latestUser) {
           const startingBalance = availableCoins;
-          const updatedCoins = Math.max(
+          const updatedCoins = Math.max(0, startingBalance - effectiveDeduction);
+          const updatedVaultCoins = Math.max(
             0,
-            startingBalance - effectiveDeduction + effectiveAward
+            Number(latestUser.vaultCoins || 0) + earnedCoins
           );
 
-          const patchPayload: Record<string, unknown> = {
-            smartCoins: updatedCoins,
-          };
-          if (
-            effectiveAward > 0 &&
-            ("earnedCoins" in latestUser || latestUser.earnedCoins !== undefined)
-          ) {
-            patchPayload["earnedCoins"] =
-              (latestUser.earnedCoins || 0) + effectiveAward;
+          const patchPayload: Record<string, unknown> = {};
+          if (effectiveDeduction > 0) {
+            patchPayload["smartCoins"] = updatedCoins;
+          }
+          if (earnedCoins > 0) {
+            patchPayload["vaultCoins"] = updatedVaultCoins;
           }
 
-          const patchedUser = await apiClient.patch<User>(
-            userEndpoint,
-            patchPayload
-          );
+          if (Object.keys(patchPayload).length > 0) {
+            const patchedUser = await apiClient.patch<User>(
+              userEndpoint,
+              patchPayload
+            );
 
-          // Synchronize updated balance to local session storage immediately
-          authService.syncUserSession({
-            ...latestUser,
-            ...patchedUser,
-            smartCoins: updatedCoins,
-          });
+            authService.syncUserSession({
+              ...latestUser,
+              ...patchedUser,
+              smartCoins: updatedCoins,
+              vaultCoins: updatedVaultCoins,
+            });
+          }
         }
       } catch (userCoinErr) {
         console.error("Failed to update user coin balance:", userCoinErr);
@@ -622,6 +591,86 @@ export const orderService = {
 
     if (newStatus === "delivered") {
       patchPayload.deliveredAt = nowIso;
+      if (!order.coinsUnlocked) {
+        const canonicalOrderId = order.orderId || order.id;
+        const lockedCoins =
+          typeof order.coinsEarned === "number" && Number.isFinite(order.coinsEarned)
+            ? Math.max(0, Math.floor(order.coinsEarned))
+            : Math.floor(Math.max(0, order.pricingSummary?.subtotal || 0));
+
+        if (lockedCoins > 0) {
+          try {
+            const coinPolicy = await settingsService.getLegacyCheckoutSettings();
+            const existingHistory = await coinService.getCoinHistory(order.userId);
+            const alreadyUnlocked = existingHistory.some(
+              (tx) =>
+                tx.id === `coin_earn_${canonicalOrderId}` ||
+                (tx.orderId === canonicalOrderId && tx.type === "earned")
+            );
+            if (!alreadyUnlocked) {
+              await apiClient.post("/coinHistory", {
+                id: `coin_earn_${canonicalOrderId}`,
+                userId: order.userId,
+                orderId: canonicalOrderId,
+                amount: lockedCoins,
+                type: "earned",
+                description: `Smart Coins unlocked on Delivery of Order #${canonicalOrderId}`,
+                timestamp: nowIso,
+                expiresAt: getCoinExpiryDate(
+                  new Date(nowIso),
+                  coinPolicy.coinValidityMonths
+                ),
+              });
+
+              const userEndpoint = getCustomerProfileEndpoint(order.userId);
+              const latestUser = await apiClient.get<User>(userEndpoint);
+              if (latestUser) {
+                const currentAvailable =
+                  typeof latestUser.smartCoins === "number"
+                    ? latestUser.smartCoins
+                    : typeof latestUser.coins === "number"
+                    ? latestUser.coins
+                    : latestUser.availableCoins ?? 0;
+                const updatedCoins = Math.max(0, currentAvailable + lockedCoins);
+                const updatedVault = Math.max(
+                  0,
+                  Number(latestUser.vaultCoins || 0) - lockedCoins
+                );
+                const userPatch: Record<string, unknown> = {
+                  smartCoins: updatedCoins,
+                  vaultCoins: updatedVault,
+                };
+                if ("earnedCoins" in latestUser || latestUser.earnedCoins !== undefined) {
+                  userPatch["earnedCoins"] = (latestUser.earnedCoins || 0) + lockedCoins;
+                }
+                const patchedUser = await apiClient.patch<User>(userEndpoint, userPatch);
+                authService.syncUserSession({
+                  ...latestUser,
+                  ...patchedUser,
+                  smartCoins: updatedCoins,
+                  vaultCoins: updatedVault,
+                });
+              }
+
+              try {
+                await notificationService.createCoinNotification({
+                  userId: order.userId,
+                  amount: lockedCoins,
+                  type: "earned",
+                  orderId: canonicalOrderId,
+                });
+              } catch {}
+            }
+            patchPayload.coinsUnlocked = true;
+            patchPayload.coinsUnlockedAt = nowIso;
+          } catch (unlockErr) {
+            console.error(
+              `Failed to unlock Smart Coins for delivered order #${canonicalOrderId}:`,
+              unlockErr
+            );
+          }
+        }
+      }
     } else if (newStatus === "cancelled") {
       patchPayload.cancelledAt = nowIso;
       patchPayload.coinsRefunded = true;
@@ -836,8 +885,22 @@ export const orderService = {
           startingBalance + (balanceIncludesRefund ? 0 : effectiveRefund) - effectiveClawback,
         );
 
+        const lockedOrderCoins =
+          !order.coinsUnlocked &&
+          typeof order.coinsEarned === "number" &&
+          Number.isFinite(order.coinsEarned)
+            ? Math.max(0, Math.floor(order.coinsEarned))
+            : !order.coinsUnlocked && effectiveClawback === 0
+            ? Math.floor(Math.max(0, order.pricingSummary?.subtotal || 0))
+            : 0;
+        const updatedVaultCoins =
+          lockedOrderCoins > 0
+            ? Math.max(0, Number(latestUser.vaultCoins || 0) - lockedOrderCoins)
+            : latestUser.vaultCoins;
+
         const patchPayload: Record<string, unknown> = {
           smartCoins: newBalance,
+          ...(updatedVaultCoins !== undefined ? { vaultCoins: updatedVaultCoins } : {}),
         };
         if (
           effectiveClawback > 0 &&

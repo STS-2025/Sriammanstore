@@ -319,7 +319,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
             )}
 
             {wishlists.length > 0 ? (
-              <ScrollableListContainer className="max-h-72 space-y-2">
+              <ScrollableListContainer containOverscroll className="max-h-72 space-y-2">
                 {wishlists.map((folder) => {
                   const productCount = collectionProductCounts.get(folder.id) ?? 0;
                   return (

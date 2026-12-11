@@ -73,18 +73,67 @@ function createOrderStatusSyncHandler({ db, FieldValue = require("firebase-admin
       : null;
     const shouldProcessReferralReward = newStatus === "delivered" && previousStatus !== "delivered";
     const awardReferralReward = createReferralOrderRewardHandler({ db, FieldValue });
+    const customerCollection = customerId.toUpperCase().startsWith("ONCUS")
+      ? "onlineCustomers"
+      : "users";
+    const customerRef = db.doc(`${customerCollection}/${customerId}`);
+    const earnCoinRef = db.doc(
+      `${customerCollection}/${customerId}/coinHistory/coin_earn_${canonicalOrderId}`
+    );
+    const rawOrderCoins =
+      typeof after.coinsEarned === "number" && Number.isFinite(after.coinsEarned)
+        ? Math.max(0, Math.floor(after.coinsEarned))
+        : Math.floor(Math.max(0, Number(after.pricingSummary?.subtotal || 0)));
+    const shouldCheckVaultUnlock =
+      newStatus === "delivered" &&
+      previousStatus !== "delivered" &&
+      !after.coinsUnlocked &&
+      rawOrderCoins > 0;
 
     await db.runTransaction(async (transaction) => {
-      const existingNotification = notificationRef
-        ? await transaction.get(notificationRef)
-        : null;
+      const [existingNotification, customerSnap, existingEarnCoin] = await Promise.all([
+        notificationRef ? transaction.get(notificationRef) : Promise.resolve(null),
+        shouldCheckVaultUnlock ? transaction.get(customerRef) : Promise.resolve(null),
+        shouldCheckVaultUnlock ? transaction.get(earnCoinRef) : Promise.resolve(null),
+      ]);
       if (shouldProcessReferralReward) {
         await awardReferralReward(transaction, after, canonicalOrderId);
       }
+
+      const unlockedNow = Boolean(
+        shouldCheckVaultUnlock && existingEarnCoin && !existingEarnCoin.exists
+      );
+      if (unlockedNow) {
+        const customerData = customerSnap?.data() || {};
+        const currentVault = Math.max(0, Number(customerData.vaultCoins || 0));
+        transaction.set(earnCoinRef, {
+          id: earnCoinRef.id,
+          userId: customerId,
+          orderId: canonicalOrderId,
+          amount: rawOrderCoins,
+          type: "earned",
+          description: `Smart Coins unlocked on Delivery of Order #${canonicalOrderId}`,
+          timestamp: now,
+          createdAt: now,
+        });
+        transaction.set(
+          customerRef,
+          {
+            smartCoins: FieldValue.increment(rawOrderCoins),
+            earnedCoins: FieldValue.increment(rawOrderCoins),
+            vaultCoins: Math.max(0, currentVault - rawOrderCoins),
+            updatedAt: now,
+            lastUpdated: now,
+          },
+          { merge: true }
+        );
+      }
+
       transaction.set(orderRef, {
         ...after,
         id: orderId,
         orderId: canonicalOrderId,
+        ...(unlockedNow ? { coinsUnlocked: true, coinsUnlockedAt: now } : {}),
         updatedAt: after.updatedAt || now,
       }, { merge: true });
 
