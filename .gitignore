@@ -15,6 +15,7 @@ dist-ssr
 .vinxi
 .tanstack/**
 .nitro
+.env
 *.local
 
 # Wrangler / Cloudflare
@@ -43,7 +44,7 @@ ui-debug.log*
 functions/.env.*
 !functions/.env.example
 
-
+razor
 
 # Local Customer Migration Backups
 migration-backups/

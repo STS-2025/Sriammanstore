@@ -27,6 +27,11 @@ import { toast } from "sonner";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { useTransientFlag } from "../hooks/useTransientAction";
+import {
+  createRazorpayOrder,
+  loadRazorpayCheckoutScript,
+  verifyRazorpayPayment,
+} from "../lib/razorpayCheckout";
 
 /**
  * Safely normalizes and humanizes checkout errors so that internal Firestore
@@ -539,7 +544,8 @@ export function CheckoutPage() {
 
     const placeOrderInternal = async (
       isPaidOnline = false,
-      overrideMethod?: "online" | "cod" | "upi"
+      overrideMethod?: "online" | "cod" | "upi",
+      paymentDetails?: Record<string, unknown>,
     ) => {
       const chosenMethod =
         overrideMethod ||
@@ -566,6 +572,7 @@ export function CheckoutPage() {
         coinsRedeemed: coinsRedeemed,
         couponDiscount: couponDiscount,
         totalAmount: finalTotal,
+        ...(paymentDetails ? { paymentDetails } : {}),
       });
 
       if (!order || !order.orderId) {
@@ -613,60 +620,81 @@ export function CheckoutPage() {
       } else if (paymentMethod === "upi") {
         await placeOrderInternal(false, "upi");
       } else {
-        // Online Payment via Razorpay
-        const razorpayKey = (import.meta.env["VITE_RAZORPAY_KEY_ID"] as string) || "";
-        if (typeof window !== "undefined" && !(window as any).Razorpay && razorpayKey) {
-          const script = document.createElement("script");
-          script.src = "https://checkout.razorpay.com/v1/checkout.js";
-          script.async = true;
-          document.body.appendChild(script);
-          await new Promise((res) => {
-            script.onload = res;
-            setTimeout(res, 2000);
-          });
+        // Online Payment via Razorpay Standard Checkout
+        const razorpayKey =
+          (import.meta.env["VITE_RAZORPAY_KEY_ID"] as string | undefined)?.trim() || "";
+        if (!razorpayKey) {
+          throw new Error(
+            "Online payment is unavailable because VITE_RAZORPAY_KEY_ID is not configured.",
+          );
         }
 
-        if (typeof window !== "undefined" && (window as any).Razorpay && razorpayKey) {
-          const options = {
-            key: razorpayKey,
-            amount: Math.round(finalTotal * 100),
+        const amountPaise = Math.round(finalTotal * 100);
+        if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+          throw new Error("Online payment requires a payable amount of at least ₹1.00.");
+        }
+
+        const [RazorpayCtor, orderSession] = await Promise.all([
+          loadRazorpayCheckoutScript(),
+          createRazorpayOrder({
+            amountPaise,
             currency: "INR",
-            name: "Sriman Smart Store",
-            description: `Order Payment (${items.length} items)`,
-            handler: async function () {
-              try {
-                setIsSubmitting(true);
-                await placeOrderInternal(true);
-              } catch (err: unknown) {
-                toast.error(formatCheckoutError(err));
-              } finally {
-                setIsSubmitting(false);
-              }
-            },
-            prefill: {
-              name: selectedAddress.name || user?.name || "",
-              email: user?.email || "",
-              contact: activeOrderPhone,
-            },
-            theme: { color: "#005f3f" },
-            modal: {
-              ondismiss: function () {
-                setIsSubmitting(false);
-                toast.info("Payment cancelled.");
-              },
-            },
-          };
-          const rzp = new (window as any).Razorpay(options);
-          rzp.on("payment.failed", function (response: any) {
-            toast.error(response?.error?.description || "Payment failed. Please try again.");
-            setIsSubmitting(false);
-          });
-          rzp.open();
-          return;
-        }
+            receipt: `rcpt_${user!.id.slice(-8)}_${Date.now()}`,
+          }),
+        ]);
 
-        // Direct placement fallback if Razorpay SDK not loaded in test/development
-        await placeOrderInternal(true);
+        const rzp = new RazorpayCtor({
+          key: razorpayKey,
+          amount: orderSession.amount,
+          currency: orderSession.currency,
+          order_id: orderSession.order_id,
+          name: "Sriman Smart Store",
+          description: `Order Payment (${items.length} items)`,
+          handler: async (response) => {
+            setIsSubmitting(true);
+            try {
+              const verification = await verifyRazorpayPayment({
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_signature: response.razorpay_signature,
+              });
+              await placeOrderInternal(true, "online", {
+                gateway: "razorpay",
+                paymentId: verification.payment_id,
+                transactionId: verification.payment_id,
+                razorpayOrderId: verification.order_id,
+                razorpaySignature: response.razorpay_signature,
+                signatureVerified: true,
+                paidAt: new Date().toISOString(),
+              });
+            } catch (err: unknown) {
+              toast.error(formatCheckoutError(err));
+            } finally {
+              setIsSubmitting(false);
+            }
+          },
+          prefill: {
+            name: selectedAddress.name || user?.name || "",
+            email: user?.email || "",
+            contact: activeOrderPhone,
+          },
+          theme: { color: "#005f3f" },
+          modal: {
+            ondismiss: () => {
+              setIsSubmitting(false);
+              toast.info("Payment cancelled.");
+            },
+          },
+        });
+
+        rzp.on("payment.failed", (response) => {
+          toast.error(
+            response?.error?.description || "Payment failed. Please try again.",
+          );
+          setIsSubmitting(false);
+        });
+        rzp.open();
+        return;
       }
     } catch (err: unknown) {
       const userMessage = formatCheckoutError(err);
