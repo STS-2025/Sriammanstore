@@ -259,12 +259,12 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     ).toBeTruthy();
 
     // No saved address is auto-selected by default, even when one has isDefault: true
+    // Only valid (serviceable) addresses are shown in the cart list; outOfZoneAddress is excluded
     const homeRadio = (await screen.findByLabelText(/Home - Gobichettipalayam 638454/i)) as HTMLInputElement;
     const workRadio = screen.getByLabelText(/Work - Erode 638011/i) as HTMLInputElement;
-    const otherRadio = screen.getByLabelText(/Other - Chennai 600097/i) as HTMLInputElement;
+    expect(screen.queryByLabelText(/Other - Chennai 600097/i)).toBeNull();
     expect(homeRadio.checked).toBe(false);
     expect(workRadio.checked).toBe(false);
-    expect(otherRadio.checked).toBe(false);
     expect(screen.getByTestId("select-address-cart-prompt")).toBeInTheDocument();
     expect(screen.queryByTestId("delivery-address-cart-banner")).not.toBeInTheDocument();
 
@@ -424,5 +424,27 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     await waitFor(() => {
       expect(homeRadio.checked).toBe(false);
     });
+  });
+
+  it("shows at most three valid deliverable addresses in the cart list", async () => {
+    const validAddresses: Address[] = [
+      localExpressAddress,
+      erodeStandardOnlyAddress,
+      { ...localExpressAddress, id: "addr_valid_3", tag: "Other", houseNo: "33", street: "Main Bazaar" },
+      { ...localExpressAddress, id: "addr_valid_4", tag: "Work", houseNo: "44", street: "Modachur Road" },
+      outOfZoneAddress,
+    ];
+    vi.spyOn(addressService, "getAddresses").mockResolvedValue(validAddresses);
+
+    renderCartWithProvider();
+
+    await screen.findByTestId("address-card-addr_gobi_express");
+    const renderedCards = document.querySelectorAll('[data-testid^="address-card-"]');
+    expect(renderedCards.length).toBe(3);
+    expect(screen.queryByTestId("address-card-addr_chennai_out")).toBeNull();
+    expect(screen.queryByTestId("address-card-addr_valid_4")).toBeNull();
+    expect(screen.getByTestId("cart-valid-address-limit-note")).toHaveTextContent(
+      /Showing 3 of 4 valid delivery addresses/i,
+    );
   });
 });

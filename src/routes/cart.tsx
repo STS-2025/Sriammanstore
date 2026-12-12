@@ -72,12 +72,14 @@ export function CartPage() {
     selectedAddressId,
     pinnedAddress,
     recipientPhone: contextRecipientPhone,
+    recipientName: contextRecipientName,
     verifiedOrderDeliveryPhone: contextVerifiedDeliveryPhone,
     selectedSlotId,
     setDeliverySpeed,
     setSelectedAddressId,
     setPinnedAddress,
     setRecipientPhone: setContextRecipientPhone,
+    setRecipientName: setContextRecipientName,
     setVerifiedOrderDeliveryPhone: setContextVerifiedDeliveryPhone,
     setSelectedSlotId,
     updateQty,
@@ -110,6 +112,35 @@ export function CartPage() {
     () => getBookableDeliverySlots(configuredDeliverySlots, currentTime),
     [configuredDeliverySlots, currentTime],
   );
+  const activeStandardSlot = useMemo(
+    () => deliverySlots.find((slot) => slot.id === selectedSlotId) ?? deliverySlots[0] ?? null,
+    [deliverySlots, selectedSlotId],
+  );
+  const [isDeliverySlotMenuOpen, setIsDeliverySlotMenuOpen] = useState(false);
+  const deliverySlotMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isDeliverySlotMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        deliverySlotMenuRef.current &&
+        !deliverySlotMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsDeliverySlotMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsDeliverySlotMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isDeliverySlotMenuOpen]);
 
   // Add/Edit Address & Pin-Pointed Location Modal State
   const [showAddressModal, setShowAddressModal] = useState(false);
@@ -143,9 +174,29 @@ export function CartPage() {
   // Recipient phone verification state (Cart -> Checkout)
   const [localVerifiedDeliveryPhone, setLocalVerifiedDeliveryPhone] =
     useState<VerifiedOrderDeliveryPhoneState | null>(null);
-  const [recipientDigitsInput, setRecipientDigitsInput] = useState(() =>
-    extractIndianNationalDigits(contextRecipientPhone)
+  const accountPhoneDigits = useMemo(
+    () => extractIndianNationalDigits(user?.verifiedPhone || user?.phone),
+    [user?.phone, user?.verifiedPhone]
   );
+  const accountVerifiedDigits = useMemo(
+    () => (user?.phoneVerified ? extractIndianNationalDigits(user.verifiedPhone || user.phone) : ""),
+    [user?.phone, user?.phoneVerified, user?.verifiedPhone]
+  );
+  const [useDifferentRecipient, setUseDifferentRecipient] = useState<boolean>(() => {
+    const contextDigits = extractIndianNationalDigits(contextRecipientPhone);
+    const savedAccountDigits = extractIndianNationalDigits(user?.verifiedPhone || user?.phone);
+    return Boolean(
+      contextRecipientName?.trim() ||
+        (contextDigits && contextDigits !== savedAccountDigits),
+    );
+  });
+  const [recipientNameInput, setRecipientNameInput] = useState(() => contextRecipientName || "");
+  const [recipientDigitsInput, setRecipientDigitsInput] = useState(() => {
+    const contextDigits = extractIndianNationalDigits(contextRecipientPhone);
+    const savedAccountDigits = extractIndianNationalDigits(user?.verifiedPhone || user?.phone);
+    if (contextRecipientName?.trim()) return contextDigits;
+    return contextDigits && contextDigits !== savedAccountDigits ? contextDigits : "";
+  });
   const [showRecipientOtpModal, setShowRecipientOtpModal] = useState(false);
   const hasEditedRecipientPhoneRef = useRef(false);
   const prevRecipientUserIdRef = useRef<string | undefined>(user?.id);
@@ -154,47 +205,108 @@ export function CartPage() {
     if (prevRecipientUserIdRef.current !== user?.id) {
       prevRecipientUserIdRef.current = user?.id;
       hasEditedRecipientPhoneRef.current = false;
-      setRecipientDigitsInput(extractIndianNationalDigits(contextRecipientPhone));
+      const contextDigits = extractIndianNationalDigits(contextRecipientPhone);
+      const nextDifferent = Boolean(
+        contextRecipientName?.trim() ||
+          (contextDigits && contextDigits !== accountPhoneDigits),
+      );
+      setUseDifferentRecipient(nextDifferent);
+      setRecipientNameInput(nextDifferent ? contextRecipientName || "" : "");
+      setRecipientDigitsInput(nextDifferent ? contextDigits : "");
+      return;
+    }
+
+    if (!useDifferentRecipient) {
+      const targetPhone =
+        accountPhoneDigits.length === 10 ? formatStoredIndianPhone(accountPhoneDigits) : "";
+      if ((contextRecipientPhone || "") !== targetPhone) {
+        setContextRecipientPhone?.(targetPhone);
+      }
+      if (contextRecipientName) {
+        setContextRecipientName?.("");
+      }
       return;
     }
 
     if (hasEditedRecipientPhoneRef.current) return;
 
     const fromContext = extractIndianNationalDigits(contextRecipientPhone);
-    if (fromContext) {
+    if (fromContext && fromContext !== accountPhoneDigits) {
       setRecipientDigitsInput(fromContext);
     }
-  }, [contextRecipientPhone, user?.id]);
+    if (contextRecipientName) {
+      setRecipientNameInput(contextRecipientName);
+    }
+  }, [
+    accountPhoneDigits,
+    contextRecipientName,
+    contextRecipientPhone,
+    setContextRecipientName,
+    setContextRecipientPhone,
+    useDifferentRecipient,
+    user?.id,
+  ]);
 
   const verifiedOrderDeliveryPhone =
     contextVerifiedDeliveryPhone !== undefined
       ? contextVerifiedDeliveryPhone
       : localVerifiedDeliveryPhone;
-  const accountVerifiedDigits = useMemo(
-    () => (user?.phoneVerified ? extractIndianNationalDigits(user.verifiedPhone || user.phone) : ""),
-    [user?.phone, user?.phoneVerified, user?.verifiedPhone]
-  );
+  const activeRecipientDigits = useDifferentRecipient ? recipientDigitsInput : accountPhoneDigits;
   const recipientPhoneValidation = useMemo(
-    () => validatePhoneNumber(recipientDigitsInput, DEFAULT_INDIA_COUNTRY_CODE),
-    [recipientDigitsInput]
+    () => validatePhoneNumber(activeRecipientDigits, DEFAULT_INDIA_COUNTRY_CODE),
+    [activeRecipientDigits]
   );
   const hasValidRecipientDigits =
-    recipientDigitsInput.length === 10 && recipientPhoneValidation.valid;
+    activeRecipientDigits.length === 10 && recipientPhoneValidation.valid;
   const matchesAccountVerifiedPhone = Boolean(
     user?.phoneVerified &&
       hasValidRecipientDigits &&
       accountVerifiedDigits &&
-      recipientDigitsInput === accountVerifiedDigits
+      activeRecipientDigits === accountVerifiedDigits
   );
   const matchesOtpVerifiedDeliveryPhone = Boolean(
     hasValidRecipientDigits &&
       verifiedOrderDeliveryPhone &&
-      (recipientDigitsInput === verifiedOrderDeliveryPhone.forAddressPhone ||
-        recipientDigitsInput ===
+      (activeRecipientDigits === verifiedOrderDeliveryPhone.forAddressPhone ||
+        activeRecipientDigits ===
           extractIndianNationalDigits(verifiedOrderDeliveryPhone.verifiedPhone))
   );
   const isRecipientPhoneVerified = Boolean(
     hasValidRecipientDigits && (matchesAccountVerifiedPhone || matchesOtpVerifiedDeliveryPhone)
+  );
+
+  const handleToggleDifferentRecipient = useCallback(
+    (checked: boolean) => {
+      hasEditedRecipientPhoneRef.current = true;
+      setUseDifferentRecipient(checked);
+      setRecipientNameInput("");
+      setRecipientDigitsInput("");
+      setContextRecipientName?.("");
+      setLocalVerifiedDeliveryPhone(null);
+      setContextVerifiedDeliveryPhone?.(null);
+      if (checked) {
+        setContextRecipientPhone?.("");
+      } else {
+        setContextRecipientPhone?.(
+          accountPhoneDigits.length === 10 ? formatStoredIndianPhone(accountPhoneDigits) : "",
+        );
+      }
+    },
+    [
+      accountPhoneDigits,
+      setContextRecipientName,
+      setContextRecipientPhone,
+      setContextVerifiedDeliveryPhone,
+    ]
+  );
+
+  const handleRecipientNameChange = useCallback(
+    (rawValue: string) => {
+      hasEditedRecipientPhoneRef.current = true;
+      setRecipientNameInput(rawValue);
+      setContextRecipientName?.(rawValue);
+    },
+    [setContextRecipientName]
   );
 
   const handleRecipientPhoneChange = useCallback(
@@ -261,6 +373,25 @@ export function CartPage() {
     setSelectedAddressId,
     user?.id,
   ]);
+
+  const validAddresses = useMemo(
+    () =>
+      addresses.filter(
+        (addr) => addressService.validateDeliveryServiceability(addr, deliveryConfig).eligible,
+      ),
+    [addresses, deliveryConfig],
+  );
+
+  const visibleValidAddresses = useMemo(() => {
+    if (validAddresses.length <= 3) return validAddresses;
+    if (!selectedAddressId) return validAddresses.slice(0, 3);
+    const selectedIndex = validAddresses.findIndex((addr) => addr.id === selectedAddressId);
+    if (selectedIndex === -1 || selectedIndex < 3) {
+      return validAddresses.slice(0, 3);
+    }
+    const selectedItem = validAddresses[selectedIndex]!;
+    return [selectedItem, ...validAddresses.slice(0, 2)];
+  }, [validAddresses, selectedAddressId]);
 
   const selectedAddress = useMemo(() => {
     if (!selectedAddressId) return null;
@@ -687,7 +818,18 @@ export function CartPage() {
       );
       return;
     }
+    if (useDifferentRecipient && !recipientNameInput.trim()) {
+      toast.error("Please enter the recipient's name to proceed.");
+      document.getElementById("cart-recipient-phone")?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "center",
+      });
+      return;
+    }
     if (!hasValidRecipientDigits) {
+      if (!useDifferentRecipient) {
+        setUseDifferentRecipient(true);
+      }
       toast.error(
         recipientPhoneValidation.error ||
           "Please enter a valid 10-digit recipient phone number to proceed."
@@ -1204,7 +1346,7 @@ export function CartPage() {
                         </p>
                       </div>
                     </div>
-                    {user && !isAddressesLoading && (
+                    {/* {user && !isAddressesLoading && (
                       <button
                         type="button"
                         onClick={handleOpenNewAddressModal}
@@ -1213,7 +1355,7 @@ export function CartPage() {
                         <span className="material-symbols-outlined text-[15px]">add</span>
                         <span>{addresses.length === 0 ? "Add Address" : "Add"}</span>
                       </button>
-                    )}
+                    )} */}
                   </div>
 
                   {!user ? (
@@ -1415,101 +1557,137 @@ export function CartPage() {
                             </div>
                           )}
 
-                          {addresses.length > 0 && (
-                            <ScrollableListContainer className="max-h-86 overflow-y-auto space-y-2 pr-1">
-                              {addresses.map((addr) => {
-                                const addrExpress = addressService.validateExpressDeliveryEligibility(
-                                  addr,
-                                  deliveryConfig
-                                );
-                                const addrServiceable = addressService.validateDeliveryServiceability(
-                                  addr,
-                                  deliveryConfig
-                                );
-                                const isSelected = selectedAddress?.id === addr.id;
-                                return (
-                                  <label
-                                    key={addr.id}
-                                    data-testid={`address-card-${addr.id}`}
-                                    className={`flex cursor-pointer items-start gap-1 rounded-2xl border p-1 mb-1 text-[13px] transition-all ${
-                                      highlightedCartAddressId === addr.id ? "action-card-flash " : ""
-                                    }${
-                                      isSelected
-                                        ? "border-primary bg-primary/5 shadow-xs"
-                                        : "border-outline-variant/20 bg-surface-container-low/40 hover:border-primary/40"
-                                    }`}
-                                  >
-                                    <input
-                                      type="radio"
-                                      name="cart_delivery_address"
-                                      aria-label={`${addr.tag || "Home"} - ${addr.city} ${addr.pincode}`}
-                                      checked={isSelected}
-                                      onClick={(event) => {
-                                        if (isSelected) {
-                                          event.preventDefault();
-                                          setSelectedAddressId?.("");
-                                        }
-                                      }}
-                                      onChange={() => {
-                                        setPinnedAddress?.(null);
-                                        setSelectedAddressId?.(addr.id);
-                                        triggerHighlightedCartAddress(addr.id);
-                                      }}
-                                      className="mt-1 size-3 accent-primary cursor-pointer"
-                                    />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="flex flex-wrap items-center justify-between gap-1.5">
-                                        <span className="font-bold text-on-surface">
-                                          {/* {addr.name} ·*/} {addr.tag || "Home"} 
-                                        </span>
-                                        {isSelected && (
-                                          <button
-                                            type="button"
-                                            aria-label="Edit selected delivery address"
-                                            onClick={(event) => {
-                                              event.preventDefault();
-                                              event.stopPropagation();
-                                              handleEditAddress(addr);
-                                            }}
-                                            className="inline-flex items-center gap-0.5 rounded-lg px-1.5 text-[12px] font-bold text-primary hover:bg-primary/10"
-                                          >
-                                            <span className="material-symbols-outlined">edit</span>
-                                            Edit
-                                          </button>
-                                        )}
-                                      </span>
-                                      <span className="mt-0.5 block text-[12px] text-on-surface-variant">
-                                        #{addr.houseNo}, {addr.street}
-                                        {addr.landmark ? `, ${addr.landmark}` : ""}, {addr.city} - {addr.pincode}
-                                      </span>
-                                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                        {addr.isDefault && (
-                                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-black text-primary">
-                                            Saved Default
+                          {visibleValidAddresses.length > 0 ? (
+                            <>
+                              <ScrollableListContainer className="max-h-86 overflow-y-auto space-y-2 pr-1">
+                                {visibleValidAddresses.map((addr) => {
+                                  const addrExpress = addressService.validateExpressDeliveryEligibility(
+                                    addr,
+                                    deliveryConfig
+                                  );
+                                  const isSelected = selectedAddress?.id === addr.id;
+                                  return (
+                                    <label
+                                      key={addr.id}
+                                      data-testid={`address-card-${addr.id}`}
+                                      className={`flex cursor-pointer items-start gap-1 rounded-2xl border p-1 mb-2 text-[13px] transition-all ${
+                                        highlightedCartAddressId === addr.id ? "action-card-flash " : ""
+                                      }${
+                                        isSelected
+                                          ? "border-primary bg-primary/5 shadow-xs"
+                                          : "border-outline-variant/20 bg-surface-container-low/40 hover:border-primary/40"
+                                      }`}
+                                    >
+                                      <input
+                                        type="radio"
+                                        name="cart_delivery_address"
+                                        aria-label={`${addr.tag || "Home"} - ${addr.city} ${addr.pincode}`}
+                                        checked={isSelected}
+                                        onClick={(event) => {
+                                          if (isSelected) {
+                                            event.preventDefault();
+                                            setSelectedAddressId?.("");
+                                          }
+                                        }}
+                                        onChange={() => {
+                                          setPinnedAddress?.(null);
+                                          setSelectedAddressId?.(addr.id);
+                                          triggerHighlightedCartAddress(addr.id);
+                                        }}
+                                        className="mt-1 size-3 accent-primary cursor-pointer"
+                                      />
+                                      <span className="min-w-0 flex-1">
+                                        <span className="flex flex-wrap items-center justify-between gap-1.5">
+                                          <span className="font-bold text-on-surface">
+                                            {/* {addr.name} ·*/} {addr.tag || "Home"} 
                                           </span>
-                                        )}
-                                        <span
-                                          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[9px] font-bold ${
-                                            !addrServiceable.eligible
-                                              ? "bg-error/10 text-error"
-                                              : addrExpress.eligible
+                                          <span className="flex flex-wrap items-center gap-1.5">
+                                          {addr.isDefault && (
+                                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[9px] font-black text-primary">
+                                              Saved Default
+                                            </span>
+                                          )}
+                                          <span
+                                            className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                                              addrExpress.eligible
                                                 ? "bg-primary/10 text-primary"
                                                 : "bg-amber-500/15 text-amber-800"
-                                          }`}
-                                        >
-                                          {!addrServiceable.eligible
-                                            ? `Outside ${deliveryConfig.deliveryRadiusKm} km (${addrServiceable.distanceKm} km)`
-                                            : addrExpress.eligible
+                                            }`}
+                                          >
+                                            {addrExpress.eligible
                                               ? "Express eligible"
                                               : "Standard only"}
+                                          </span>
                                         </span>
+                                          {isSelected && (
+                                            <button
+                                              type="button"
+                                              aria-label="Edit selected delivery address"
+                                              onClick={(event) => {
+                                                event.preventDefault();
+                                                event.stopPropagation();
+                                                handleEditAddress(addr);
+                                              }}
+                                              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 text-[12px] font-bold text-primary hover:bg-primary/10"
+                                            >
+                                              <span className="material-symbols-outlined !text-[16px]">edit</span>
+                                              Edit
+                                            </button>
+                                          )}
+                                        </span>
+                                        <span className="mt-0.5 block text-[12px] text-on-surface-variant">
+                                          #{addr.houseNo}, {addr.street}
+                                          {addr.landmark ? `, ${addr.landmark}` : ""}, {addr.city} - {addr.pincode}
+                                        </span>
+                                        <span className="mt-0.5 block text-[12px] text-on-surface-variant">{addr.phone}</span>
+                                        
                                       </span>
-                                    </span>
-                                  </label>
-                                );
-                              })}
-                            </ScrollableListContainer>
-                          )}
+                                    </label>
+                                  );
+                                })}
+                              </ScrollableListContainer>
+                              {validAddresses.length > 3 && (
+                                <p
+                                  data-testid="cart-valid-address-limit-note"
+                                  className="text-[11px] text-on-surface-variant px-1"
+                                >
+                                  Showing 3 of {validAddresses.length} valid delivery addresses.{" "}
+                                  <Link
+                                    to="/addresses"
+                                    search={{ redirect: "/cart" } as any}
+                                    className="font-bold text-primary hover:underline"
+                                  >
+                                    Manage all
+                                  </Link>
+                                </p>
+                              )}
+                            </>
+                          ) : addresses.length > 0 && !pinnedAddress ? (
+                            <div
+                              data-testid="no-valid-address-cart-banner"
+                              className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs text-on-surface space-y-2"
+                            >
+                              <p className="font-bold text-amber-900">
+                                None of your saved addresses are within our {deliveryConfig.deliveryRadiusKm} km delivery area.
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={handleOpenNewAddressModal}
+                                  className="rounded-xl bg-primary px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  + Add Valid Address
+                                </button>
+                                <Link
+                                  to="/addresses"
+                                  search={{ redirect: "/cart" } as any}
+                                  className="rounded-xl border border-outline-variant/30 bg-white px-3 py-1.5 text-xs font-bold text-on-surface"
+                                >
+                                  Saved Addresses
+                                </Link>
+                              </div>
+                            </div>
+                          ) : null}
                         </>
                       )}
 
@@ -1572,12 +1750,12 @@ export function CartPage() {
                       <button
                         type="button"
                         onClick={openPinnedAddressPicker}
-                        className="flex w-full items-center justify-center gap-3 rounded-2xl border border-dashed border-primary/40 bg-primary/5 p-1.5 text-left transition-colors hover:bg-primary/10 cursor-pointer"
+                        className="flex w-full items-center justify-center gap-3 rounded-xl border border-primary/40 bg-green-900 p-1.5 text-left transition-colors hover:bg-primary/90 cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-primary text-[15px]">pin_drop</span>
+                        <span className="material-symbols-outlined text-white text-[15px]">pin_drop</span>
                         <span>
-                          <span className="block text-xs font-bold text-primary">
-                            Use pin pointed address for delivery
+                          <span className="block text-xs font-bold text-white">
+                            Use Current Location for delivery
                           </span>
                           {/* <span className="mt-0.5 block text-[9px] text-on-surface-variant">
                             Use your current location or mark the delivery point on a map.
@@ -1605,23 +1783,24 @@ export function CartPage() {
                     </div>
                   )}
                 </section>
-                {/* Recipient Phone Number sits directly after delivery address and must match verified account phone or complete OTP. */}
-                <section id="cart-recipient-phone" className="order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-2 shadow-sm sm:p-6">
+
+                {/* Recipient Phone Number defaults to the user's account phone with an optional checkbox dropdown to enter another recipient's name and OTP-verified phone number. */}
+                <section id="cart-recipient-phone" className="order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm sm:p-6">
                   <div className="mb-2 flex items-center justify-between gap-2 sm:mb-3">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="material-symbols-outlined text-[14px] text-primary shrink-0">call</span>
-                      <h2 className="font-headline-sm font-extrabold text-on-surface sm:text-base">
+                      <span className="material-symbols-outlined text-[16px] text-primary shrink-0">call</span>
+                      <h2 className="font-headline-sm text-[15px] font-extrabold text-on-surface sm:text-base">
                         Recipient Phone Number
                       </h2>
                     </div>
                     {isRecipientPhoneVerified ? (
-                      <span className="action-badge-stamp inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[5px] font-black uppercase text-emerald-700">
+                      <span className="action-badge-stamp inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9px] font-black uppercase text-emerald-700">
                         <span className="material-symbols-outlined !text-[14px]">verified</span>
                         {matchesAccountVerifiedPhone ? "Account Verified" : "OTP Verified"}
                       </span>
                     ) : hasValidRecipientDigits ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[8px] font-black uppercase text-amber-700">
-                        <span className="material-symbols-outlined text-[11px]">sms</span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-amber-700">
+                        <span className="material-symbols-outlined text-[12px]">sms</span>
                         OTP Required
                       </span>
                     ) : (
@@ -1630,76 +1809,166 @@ export function CartPage() {
                       </span>
                     )}
                   </div>
-                  <p className="mb-3 text-[11px] leading-relaxed text-on-surface-variant">
-                    Use your verified account number or enter another recipient mobile number and verify via OTP.
-                  </p>
-                  <div className="flex flex-row gap-2 sm:flex-row sm:items-stretch">
-                    <div className="flex flex-1 items-center overflow-hidden rounded-xl border border-outline-variant/30 bg-white focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30">
-                      <span
-                        aria-label="Country code +91"
-                        className="select-none border-r border-outline-variant/25 bg-surface-container-low/70 px-3 py-2.5 text-[14px] font-extrabold text-on-surface"
-                      >
-                        {DEFAULT_INDIA_COUNTRY_CODE}
-                      </span>
-                      <input
-                        id="cart-recipient-phone-input"
-                        type="tel"
-                        inputMode="numeric"
-                        maxLength={10}
-                        aria-label="Recipient 10-digit mobile number"
-                        value={recipientDigitsInput}
-                        onChange={(event) => handleRecipientPhoneChange(event.target.value)}
-                        placeholder="Enter 10-digit mobile number"
-                        className="w-full bg-transparent px-3 py-2.5 text-[14px] font-bold text-on-surface outline-none placeholder:font-normal placeholder:text-outline"
-                      />
-                      {recipientDigitsInput && (
-                        <button
-                          type="button"
-                          onClick={() => handleRecipientPhoneChange("")}
-                          aria-label="Clear recipient phone number"
-                          className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[15px]">close</span>
-                        </button>
+
+                  {!useDifferentRecipient && (
+                    <div className="mb-2 rounded-2xl px-3 py-2.5 text-xs">
+                      {hasValidRecipientDigits ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="flex text-[13px] font-medium text-on-surface-variant">
+                              Delivery contact number: <span className="font-bold text-on-surface">
+                              {DEFAULT_INDIA_COUNTRY_CODE} {activeRecipientDigits}
+                            </span>
+                            </p>
+                          </div>
+                          {!isRecipientPhoneVerified && (
+                            <button
+                              type="button"
+                              onClick={() => setShowRecipientOtpModal(true)}
+                              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-amber-700 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">verified_user</span>
+                              Verify OTP
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] font-medium text-on-surface-variant">
+                          No mobile number found on your account. Check the option below to add a recipient name and phone number.
+                        </p>
                       )}
                     </div>
-                    {!isRecipientPhoneVerified && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!hasValidRecipientDigits) {
-                            toast.error(
-                              recipientPhoneValidation.error ||
-                                "Please enter a valid 10-digit recipient mobile number first."
-                            );
-                            return;
-                          }
-                          setShowRecipientOtpModal(true);
-                        }}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-amber-700 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">verified_user</span>
-                        Verify OTP
-                      </button>
-                    )}
-                  </div>
-                  {isRecipientPhoneVerified ? (
-                    <p className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-                      <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                      {matchesAccountVerifiedPhone
-                        ? `Matches your verified account number (${DEFAULT_INDIA_COUNTRY_CODE} ${recipientDigitsInput}). Ready to continue.`
-                        : `Verified via OTP (${DEFAULT_INDIA_COUNTRY_CODE} ${recipientDigitsInput}) for this order.`}
-                    </p>
-                  ) : hasValidRecipientDigits ? (
-                    <p className="mt-2 text-[11px] font-semibold text-amber-700">
-                      {user?.phoneVerified
-                        ? "This differs from your account number. Verify via OTP to continue."
-                        : "Verify this number via OTP to continue to checkout."}
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-[11px] font-medium text-on-surface-variant">
-                      Enter all 10 digits to continue ({recipientDigitsInput.length}/10).
-                    </p>
+                  )}
+
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-outline-variant/20 bg-surface-container-low/40 px-3 py-2.5 text-xs font-bold text-on-surface transition-colors hover:border-primary/40">
+                    <input
+                      id="cart-different-recipient-checkbox"
+                      type="checkbox"
+                      checked={useDifferentRecipient}
+                      onChange={(event) => handleToggleDifferentRecipient(event.target.checked)}
+                      className="size-4 shrink-0 rounded accent-primary cursor-pointer"
+                    />
+                    <span>Add a different phone number</span>
+                    <span className="material-symbols-outlined ml-auto text-[18px] text-on-surface-variant transition-transform">
+                      {useDifferentRecipient ? "expand_less" : "expand_more"}
+                    </span>
+                  </label>
+
+                  {useDifferentRecipient && (
+                    <div
+                      data-testid="recipient-details-dropdown"
+                      className="mt-3 space-y-3 rounded-2xl border border-outline-variant/20 bg-surface-container-low/40 p-3 sm:p-4 animate-in fade-in slide-in-from-top-1 duration-200"
+                    >
+                      <div>
+                        <label
+                          htmlFor="cart-recipient-name-input"
+                          className="mb-1 block text-[11px] font-bold text-on-surface"
+                        >
+                          Recipient Name
+                        </label>
+                        <div className="flex items-center overflow-hidden rounded-xl border border-outline-variant/30 bg-white focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30">
+                          <span className="pl-3 text-on-surface-variant">
+                            <span className="material-symbols-outlined text-[16px]">person</span>
+                          </span>
+                          <input
+                            id="cart-recipient-name-input"
+                            type="text"
+                            aria-label="Recipient name"
+                            value={recipientNameInput}
+                            onChange={(event) => handleRecipientNameChange(event.target.value)}
+                            placeholder="Enter recipient full name"
+                            className="w-full bg-transparent px-2.5 py-2.5 text-[14px] font-semibold text-on-surface outline-none placeholder:font-normal placeholder:text-outline"
+                          />
+                          {recipientNameInput && (
+                            <button
+                              type="button"
+                              onClick={() => handleRecipientNameChange("")}
+                              aria-label="Clear recipient name"
+                              className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">close</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="cart-recipient-phone-input"
+                          className="mb-1 block text-[11px] font-bold text-on-surface"
+                        >
+                          Recipient Phone Number
+                        </label>
+                        <div className="flex flex-row gap-2 sm:items-stretch">
+                          <div className="flex flex-1 items-center overflow-hidden rounded-xl border border-outline-variant/30 bg-white focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30">
+                            <span
+                              aria-label="Country code +91"
+                              className="select-none border-r border-outline-variant/25 bg-surface-container-low/70 px-3 py-2.5 text-[14px] font-extrabold text-on-surface"
+                            >
+                              {DEFAULT_INDIA_COUNTRY_CODE}
+                            </span>
+                            <input
+                              id="cart-recipient-phone-input"
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={10}
+                              aria-label="Recipient 10-digit mobile number"
+                              value={recipientDigitsInput}
+                              onChange={(event) => handleRecipientPhoneChange(event.target.value)}
+                              placeholder="Enter 10-digit mobile number"
+                              className="w-full bg-transparent px-3 py-2.5 text-[14px] font-bold text-on-surface outline-none placeholder:font-normal placeholder:text-outline"
+                            />
+                            {recipientDigitsInput && (
+                              <button
+                                type="button"
+                                onClick={() => handleRecipientPhoneChange("")}
+                                aria-label="Clear recipient phone number"
+                                className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">close</span>
+                              </button>
+                            )}
+                          </div>
+                          {!isRecipientPhoneVerified && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!hasValidRecipientDigits) {
+                                  toast.error(
+                                    recipientPhoneValidation.error ||
+                                      "Please enter a valid 10-digit recipient mobile number first."
+                                  );
+                                  return;
+                                }
+                                setShowRecipientOtpModal(true);
+                              }}
+                              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-extrabold text-white transition-colors hover:bg-amber-700 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">verified_user</span>
+                              Verify OTP
+                            </button>
+                          )}
+                        </div>
+                        {isRecipientPhoneVerified ? (
+                          <p className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                            <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                            {matchesAccountVerifiedPhone
+                              ? `Matches your verified account number (${DEFAULT_INDIA_COUNTRY_CODE} ${recipientDigitsInput}). Ready to continue.`
+                              : `Verified via OTP (${DEFAULT_INDIA_COUNTRY_CODE} ${recipientDigitsInput}) for this order.`}
+                          </p>
+                        ) : hasValidRecipientDigits ? (
+                          <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                            {user?.phoneVerified
+                              ? "This differs from your account number. Verify via OTP to continue."
+                              : "Verify this number via OTP to continue to checkout."}
+                          </p>
+                        ) : (
+                          <p className="mt-2 text-[11px] font-medium text-on-surface-variant">
+                            Enter all 10 digits to verify via OTP ({recipientDigitsInput.length}/10).
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </section>
 
@@ -1744,33 +2013,95 @@ export function CartPage() {
                       </span>
                     </label>
 
-                    <label className={`flex cursor-pointer items-start gap-2 rounded-2xl border p-3 transition-colors ${deliverySpeed === "standard" ? "border-primary bg-primary/5" : "border-outline-variant/20 bg-surface-container-low/40"}`}>
-                      <input
-                        type="radio"
-                        name="cart_delivery_speed"
-                        checked={deliverySpeed === "standard"}
-                        onChange={() => setDeliverySpeed("standard")}
-                        className="mt-1 accent-primary"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2 text-xs font-bold text-on-surface">
-                          <span>Standard Delivery</span>
-                          <span>{standardDeliveryFee > 0 ? `₹${standardDeliveryFee}` : "FREE"}</span>
+                    <div
+                      onClick={() => setDeliverySpeed("standard")}
+                      className={`flex cursor-pointer flex-col rounded-2xl border p-3 transition-colors ${deliverySpeed === "standard" ? "border-primary bg-primary/5" : "border-outline-variant/20 bg-surface-container-low/40"}`}
+                    >
+                      <label className="flex cursor-pointer items-start gap-2">
+                        <input
+                          type="radio"
+                          name="cart_delivery_speed"
+                          checked={deliverySpeed === "standard"}
+                          onChange={() => setDeliverySpeed("standard")}
+                          className="mt-1 accent-primary"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2 text-xs font-bold text-on-surface">
+                            <span>Standard Delivery</span>
+                            <span>{standardDeliveryFee > 0 ? `₹${standardDeliveryFee}` : "FREE"}</span>
+                          </span>
+                          <span className="mt-1 block text-[11px] text-on-surface-variant">Configured delivery window</span>
                         </span>
-                        <span className="mt-1 block text-[11px] text-on-surface-variant">Configured delivery window</span>
-                        {deliverySlots.length > 0 && (
-                          <select
+                      </label>
+                      {deliverySlots.length > 0 && (
+                        <div
+                          ref={deliverySlotMenuRef}
+                          onClick={(event) => event.stopPropagation()}
+                          className="relative mt-2 pl-5"
+                        >
+                          <button
+                            type="button"
                             aria-label="Delivery time"
-                            value={deliverySlots.some((slot) => slot.id === selectedSlotId) ? selectedSlotId : deliverySlots[0].id}
-                            onClick={(event) => event.stopPropagation()}
-                            onChange={(event) => setSelectedSlotId(event.target.value)}
-                            className="mt-2 w-full rounded-lg border border-outline-variant/30 bg-white px-2 py-2 text-xs font-semibold text-on-surface"
+                            aria-haspopup="listbox"
+                            aria-expanded={isDeliverySlotMenuOpen}
+                            onClick={() => {
+                              setDeliverySpeed("standard");
+                              setIsDeliverySlotMenuOpen((prev) => !prev);
+                            }}
+                            className="flex w-full items-center justify-between rounded-lg border border-outline-variant/30 bg-white px-1 py-1 text-left text-xs font-semibold text-on-surface transition-colors hover:border-primary/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/30 cursor-pointer"
                           >
-                            {deliverySlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.title}</option>)}
-                          </select>
-                        )}
-                      </span>
-                    </label>
+                            <span className="">
+                              {activeStandardSlot?.title ?? "Select delivery slot"}
+                            </span>
+                            <span
+                              className={`material-symbols-outlined shrink-0 !text-[14px] !font-extrabold text-black transition-transform duration-200 ${
+                                isDeliverySlotMenuOpen ? "rotate-180" : ""
+                              }`}
+                            >
+                              expand_more
+                            </span>
+                          </button>
+
+                          {isDeliverySlotMenuOpen && (
+                            <div
+                              role="listbox"
+                              aria-label="Standard delivery slots"
+                              data-testid="standard-slot-dropdown-menu"
+                              className="mt-1.5 max-h-56 overflow-y-auto overscroll-auto rounded-xl border border-outline-variant/25 bg-white p-1 shadow-md animate-in fade-in slide-in-from-top-1 duration-150"
+                            >
+                              {deliverySlots.map((slot) => {
+                                const isSlotSelected = activeStandardSlot?.id === slot.id;
+                                return (
+                                  <button
+                                    key={slot.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSlotSelected}
+                                    onClick={() => {
+                                      setDeliverySpeed("standard");
+                                      setSelectedSlotId(slot.id);
+                                      setIsDeliverySlotMenuOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                      isSlotSelected
+                                        ? "bg-primary/10 font-bold text-primary"
+                                        : "font-medium text-on-surface hover:bg-surface-container-low"
+                                    }`}
+                                  >
+                                    <span className="min-w-0 flex-1">{slot.title}</span>
+                                    {isSlotSelected && (
+                                      <span className="material-symbols-outlined shrink-0 text-[16px] text-primary">
+                                        check
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <p className="mt-3 font-semibold text-on-surface-variant hidden text-[500px]">
                     Fulfilled by {deliveryConfig.storeName}
@@ -2163,16 +2494,26 @@ export function CartPage() {
       <PhoneVerificationModal
         isOpen={showRecipientOtpModal}
         onClose={() => setShowRecipientOtpModal(false)}
-        initialPhone={formatStoredIndianPhone(recipientDigitsInput)}
+        initialPhone={formatStoredIndianPhone(activeRecipientDigits)}
         initialCountryCode={DEFAULT_INDIA_COUNTRY_CODE}
-        purpose={user && !user.phoneVerified ? "account" : "delivery"}
+        purpose={
+          user &&
+          !user.phoneVerified &&
+          (!useDifferentRecipient || activeRecipientDigits === accountPhoneDigits)
+            ? "account"
+            : "delivery"
+        }
         title={
-          user && !user.phoneVerified
+          user &&
+          !user.phoneVerified &&
+          (!useDifferentRecipient || activeRecipientDigits === accountPhoneDigits)
             ? "Verify Recipient Phone Number"
             : "Verify Delivery Phone Number"
         }
         subtitle={
-          user && !user.phoneVerified
+          user &&
+          !user.phoneVerified &&
+          (!useDifferentRecipient || activeRecipientDigits === accountPhoneDigits)
             ? "Verify this phone number with a one-time OTP to continue checkout and save it to your account."
             : "Verify this recipient phone number with a one-time OTP for this delivery."
         }
@@ -2180,7 +2521,9 @@ export function CartPage() {
           const verifiedDigits = extractIndianNationalDigits(verifiedPhone);
           const storedPhone = formatStoredIndianPhone(verifiedDigits);
           hasEditedRecipientPhoneRef.current = true;
-          setRecipientDigitsInput(verifiedDigits);
+          if (useDifferentRecipient) {
+            setRecipientDigitsInput(verifiedDigits);
+          }
           setContextRecipientPhone?.(storedPhone);
           const verifiedRecord: VerifiedOrderDeliveryPhoneState = {
             verifiedPhone: storedPhone,
@@ -2189,7 +2532,11 @@ export function CartPage() {
           setLocalVerifiedDeliveryPhone(verifiedRecord);
           setContextVerifiedDeliveryPhone?.(verifiedRecord);
           setShowRecipientOtpModal(false);
-          if (user && !user.phoneVerified) {
+          if (
+            user &&
+            !user.phoneVerified &&
+            (!useDifferentRecipient || verifiedDigits === accountPhoneDigits)
+          ) {
             void refreshUser?.();
           }
           toast.success(`Recipient number ${storedPhone} verified!`);

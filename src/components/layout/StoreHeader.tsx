@@ -597,7 +597,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         className={`w-full px-2 sm:px-4 ${
           isMobileSearchOnlyMode ? "hidden md:flex" : "flex"
         } items-start pt-2 md:items-center md:pt-0 justify-between gap-2 sm:gap-space-md transition-all duration-300 ${
-          isHeaderCompact ? "h-18 md:h-14" : "h-19"
+          isHeaderCompact ? "h-20 md:h-14" : "h-22"
         }`}
       >
         {/* Brand & Location */}
@@ -624,10 +624,10 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
           </Link>
 
           <div className="flex h-10 min-w-0 flex-col items-start justify-center">
-            <span className="truncate font-headline-md text-[15px] tracking-tight text-primary font-bold sm:text-[15px]">
+            <span className="truncate font-headline-md text-[17px] tracking-tight text-primary font-bold sm:text-[15px]">
               Srimanstore.in
             </span>
-            <span className="truncate max-w-full font-body-sm text-[13px] font-semibold leading-tight text-on-surface sm:text-[11px]">
+            <span className="truncate max-w-full h-6 font-body-sm text-[15px] font-semibold leading-tight text-on-surface sm:text-[11px]">
               {isLoading ? "Restoring..." : user?.name || "Guest"}
             </span>
           </div>
@@ -637,7 +637,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             onClick={() => setIsAddressPickerOpen((open) => !open)}
             aria-haspopup="dialog"
             aria-expanded={isAddressPickerOpen}
-            className="absolute left-0 top-11.5 flex w-70 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
+            className="absolute left-0 top-12.5 flex w-70 items-center gap-1 rounded-lg px-1 py-0.5 text-left font-body-sm text-[13px] font-medium leading-tight text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-primary sm:left-0 sm:top-12.25 sm:w-55 sm:text-[10px]"
           >
             <MapPin className={`w-3 h-2.5 text-green-700 ${pinBounceActive ? "action-pin-bounce" : ""}`}/>
             <span className="min-w-0 truncate whitespace-nowrap">

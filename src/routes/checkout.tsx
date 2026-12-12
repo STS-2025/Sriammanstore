@@ -155,6 +155,7 @@ export function CheckoutPage() {
     selectedAddressId,
     pinnedAddress,
     recipientPhone: contextRecipientPhone,
+    recipientName: contextRecipientName,
     verifiedOrderDeliveryPhone: contextVerifiedOrderDeliveryPhone,
     selectedSlotId,
     paymentMethod,
@@ -164,6 +165,7 @@ export function CheckoutPage() {
     syncGuestCart,
     setSelectedAddressId,
     setRecipientPhone: setContextRecipientPhone,
+    setRecipientName: setContextRecipientName,
     setVerifiedOrderDeliveryPhone: setContextVerifiedOrderDeliveryPhone,
     setSelectedSlotId,
     setPaymentMethod,
@@ -559,7 +561,7 @@ export function CheckoutPage() {
 
       const order = await orderService.createOrder({
         userId: user!.id,
-        customerName: selectedAddress.name || user!.name || "Customer",
+        customerName: contextRecipientName?.trim() || selectedAddress.name || user!.name || "Customer",
         phone: activeOrderPhone,
         address: selectedAddress,
         deliverySlot: selectedSlot as DeliverySlot,
@@ -587,6 +589,7 @@ export function CheckoutPage() {
       setPlacedOrderId(order.orderId);
       setVerifiedOrderDeliveryPhone(null);
       setContextRecipientPhone?.("");
+      setContextRecipientName?.("");
       void queryClient.invalidateQueries({ queryKey: ["customer-orders", user!.id] });
       void queryClient.invalidateQueries({ queryKey: ["account-summary", user!.id] });
       // Clear customer's cart only after confirmed successful order creation
@@ -967,7 +970,9 @@ export function CheckoutPage() {
                     {selectedAddress ? (
                       <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3 sm:p-4">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-headline-sm text-sm font-bold text-on-surface">{selectedAddress.name}</span>
+                          <span className="font-headline-sm text-sm font-bold text-on-surface">
+                            {contextRecipientName?.trim() || selectedAddress.name}
+                          </span>
                           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
                             {selectedAddress.tag || "Home"}
                           </span>
@@ -1122,7 +1127,7 @@ export function CheckoutPage() {
                   <OrderBillSummary mode="checkout" hideCta />
 
                   {/* 4. Payment Method Section */}
-                  <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-6 mt-3 shadow-sm space-y-2 sm:space-y-4">
+                  <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-6 mt-3 mb-3 shadow-sm space-y-2 sm:space-y-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-[22px]">

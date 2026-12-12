@@ -165,6 +165,13 @@ const sampleSlots: DeliverySlot[] = [
     subtitle: "Standard window",
     charge: 0,
   },
+  {
+    id: "slot_evening",
+    type: "standard",
+    title: "Evening Slot",
+    subtitle: "Standard window",
+    charge: 0,
+  },
 ];
 
 function renderCartPage() {
@@ -203,7 +210,7 @@ describe("Cart page recipient phone number & OTP verification", () => {
     vi.restoreAllMocks();
   });
 
-  it("places Recipient Phone Number right after Delivery Address with locked +91 and 10-digit cap", async () => {
+  it("places Recipient Phone Number right after Delivery Address with checkbox unchecked by default for verified account phone", async () => {
     const { container } = renderCartPage();
 
     await screen.findByText(/12\/A, Main Road/i);
@@ -224,7 +231,13 @@ describe("Cart page recipient phone number & OTP verification", () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
 
-    expect(screen.getByLabelText("Country code +91").textContent?.trim()).toBe("+91");
+    const differentRecipientCheckbox = screen.getByRole("checkbox", {
+      name: /Add a different phone number/i,
+    }) as HTMLInputElement;
+    expect(differentRecipientCheckbox.checked).toBe(false);
+    expect(screen.queryByTestId("recipient-details-dropdown")).toBeNull();
+    expect(screen.getByText(/\+91\s+9876543210/)).toBeInTheDocument();
+    expect(screen.getByText("Account Verified")).toBeInTheDocument();
 
     const addressRadio = container.querySelector(
       '#cart-delivery-address input[type="radio"]'
@@ -233,33 +246,9 @@ describe("Cart page recipient phone number & OTP verification", () => {
     expect(addressRadio.checked).toBe(false);
     expect(screen.getByTestId("select-address-cart-prompt")).toBeInTheDocument();
 
-    const phoneInput = screen.getByLabelText("Recipient 10-digit mobile number") as HTMLInputElement;
-    expect(phoneInput.value).toBe("");
-    expect(phoneInput.maxLength).toBe(10);
-
-    fireEvent.change(phoneInput, { target: { value: "+91 91234-567890" } });
-    expect(phoneInput.value).toBe("9123456789");
-  });
-
-  it("does not prefill the account phone and lets verified users proceed without OTP once they enter it", async () => {
-    renderCartPage();
-
-    await screen.findByText(/12\/A, Main Road/i);
-    fireEvent.click(screen.getByText(/12\/A, Main Road/i));
-
-    const phoneInput = screen.getByLabelText("Recipient 10-digit mobile number") as HTMLInputElement;
-    expect(phoneInput.value).toBe("");
-
-    // Proceeding before entering a recipient number must block navigation
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
-    expect(mockNavigate).not.toHaveBeenCalled();
-
-    // Entering the verified account number allows proceeding without OTP
-    fireEvent.change(phoneInput, { target: { value: "9876543210" } });
-    expect(phoneInput.value).toBe("9876543210");
-    expect(screen.getByText("Account Verified")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    // Selecting delivery address lets verified user proceed immediately without extra OTP
+    fireEvent.click(addressRadio);
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
 
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith({
@@ -270,35 +259,61 @@ describe("Cart page recipient phone number & OTP verification", () => {
     expect(screen.queryByTestId("mock-phone-otp-modal")).toBeNull();
   });
 
-  it("requires OTP verification when entering a different phone number, allows proceeding once verified, and resets if edited again", async () => {
+  it("opens recipient details dropdown with name and +91 phone inputs when checkbox is checked, requires OTP for a different number, and closes cleanly on uncheck", async () => {
     renderCartPage();
 
     await screen.findByText(/12\/A, Main Road/i);
     fireEvent.click(screen.getByText(/12\/A, Main Road/i));
 
-    const phoneInput = screen.getByLabelText("Recipient 10-digit mobile number") as HTMLInputElement;
-    fireEvent.change(phoneInput, { target: { value: "9123456789" } });
+    const checkbox = screen.getByRole("checkbox", {
+      name: /Add a different phone number/i,
+    }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
 
+    // Checking the box opens the recipient details form dropdown
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+
+    const dropdown = screen.getByTestId("recipient-details-dropdown");
+    expect(dropdown).toBeInTheDocument();
+    expect(screen.getByLabelText("Country code +91").textContent?.trim()).toBe("+91");
+
+    const nameInput = screen.getByLabelText("Recipient name") as HTMLInputElement;
+    const phoneInput = screen.getByLabelText("Recipient 10-digit mobile number") as HTMLInputElement;
+    expect(nameInput.value).toBe("");
+    expect(phoneInput.value).toBe("");
+    expect(phoneInput.maxLength).toBe(10);
+
+    // Sanitize & cap at 10 digits
+    fireEvent.change(phoneInput, { target: { value: "+91 91234-567890" } });
+    expect(phoneInput.value).toBe("9123456789");
+
+    // Proceeding without recipient name blocks checkout and does not open OTP yet
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("mock-phone-otp-modal")).toBeNull();
+
+    // Enter recipient name; now OTP verification is requested for the different number
+    fireEvent.change(nameInput, { target: { value: "Karthik Raja" } });
+    expect(nameInput.value).toBe("Karthik Raja");
     expect(screen.getByText("OTP Required")).toBeTruthy();
 
-    // Proceeding without verifying OTP must block navigation and open the OTP modal
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
-
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     expect(mockNavigate).not.toHaveBeenCalled();
+
     const modal = await screen.findByTestId("mock-phone-otp-modal");
     expect(modal.getAttribute("data-purpose")).toBe("delivery");
     expect(screen.getByTestId("mock-otp-initial-phone").textContent).toBe("+919123456789");
 
     // Complete OTP verification
     fireEvent.click(screen.getByRole("button", { name: "Complete OTP Verification" }));
-
     await waitFor(() => {
       expect(screen.queryByTestId("mock-phone-otp-modal")).toBeNull();
     });
     expect(screen.getByText("OTP Verified")).toBeTruthy();
 
-    // Proceeding now succeeds cleanly
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    // Proceeding now succeeds
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/checkout",
@@ -311,17 +326,18 @@ describe("Cart page recipient phone number & OTP verification", () => {
     fireEvent.change(phoneInput, { target: { value: "9000011111" } });
     expect(screen.getByText("OTP Required")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(await screen.findByTestId("mock-phone-otp-modal")).toBeTruthy();
 
-    // Typing the account's verified number themselves clears the OTP requirement
+    // Unchecking the checkbox closes dropdown and reverts to verified account phone
     fireEvent.click(screen.getByRole("button", { name: "Close OTP Modal" }));
-    fireEvent.change(phoneInput, { target: { value: "9876543210" } });
-    expect(phoneInput.value).toBe("9876543210");
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    expect(screen.queryByTestId("recipient-details-dropdown")).toBeNull();
     expect(screen.getByText("Account Verified")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/checkout",
@@ -337,13 +353,9 @@ describe("Cart page recipient phone number & OTP verification", () => {
     await screen.findByText(/12\/A, Main Road/i);
     fireEvent.click(screen.getByText(/12\/A, Main Road/i));
 
-    const phoneInput = screen.getByLabelText("Recipient 10-digit mobile number") as HTMLInputElement;
-    expect(phoneInput.value).toBe("");
-
-    fireEvent.change(phoneInput, { target: { value: "9876543210" } });
     expect(screen.getByText("OTP Required")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     expect(mockNavigate).not.toHaveBeenCalled();
 
     const modal = await screen.findByTestId("mock-phone-otp-modal");
@@ -354,12 +366,43 @@ describe("Cart page recipient phone number & OTP verification", () => {
       expect(screen.getByText("OTP Verified")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Proceed to Checkout/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Proceed to Checkout/i })[0]!);
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/checkout",
         search: { step: 2 },
       });
     });
+  });
+
+  it("uses an inline downward expandable dropdown menu for standard delivery slot selection instead of a native select popup", async () => {
+    const { container } = renderCartPage();
+
+    await screen.findByText(/12\/A, Main Road/i);
+
+    const slotSection = container.querySelector("#cart-delivery-slot");
+    expect(slotSection).toBeTruthy();
+    expect(slotSection!.querySelector("select")).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "Delivery time" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveTextContent("Morning Slot");
+    expect(screen.queryByTestId("standard-slot-dropdown-menu")).toBeNull();
+
+    fireEvent.click(trigger);
+
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByTestId("standard-slot-dropdown-menu");
+    expect(menu).toBeInTheDocument();
+    expect(
+      trigger.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const eveningOptions = screen.getAllByRole("option", { name: /Evening Slot/i });
+    fireEvent.click(eveningOptions[0]!);
+
+    expect(screen.queryByTestId("standard-slot-dropdown-menu")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveTextContent(/Evening Slot/i);
   });
 });

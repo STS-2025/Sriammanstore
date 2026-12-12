@@ -93,6 +93,7 @@ interface CartContextType {
   selectedAddressId: string;
   pinnedAddress: Address | null;
   recipientPhone?: string;
+  recipientName?: string;
   verifiedOrderDeliveryPhone?: VerifiedOrderDeliveryPhoneState | null;
   selectedSlotId: string;
   paymentMethod: "upi" | "card" | "netbanking" | "cod";
@@ -101,6 +102,7 @@ interface CartContextType {
   setSelectedAddressId: (id: string) => void;
   setPinnedAddress: (address: Address | null) => void;
   setRecipientPhone?: (phone: string) => void;
+  setRecipientName?: (name: string) => void;
   setVerifiedOrderDeliveryPhone?: (value: VerifiedOrderDeliveryPhoneState | null) => void;
   setSelectedSlotId: (id: string) => void;
   setPaymentMethod: (method: "upi" | "card" | "netbanking" | "cod") => void;
@@ -158,6 +160,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const addressKey = `sri_amman_cart_session_address_${storageUserKey}`;
   const pinnedAddressKey = `sri_amman_cart_session_pinned_address_${storageUserKey}`;
   const recipientPhoneKey = `sri_amman_cart_session_recipient_phone_${storageUserKey}`;
+  const recipientNameKey = `sri_amman_cart_session_recipient_name_${storageUserKey}`;
   const verifiedDeliveryPhoneKey = `sri_amman_cart_session_verified_delivery_phone_${storageUserKey}`;
   const slotKey = `sri_amman_cart_slot_${storageUserKey}`;
   const paymentKey = `sri_amman_cart_payment_${storageUserKey}`;
@@ -256,6 +259,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const [recipientPhone, setRecipientPhoneState] = useState<string>("");
 
+  const [recipientName, setRecipientNameState] = useState<string>("");
+
   const [verifiedOrderDeliveryPhone, setVerifiedOrderDeliveryPhoneState] =
     useState<VerifiedOrderDeliveryPhoneState | null>(null);
 
@@ -277,10 +282,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     removeSessionStored(addressKey);
     removeSessionStored(pinnedAddressKey);
     removeSessionStored(recipientPhoneKey);
+    removeSessionStored(recipientNameKey);
     removeSessionStored(verifiedDeliveryPhoneKey);
     setSelectedAddressIdState("");
     setPinnedAddressState(null);
     setRecipientPhoneState("");
+    setRecipientNameState("");
     setVerifiedOrderDeliveryPhoneState(null);
     setSelectedSlotIdState(getStored(slotKey, "slot_exp"));
     setPaymentMethodState(getStored(paymentKey, "upi"));
@@ -294,6 +301,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     addressKey,
     pinnedAddressKey,
     recipientPhoneKey,
+    recipientNameKey,
     verifiedDeliveryPhoneKey,
     slotKey,
     paymentKey,
@@ -341,6 +349,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       removeSessionStored(recipientPhoneKey);
     },
     [recipientPhoneKey]
+  );
+
+  const setRecipientName = useCallback(
+    (name: string) => {
+      setRecipientNameState(name);
+      removeSessionStored(recipientNameKey);
+    },
+    [recipientNameKey]
   );
 
   const setVerifiedOrderDeliveryPhone = useCallback(
@@ -689,6 +705,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     removeSessionStored(pinnedAddressKey);
     setRecipientPhoneState("");
     removeSessionStored(recipientPhoneKey);
+    setRecipientNameState("");
+    removeSessionStored(recipientNameKey);
     setVerifiedOrderDeliveryPhoneState(null);
     removeSessionStored(verifiedDeliveryPhoneKey);
     setIsLoading(false);
@@ -869,6 +887,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         selectedAddressId,
         pinnedAddress,
         recipientPhone,
+        recipientName,
         verifiedOrderDeliveryPhone,
         selectedSlotId,
         paymentMethod,
@@ -877,6 +896,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setSelectedAddressId,
         setPinnedAddress,
         setRecipientPhone,
+        setRecipientName,
         setVerifiedOrderDeliveryPhone,
         setSelectedSlotId,
         setPaymentMethod,
