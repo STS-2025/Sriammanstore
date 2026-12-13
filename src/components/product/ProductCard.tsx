@@ -129,9 +129,6 @@ export function ProductCard({
   product,
   className = "",
   readOnly = false,
-  compact = false,
-  compactAddToCart = false,
-  savingsBelowPrice = false,
 }: ProductCardProps) {
   const shareDialogTitleId = useId();
   const variantDialogTitleId = useId();
@@ -321,10 +318,8 @@ export function ProductCard({
   const isVipCustomer = !!user?.isVIP;
   const showVipPrice =
     currentOption.specialPrice && currentOption.specialPrice < currentOption.offerPrice;
-  const variantSummaryLabel =
-    product.options.length > 1
-      ? `${product.options.length} variants`
-      : `${currentOption.unitSize ?? ""}${currentOption.unit ?? ""}`.trim();
+  const currentPackSizeLabel = `${currentOption.unitSize ?? ""}${currentOption.unit ?? ""}`.trim();
+  const variantCountLabel = hasVariants ? `${product.options.length} variants` : "";
 
   const hasGenuineRating =
     typeof product.rating === "number" &&
@@ -351,11 +346,13 @@ export function ProductCard({
     : String(Number(displayRating.toFixed(1)));
 
   return (
+    <>
+    <div className={`flex h-full flex-col rounded-2xl bg-linear-to-br from-emerald-100/75 via-emerald-100/5 to-yellow-100 p-[1.5px] shadow-xs ${className}`}>
     <div
       ref={cardRootRef}
       data-product-card-root
       data-product-id={product.id}
-      className={`rounded-2xl ${compact ? "p-1.5 sm:p-space-md" : "p-2 sm:p-space-md"} flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow relative group border border-outline-variant/15 ${className}`}
+      className="flex flex-1 flex-col justify-between rounded-2xl p-2 sm:p-space-md shadow-sm hover:shadow-md transition-shadow relative group"
     >
       {!readOnly && (
         <div className="pointer-events-none absolute inset-x-1 top-1 z-20 flex items-center justify-between">
@@ -380,7 +377,7 @@ export function ProductCard({
       )}
       <div>
         {/* Product Image & Badges */}
-        <div data-product-image-container className={`relative ${compact ? "mx-auto w-[88%] sm:mx-0 sm:w-full" : "w-full"} aspect-square rounded-2xl overflow-hidden mb-2 sm:mb-space-md flex items-center justify-center border border-outline-variant/10`}>
+        <div data-product-image-container className="relative w-full aspect-square rounded-2xl overflow-hidden sm:mb-space-md flex items-center justify-center border border-outline-variant/10">
           {product.imageUrl && !imageError ? (
             readOnly ? (
               <div className="absolute inset-0 flex items-center justify-center cursor-default sm:inset-3">
@@ -431,7 +428,7 @@ export function ProductCard({
             </span>
           )}
 
-          <WishlistImageAnimationOverlay active={showWishlistAnimation} compact={compact} />
+          <WishlistImageAnimationOverlay active={showWishlistAnimation} />
 
           {product.productType && (
             <span
@@ -495,7 +492,7 @@ export function ProductCard({
             <ProductNameSlider name={t(product.name, product.tamilName)} />
           </h3>
         </Link>
-        <div className="mb-1 flex min-w-0 items-center justify-between gap-1.5 sm:mb-space-sm">
+        <div className="flex min-w-0 items-center justify-between gap-1.5 sm:mb-space-sm">
           <div
             data-testid="product-rating-row"
             aria-label={`Rated ${formattedRating} out of 5${hasGenuineRating ? ` from ${product.reviewCount} reviews` : ""}`}
@@ -511,29 +508,14 @@ export function ProductCard({
               </span>
             )}
           </div>
-          {variantSummaryLabel &&
-            (hasVariants && !readOnly ? (
-              <button
-                type="button"
-                data-testid="product-variant-summary"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openVariantSelectionDialog();
-                }}
-                aria-label={`Select from ${variantSummaryLabel}`}
-                className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-primary underline decoration-primary/40 underline-offset-2 hover:text-primary-container sm:text-xs cursor-pointer"
-              >
-                {variantSummaryLabel}
-              </button>
-            ) : (
-              <span
-                data-testid="product-variant-summary"
-                className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-on-surface-variant sm:text-xs"
-              >
-                {variantSummaryLabel}
-              </span>
-            ))}
+          {currentPackSizeLabel && (
+            <span
+              data-testid="product-pack-size"
+              className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-black sm:text-xs"
+            >
+              {currentPackSizeLabel}
+            </span>
+          )}
         </div>
 
         {/* Variant / Option Selector Pills (if product has multiple options) */}
@@ -573,13 +555,7 @@ export function ProductCard({
         )}
 
         {/* Prices & Savings */}
-        <div
-          className={
-            savingsBelowPrice
-              ? "sm:mb-space-md"
-              : "mb-2 flex flex-wrap items-baseline gap-x-space-xs gap-y-1 sm:mb-space-md"
-          }
-        >
+        <div className="mb-1.5 flex flex-wrap items-baseline gap-x-space-xs sm:mb-space-sm">
           <div className="flex flex-wrap items-baseline gap-x-space-xs gap-y-1">
             <span className="font-price-card text-price-card text-on-surface font-black text-sm sm:text-base">
               ₹
@@ -594,19 +570,30 @@ export function ProductCard({
             )}
           </div>
           {currentOption.mrp > currentOption.offerPrice && (
-            <span
-              className={`font-body-sm text-[9px] text-primary font-bold ${
-                savingsBelowPrice ? "mt-0.5" : "ml-auto"
-              }`}
-            >
+            <span className="font-body-sm text-[9px] text-primary font-bold ml-auto">
               Save ₹{currentOption.mrp - currentOption.offerPrice}
             </span>
           )}
+          {hasVariants &&
+          (readOnly ? (
+            <div
+              data-testid="product-variant-summary"
+              className="w-full items-center justify-center gap-1 px-2 py-0.5 text-[10px] font-bold text-on-surface-variant sm:text-[11px]"
+            >
+              <span>{variantCountLabel}</span>
+            </div>
+          ) : (
+            <span
+              className="w-full items-center justify-center gap-1 py-0.5 text-[10px] underline decoration-yellow-300 underline-offset-2 font-bold text-primary transition-colors hover:bg-primary/10 sm:text-[11px] cursor-pointer"
+            >
+              {variantCountLabel} available
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* Cart Control: Add or Stepper */}
-      <div className="w-full mt-1 sm:mt-2">
+      {/* Cart Control: Variant count above Add or Stepper */}
+      <div className="w-full sm:mt-2">
         {readOnly ? (
           <div className="w-full py-2.5 px-space-md bg-surface-container-high/60 text-on-surface-variant rounded-xl font-label-button text-xs font-semibold flex items-center justify-center gap-1.5 border border-outline-variant/30 select-none">
             <span className="material-symbols-outlined text-[16px]">visibility</span>
@@ -625,9 +612,9 @@ export function ProductCard({
               type="button"
               disabled={pendingOptionIndex !== null}
               onClick={handleCardAddToCartClick}
-              className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait`}
+              className="w-full py-1.5 sm:py-2.5 px-2 whitespace-nowrap text-[11px] gap-1 sm:px-space-md sm:text-xs sm:gap-space-xs bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait"
             >
-              <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
+              <span className="material-symbols-outlined shrink-0 text-[15px] sm:text-[18px]">add_shopping_cart</span>
               <span>{pendingOptionIndex !== null ? "Adding..." : "Add to Cart"}</span>
             </button>
           ) : (
@@ -690,9 +677,9 @@ export function ProductCard({
             type="button"
             disabled={pendingOptionIndex !== null}
             onClick={handleCardAddToCartClick}
-            className={`w-full py-1.5 sm:py-2.5 ${compactAddToCart ? "px-1 whitespace-nowrap sm:whitespace-normal text-[10px] gap-0.5 sm:px-space-md sm:text-xs sm:gap-space-xs" : "px-space-md text-[11px] gap-1 sm:text-xs sm:gap-space-xs"} bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait`}
+            className="w-full py-1.5 sm:py-2.5 px-2 whitespace-nowrap text-[11px] gap-1 sm:px-space-md sm:text-xs sm:gap-space-xs bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed rounded-xl font-label-button font-bold flex items-center justify-center transition-colors shadow-sm cursor-pointer active:scale-95 disabled:opacity-70 disabled:cursor-wait"
           >
-            <span className={`material-symbols-outlined shrink-0 ${compactAddToCart ? "text-[14px] sm:text-[18px]" : "text-[16px] sm:text-[18px]"}`}>add_shopping_cart</span>
+            <span className="material-symbols-outlined shrink-0 text-[15px] sm:text-[18px]">add_shopping_cart</span>
             <span>{pendingOptionIndex !== null ? "Adding..." : "Add to Cart"}</span>
           </button>
         ) : (
@@ -1009,6 +996,8 @@ export function ProductCard({
           );
         })()}
     </div>
+    </div>
+    </>
   );
 }
 

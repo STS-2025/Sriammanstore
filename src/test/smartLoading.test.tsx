@@ -278,13 +278,16 @@ describe("Shell-first progressive rendering while data/auth loads", () => {
     expect(screen.getByRole("heading", { name: /Settings & Privacy/i })).toBeInTheDocument();
   });
 
-  it("renders ShopPage header and structured grid skeletons while catalog loads", () => {
-    render(
+  it("renders ShopPage header, shop StoreLoadingScreen animation, and structured grid skeletons while catalog loads", () => {
+    const { container } = render(
       <LanguageProvider>
         <ShopPage />
       </LanguageProvider>
     );
     expect(screen.getByTestId("shop-grid-skeleton")).toBeInTheDocument();
+    const shopLoader = container.querySelector('.store-loading-screen[data-route-theme="shop"]');
+    expect(shopLoader).toBeInTheDocument();
+    expect(screen.getByText("Browsing store aisles…")).toBeInTheDocument();
   });
 
   it("renders RouteNavigationProgress bar only while navigation is pending", () => {

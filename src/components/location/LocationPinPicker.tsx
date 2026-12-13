@@ -5,6 +5,10 @@ import { STORE_COORDINATES } from "../../lib/haversine";
 import { reverseGeocodeCoordinates, type ResolvedPostalAddress } from "../../services/reverseGeocodingService";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import {
+  LocationPermissionDialog,
+  isGeolocationPermissionDenied,
+} from "./LocationPermissionDialog";
+import {
   loadGoogleMapsApi,
   searchNearbyGooglePlaces,
   type GoogleMapInstance,
@@ -46,6 +50,7 @@ export function LocationPinPicker({
   const onResolvingChangeRef = useRef(onResolvingChange);
   const positionRef = useRef(position);
   const [isLocating, setIsLocating] = useState(false);
+  const [showPermissionModal, setShowPermissionModal] = useState(false);
   const [mapProvider, setMapProvider] = useState<"google" | "osm" | "osm-fallback" | null>(null);
   const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(accuracyMeters ?? null);
   const [addressPreview, setAddressPreview] = useState<ResolvedPostalAddress | null>(null);
@@ -313,6 +318,7 @@ export function LocationPinPicker({
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        setShowPermissionModal(false);
         const coordinates = { lat: coords.latitude, lng: coords.longitude };
         googleMapRef.current?.setCenter(coordinates);
         googleMapRef.current?.setZoom(18);
@@ -325,11 +331,11 @@ export function LocationPinPicker({
       },
       (error) => {
         setIsLocating(false);
-        toast.error(
-          error.code === error.PERMISSION_DENIED
-            ? "Allow location access to use your current location."
-            : "Could not get your location. Move the map pin to set it manually.",
-        );
+        if (isGeolocationPermissionDenied(error)) {
+          setShowPermissionModal(true);
+          return;
+        }
+        toast.error("Could not get your location. Move the map pin to set it manually.");
       },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
     );
@@ -445,6 +451,14 @@ export function LocationPinPicker({
           </div>
         </div>
       )}
+      <LocationPermissionDialog
+        isOpen={showPermissionModal}
+        onClose={() => setShowPermissionModal(false)}
+        onRetry={useCurrentLocation}
+        isRetrying={isLocating}
+        fallbackActionLabel="Set pin on map"
+        onFallbackAction={() => setShowPermissionModal(false)}
+      />
     </div>
   );
 }

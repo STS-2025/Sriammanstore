@@ -390,7 +390,7 @@ export function getRouteLoadingConfig(routePath?: string | null): RouteLoadingCo
   return {
     key: "home",
     label: "Getting your store ready…",
-    footnote: "Packing your order with care",
+    footnote: "We care for you kitchen..",
     accentColor: "#005f3f",
     accentSoft: "rgb(0 95 63 / 12%)",
   };

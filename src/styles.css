@@ -1689,3 +1689,21 @@ dialog.product-zoom-dialog::backdrop {
   70% { transform: translate(-4px, 4px) scale(0.9); opacity: 0.6; }
   100% { transform: translate(0, 0) scale(1); opacity: 1; }
 }
+
+.emerald-editorial-header {
+  background-color: #004f34;
+  background-image:
+    radial-gradient(90% 110% at 10% -10%, rgba(52, 211, 153, 0.24) 0%, rgba(52, 211, 153, 0) 60%),
+    radial-gradient(85% 95% at 92% 0%, rgba(16, 185, 129, 0.20) 0%, rgba(16, 185, 129, 0) 58%),
+    linear-gradient(135deg, #003e28 0%, #015b3d 52%, #07704c 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 26px -6px rgba(0, 56, 36, 0.38);
+}
+
+.emerald-editorial-hero-band {
+  background-color: #005538;
+  background-image:
+    radial-gradient(80% 100% at 88% 0%, rgba(52, 211, 153, 0.16) 0%, rgba(52, 211, 153, 0) 62%),
+    linear-gradient(180deg, #036243 0%, #004f35 100%);
+}

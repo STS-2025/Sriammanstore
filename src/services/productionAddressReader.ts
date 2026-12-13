@@ -71,6 +71,10 @@ export function normalizeLegacyAddressDocument(
     (primaryAddressId && (resolvedId === primaryAddressId || docId === primaryAddressId)) ||
       docData["isDefault"] === true
   );
+  const rawDist = Number(docData["estimatedDistanceKm"] ?? docData["distanceKm"]);
+  const rawTime = Number(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
+  const estimatedDistanceKm = Number.isFinite(rawDist) && rawDist >= 0 ? rawDist : undefined;
+  const estimatedTimeMinutes = Number.isFinite(rawTime) && rawTime >= 0 ? rawTime : undefined;
 
   return {
     id: resolvedId,
@@ -86,6 +90,8 @@ export function normalizeLegacyAddressDocument(
     lat,
     lng,
     isDefault,
+    ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
+    ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
   };
 }
 

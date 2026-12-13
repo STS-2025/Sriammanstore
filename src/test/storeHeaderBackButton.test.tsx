@@ -97,6 +97,13 @@ describe("StoreHeader back button", () => {
     expect(brandLink).not.toBeNull();
     expect(backBtn.compareDocumentPosition(brandLink!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
+    // On mobile, the back button spans both rows while the address field moves to column 2
+    expect(backBtn.className).toContain("row-span-2");
+    expect(backBtn.className).toContain("self-stretch");
+    const addressField = screen.getByTestId("header-address-field");
+    expect(addressField.className).toContain("col-start-2");
+    expect(addressField.className).toContain("row-start-2");
+
     fireEvent.click(backBtn);
     if (window.history.length > 1) {
       expect(backSpy).toHaveBeenCalledTimes(1);

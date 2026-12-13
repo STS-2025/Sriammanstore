@@ -13,6 +13,7 @@ import type { Announcement, Banner, Product, Category } from "../types";
 import { useLanguage } from "../context/LanguageContext";
 import { useIsKeepAliveHosted } from "../context/KeepAliveRoutesContext";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
+import { SearchLeadingAction } from "../components/search/SearchLeadingAction";
 import {
   consumeProductReturnTarget,
   peekProductReturnTarget,
@@ -74,6 +75,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
   const pendingRestoreTargetRef = useRef<ProductReturnTarget | null>(initialReturnTarget);
   const restoredTargetRef = useRef<ProductReturnTarget | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isHomeSearchFocused, setIsHomeSearchFocused] = useState(false);
   const [isSearchResultsOpen, setIsSearchResultsOpen] = useState(false);
   const homeSearchContainerRef = useRef<HTMLDivElement>(null);
   const homeSearchInputRef = useRef<HTMLInputElement>(null);
@@ -319,49 +321,69 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
       <StoreHeader isHomePage />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
-          <div ref={homeSearchContainerRef} className="relative z-30 mx-4 mb-3 lg:hidden">
-            <form onSubmit={handleSearch} className="flex items-center gap-1 rounded-full bg-surface-container-low px-2 py-1 ring-1 ring-outline-variant/30">
-              <input
-                ref={homeSearchInputRef}
-                id="home-product-search-input"
-                type="search"
-                value={searchQuery}
-                onFocus={() => {
-                  if (searchQuery.trim()) setIsSearchResultsOpen(true);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setIsSearchResultsOpen(false);
-                    homeSearchInputRef.current?.blur();
-                  }
-                }}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  setSearchQuery(nextValue);
-                  setIsSearchResultsOpen(Boolean(nextValue.trim()));
-                }}
-                placeholder="Search products..."
-                aria-label="Search products"
-                aria-controls="home-product-search-results"
-                aria-expanded={Boolean(isSearchResultsOpen && searchQuery.trim())}
-                className="min-w-0 flex-1 bg-transparent px-1 py-1.5 text-sm text-on-surface placeholder:text-outline focus:outline-none"
-              />
-              <VoiceSearchButton
-                language={language}
-                onTranscript={(transcript) => {
-                  setSearchQuery(transcript);
-                  setIsSearchResultsOpen(Boolean(transcript.trim()));
-                }}
-              />
-              <button
-                type="submit"
-                aria-label="Submit search"
-                disabled={!searchQuery.trim()}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary disabled:cursor-not-allowed disabled:opacity-40"
+          <div className="emerald-editorial-hero-band relative z-30 px-3.5 pb-3 pt-2.5 lg:hidden">
+            <div ref={homeSearchContainerRef} className="relative">
+              <form
+                onSubmit={handleSearch}
+                className="flex items-center gap-1.5 rounded-full bg-white py-1 pl-3.5 pr-1 shadow-[0_8px_22px_rgba(0,42,27,0.22)] ring-1 ring-white/80 focus-within:ring-2 focus-within:ring-emerald-200"
               >
-                <span className="material-symbols-outlined text-[18px]">search</span>
-              </button>
-            </form>
+                <SearchLeadingAction
+                  isActive={isHomeSearchFocused || Boolean(searchQuery)}
+                  onFocusInput={() => homeSearchInputRef.current?.focus()}
+                  onClear={() => {
+                    if (searchQuery) {
+                      setSearchQuery("");
+                      setIsSearchResultsOpen(false);
+                      homeSearchInputRef.current?.focus();
+                    } else {
+                      setIsSearchResultsOpen(false);
+                      homeSearchInputRef.current?.blur();
+                    }
+                  }}
+                />
+                <input
+                  ref={homeSearchInputRef}
+                  id="home-product-search-input"
+                  type="search"
+                  value={searchQuery}
+                  onFocus={() => {
+                    setIsHomeSearchFocused(true);
+                    if (searchQuery.trim()) setIsSearchResultsOpen(true);
+                  }}
+                  onBlur={() => setIsHomeSearchFocused(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setIsSearchResultsOpen(false);
+                      homeSearchInputRef.current?.blur();
+                    }
+                  }}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    setSearchQuery(nextValue);
+                    setIsSearchResultsOpen(Boolean(nextValue.trim()));
+                  }}
+                  placeholder="Search products..."
+                  aria-label="Search products"
+                  aria-controls="home-product-search-results"
+                  aria-expanded={Boolean(isSearchResultsOpen && searchQuery.trim())}
+                  className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm text-on-surface placeholder:text-outline focus:outline-none"
+                />
+                <VoiceSearchButton
+                  language={language}
+                  onTranscript={(transcript) => {
+                    setSearchQuery(transcript);
+                    setIsSearchResultsOpen(Boolean(transcript.trim()));
+                  }}
+                />
+                <button
+                  type="submit"
+                  aria-label="Submit search"
+                  disabled={!searchQuery.trim()}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#066939] text-white shadow-xs transition-colors hover:bg-[#05522d] cursor-pointer disabled:cursor-not-allowed disabled:opacity-75"
+                >
+                  <span className="material-symbols-outlined text-[19px]">search</span>
+                </button>
+              </form>
             {isSearchResultsOpen && searchQuery.trim() && (
               <div
                 id="home-product-search-results"
@@ -414,6 +436,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 </Link>
               </div>
             )}
+            </div>
           </div>
           <OffersScroller announcements={announcements} />
           <PromotionalBannerCarousel banners={banners} loading={bannersLoading} />
@@ -581,20 +604,19 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 <div className="max-w-2xl">
                   <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-[#fea619]/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#fea619]">
                     <span className="material-symbols-outlined text-base">workspace_premium</span>
-                    Sriman VIP Prestige Club
+                    Sriman VIP Club
                   </div>
                   <h2 className="mb-2 text-xl font-extrabold text-white sm:text-3xl">
                     Unlock Exclusive Member Pricing on Every Order
                   </h2>
                   <p className="text-sm leading-relaxed opacity-90">
-                    Spend ₹5,000 within 30 rolling calendar days on delivered orders to maintain
-                    active VIP status. Enjoy exclusive lower pricing, 2X Smart Coins, and priority
+                    Enjoy exclusive lower pricing, 2X Smart Coins, and priority
                     express packing.
                   </p>
                 </div>
                 <Link
                   to="/vip"
-                  className="flex shrink-0 items-center gap-2 rounded-2xl bg-[#fea619] px-5 py-3 font-bold text-[#2a1700] shadow-lg transition hover:bg-[#ffb95f]"
+                  className="flex shrink-0 items-center gap-2 rounded-2xl bg-[#fea619] px-2 py-2 font-bold text-[#2a1700] shadow-lg transition hover:bg-[#ffb95f]"
                 >
                   Explore VIP Benefits{" "}
                   <span className="material-symbols-outlined text-lg">arrow_forward</span>
@@ -1123,7 +1145,7 @@ function ProductCategorySection({
             key={product.id}
             className="w-[min(39vw,160px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
           >
-            <ProductCard product={product} className="h-full" compact />
+            <ProductCard product={product} className="h-full" />
           </div>
         ))}
       </div>

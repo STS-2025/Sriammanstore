@@ -330,6 +330,47 @@ describe("Product click scroll restoration", () => {
     expect(document.getElementById("home-product-search-results")).not.toBeInTheDocument();
   });
 
+  it("switches the left search icon to a cross on focus and clears HomePage & ShopPage search bars", async () => {
+    window.history.replaceState({ __TSR_key: "hist-home-clear", __TSR_index: 0 }, "", "/");
+    const homeRender = render(<HomePage />);
+
+    const homeInput = (await screen.findByLabelText("Search products")) as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+
+    fireEvent.focus(homeInput);
+    const homeClearBtn = screen.getByRole("button", { name: "Clear search" });
+    expect(homeClearBtn).toBeInTheDocument();
+
+    fireEvent.change(homeInput, { target: { value: "Sesame" } });
+    expect(document.getElementById("home-product-search-results")).toBeInTheDocument();
+
+    fireEvent.click(homeClearBtn);
+    expect(homeInput.value).toBe("");
+    expect(document.getElementById("home-product-search-results")).not.toBeInTheDocument();
+
+    fireEvent.blur(homeInput);
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+
+    homeRender.unmount();
+
+    window.history.replaceState({ __TSR_key: "hist-shop-clear", __TSR_index: 1 }, "", "/shop");
+    render(<ShopPage />);
+
+    const shopInput = (await screen.findByLabelText("Search products")) as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+
+    fireEvent.focus(shopInput);
+    const shopClearBtn = screen.getByRole("button", { name: "Clear search" });
+    expect(shopClearBtn).toBeInTheDocument();
+
+    fireEvent.change(shopInput, { target: { value: "Sesame" } });
+    expect(document.getElementById("shop-product-search-results")).toBeInTheDocument();
+
+    fireEvent.click(shopClearBtn);
+    expect(shopInput.value).toBe("");
+    expect(document.getElementById("shop-product-search-results")).not.toBeInTheDocument();
+  });
+
   it("moves ShopPage main content to top when scrolled down and restores offset only when content reaches top end", async () => {
     window.history.replaceState({ __TSR_key: "hist-shop-offset", __TSR_index: 1 }, "", "/shop");
     render(<ShopPage />);
@@ -357,5 +398,57 @@ describe("Product click scroll restoration", () => {
     Object.defineProperty(productSection, "scrollTop", { value: 0, writable: true, configurable: true });
     fireEvent.scroll(productSection);
     expect(mainContent.className).toContain("pt-20");
+  });
+
+  it("collapses the open mobile category sidebar when scrolling products with All items selected, but keeps it open for specific categories", async () => {
+    window.history.replaceState({ __TSR_key: "hist-shop-rail-hide", __TSR_index: 1 }, "", "/shop");
+    render(<ShopPage />);
+
+    const openRailBtn = await screen.findByRole("button", { name: "Open category menu" });
+    fireEvent.click(openRailBtn);
+
+    const railAside = screen.getByLabelText("Shop by category");
+    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(screen.queryByRole("button", { name: "Open category menu" })).not.toBeInTheDocument();
+
+    const allItemsBtn = railAside.querySelector('[data-shop-rail-item="all"]') as HTMLElement;
+    expect(allItemsBtn).toHaveAttribute("aria-pressed", "true");
+
+    const mainContent = screen.getByTestId("shop-main-content");
+    const productSection = mainContent.querySelector("section") as HTMLElement;
+    Object.defineProperty(productSection, "scrollHeight", { value: 1200, configurable: true });
+    Object.defineProperty(productSection, "clientHeight", { value: 450, configurable: true });
+    Object.defineProperty(productSection, "scrollTop", { value: 140, writable: true, configurable: true });
+
+    // Scrolling the product list with "All items" active hides the mobile category sidebar
+    fireEvent.scroll(productSection);
+
+    expect(railAside.className).toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(screen.getByRole("button", { name: "Open category menu" })).toBeInTheDocument();
+
+    // Clicking the reopen arrow while scrolled down keeps the sidebar open even if layout reflow adjusts scrollTop slightly
+    fireEvent.click(screen.getByRole("button", { name: "Open category menu" }));
+    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    Object.defineProperty(productSection, "scrollTop", { value: 132, writable: true, configurable: true });
+    fireEvent.scroll(productSection);
+    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+
+    // Subsequent user scroll collapses the sidebar again cleanly
+    fireEvent.touchStart(productSection);
+    Object.defineProperty(productSection, "scrollTop", { value: 210, writable: true, configurable: true });
+    fireEvent.scroll(productSection);
+    expect(railAside.className).toMatch(/(?:^|\s)hidden(?:\s|$)/);
+
+    // Selecting a specific category (not All items) and scrolling keeps the sidebar open
+    fireEvent.click(screen.getByRole("button", { name: "Open category menu" }));
+    await screen.findByText("Wood Pressed Oils");
+    const woodOilsBtn = railAside.querySelector('[data-shop-rail-item="wood-pressed-oils"]') as HTMLElement;
+    fireEvent.click(woodOilsBtn);
+
+    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    Object.defineProperty(productSection, "scrollTop", { value: 260, writable: true, configurable: true });
+    fireEvent.scroll(productSection);
+
+    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
   });
 });

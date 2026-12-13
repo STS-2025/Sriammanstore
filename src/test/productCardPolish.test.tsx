@@ -182,7 +182,7 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
       expect(screen.queryByText(verifiedMockProduct.brand)).toBeNull();
     });
 
-    it("replaces product-tag-scroller with [count]+variants when multiple variants exist", () => {
+    it("displays only the current pack size beside rating and shows variant count above Add to Cart when multiple variants exist", () => {
       const taggedMultiVariant: Product = {
         ...verifiedMockProduct,
         isNew: true,
@@ -200,12 +200,21 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
 
       expect(container.querySelector(".product-tag-scroller")).toBeNull();
       const ratingRow = screen.getByTestId("product-rating-row");
+      const packSize = screen.getByTestId("product-pack-size");
+      expect(packSize).toHaveTextContent("250ml");
+      expect(packSize.parentElement).toBe(ratingRow.parentElement);
+
       const variantSummary = screen.getByTestId("product-variant-summary");
+      const addToCartBtn = screen.getByRole("button", { name: /add to cart/i });
       expect(variantSummary).toHaveTextContent("3 variants");
-      expect(variantSummary.parentElement).toBe(ratingRow.parentElement);
+      expect(variantSummary.parentElement).toBe(addToCartBtn.parentElement);
+      expect(
+        variantSummary.compareDocumentPosition(addToCartBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
     });
 
-    it("shows the single variant pack size and unit when only one option exists", () => {
+    it("shows the single pack size beside rating without a variant count above Add to Cart when only one option exists", () => {
       const singleVariantProduct: Product = {
         ...turmericFixture,
         isNew: true,
@@ -218,10 +227,10 @@ describe("ProductCard Polish & Production-Compatible Rendering", () => {
 
       expect(container.querySelector(".product-tag-scroller")).toBeNull();
       const ratingRow = screen.getByTestId("product-rating-row");
-      const variantSummary = screen.getByTestId("product-variant-summary");
-      expect(variantSummary).toHaveTextContent("250g");
-      expect(variantSummary).not.toHaveTextContent("+variants");
-      expect(variantSummary.parentElement).toBe(ratingRow.parentElement);
+      const packSize = screen.getByTestId("product-pack-size");
+      expect(packSize).toHaveTextContent("250g");
+      expect(packSize.parentElement).toBe(ratingRow.parentElement);
+      expect(screen.queryByTestId("product-variant-summary")).toBeNull();
     });
   });
 

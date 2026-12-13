@@ -201,6 +201,10 @@ export interface Address {
   lat: number;
   lng: number;
   isDefault: boolean;
+  /** Estimated route/delivery distance from the store in kilometers. */
+  estimatedDistanceKm?: number;
+  /** Estimated route/delivery time from the store in minutes. */
+  estimatedTimeMinutes?: number;
 }
 
 export interface OrderItem {

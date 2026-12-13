@@ -583,8 +583,7 @@ export function ProductDetailsPage() {
                   <label className="font-headline-sm text-[11px] sm:text-xs font-bold text-on-surface uppercase tracking-wider">
                     Selected Pack Size:{" "}
                     <span className="text-[11px] sm:text-xs text-primary font-bold lowercase">
-                      {currentOption.unitSize}
-                      {currentOption.unit}
+                      {currentOption.unitSize}{currentOption.unit}
                     </span>
                   </label>
                 </div>
@@ -600,16 +599,16 @@ export function ProductDetailsPage() {
                         key={`${originalIndex}-${opt.unitSize}-${opt.unit}`}
                         type="button"
                         onClick={() => setSelectedOptIndex(originalIndex)}
-                        className={`min-w-[82px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
+                        className={`min-w-[102px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
                           selectedOptIndex === originalIndex
-                            ? "bg-primary/10 border-primary ring-1 ring-primary"
+                            ? "bg-primary/10 border-primary"
                             : "bg-surface-container-lowest border-outline-variant hover:bg-surface-container"
                         }`}
                       >
-                        <span className="font-headline-sm text-xs sm:text-sm font-bold text-on-surface leading-tight mb-0.5">
+                        <span className="font-headline-sm text-[14px] sm:text-sm font-bold text-on-surface leading-tight mb-0.5">
                           {opt.unitSize} {opt.unit}
                         </span>
-                        <span className="font-headline-sm text-xs sm:text-sm font-bold text-green-900 leading-tight whitespace-nowrap">
+                        <span className="font-headline-sm text-[14px] sm:text-sm font-bold text-green-900 leading-tight whitespace-nowrap">
                           ₹{optionPrice}
                           {/* {opt.mrp > optionPrice && (
                             <span className="ml-1 text-[10px] font-medium text-outline line-through">
@@ -771,9 +770,9 @@ export function ProductDetailsPage() {
         </section>
 
         {/* Deep Details Tabs (Specs, Reviews) */}
-        <section className="w-full py-8 sm:py-10 border-t border-outline-variant/15 mt-2">
+        <section className="w-full py-4 sm:py-10 border-t border-outline-variant/15 mt-2">
           <div className="max-w-[1320px] mx-auto px-margin-desktop">
-            <div className="rounded-3xl bg-primary-fixed/20 border border-primary/15 p-1 sm:p-6 lg:p-8 shadow-sm">
+            <div className="rounded-3xl border border-primary/15 sm:p-6 lg:p-8 shadow-sm">
             {/* Specifications dropdown and reviews tab */}
             <div className="flex flex-col items-stretch gap-2 pb-5">
               <button
@@ -975,8 +974,8 @@ export function ProductDetailsPage() {
 
         {/* Section 1: Similar Products (Traditional Alternatives) */}
         {similarProducts.length > 0 && (
-          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop py-4 mt-0">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm mb-4">
+          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop mt-2">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-2">
               <div className="flex flex-col">
                 <h3 className="font-headline-lg text-2xl font-extrabold text-on-surface tracking-tight">
                   Similar Products
@@ -1048,8 +1047,8 @@ export function ProductDetailsPage() {
         
 
         {otherProducts.length > 0 && (
-          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop py-6 sm:py-8">
-            <div className="mb-4 flex items-center justify-between gap-3">
+          <section className="deferred-section max-w-[1320px] w-full mx-auto px-margin-desktop mt-2 sm:py-8">
+            <div className="mb-2 flex items-center justify-between gap-3">
               <h2 className="min-w-0 text-xl sm:text-2xl font-extrabold text-on-surface tracking-tight">
                 Other Products
               </h2>

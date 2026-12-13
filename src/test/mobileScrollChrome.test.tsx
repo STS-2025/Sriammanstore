@@ -267,19 +267,21 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(header.className).toContain("-translate-y-full");
     expect(nav.className).toContain("translate-y-0");
 
-    // Scroll upwards -> Home header reveals immediately and stays visible even after idle
+    // Scroll upwards -> reveals ONLY the search bar on mobile without the full StoreHeader bar
     act(() => {
       Object.defineProperty(window, "scrollY", { value: 200, writable: true, configurable: true });
       document.dispatchEvent(new Event("scroll"));
     });
 
     expect(header.className).toContain("translate-y-0");
+    expect(screen.getByTestId("mobile-store-header-bar").className).toContain("hidden md:flex");
     expect(screen.getByTestId("mobile-header-search-row")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS);
     });
     expect(header.className).toContain("translate-y-0");
+    expect(screen.getByTestId("mobile-store-header-bar").className).toContain("hidden md:flex");
 
     // Scroll down again -> Home header hides immediately
     act(() => {
@@ -295,6 +297,7 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     });
 
     expect(header.className).toContain("translate-y-0");
+    expect(screen.getByTestId("mobile-store-header-bar").className).not.toContain("hidden md:flex");
     expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
   });
 

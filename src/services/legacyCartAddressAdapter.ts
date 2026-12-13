@@ -1,4 +1,5 @@
 import type { CartItem, Address } from "../types";
+import { calculateDistanceKm } from "../lib/haversine";
 import { buildCartKey } from "../lib/productUtils";
 import {
   StorageAdapterError,
@@ -46,6 +47,52 @@ export function parseSafeCoordinate(value: unknown, fallback: number = 0): numbe
     return Number.isFinite(parsed) ? parsed : fallback;
   }
   return fallback;
+}
+
+function parseOptionalMetric(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return undefined;
+}
+
+function resolveAddressDeliveryEstimates(
+  data: Record<string, unknown>,
+  lat: number,
+  lng: number,
+): { estimatedDistanceKm?: number; estimatedTimeMinutes?: number } {
+  const explicitDistance = parseOptionalMetric(
+    data["estimatedDistanceKm"] ?? data["distanceKm"],
+  );
+  const explicitTime = parseOptionalMetric(
+    data["estimatedTimeMinutes"] ?? data["durationMinutes"],
+  );
+
+  if (explicitDistance !== undefined && explicitTime !== undefined) {
+    return {
+      estimatedDistanceKm: explicitDistance,
+      estimatedTimeMinutes: explicitTime,
+    };
+  }
+
+  if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+    const fallbackDistance = explicitDistance ?? calculateDistanceKm(lat, lng);
+    const fallbackTime =
+      explicitTime ?? Math.max(1, Math.round((fallbackDistance / 25) * 60));
+    return {
+      estimatedDistanceKm: fallbackDistance,
+      estimatedTimeMinutes: fallbackTime,
+    };
+  }
+
+  return {
+    ...(explicitDistance !== undefined ? { estimatedDistanceKm: explicitDistance } : {}),
+    ...(explicitTime !== undefined ? { estimatedTimeMinutes: explicitTime } : {}),
+  };
 }
 
 /**
@@ -544,6 +591,8 @@ export class LegacyCartAddressAdapter {
       const lat = parseSafeCoordinate(docData["lat"] ?? docData["latitude"]);
       const lng = parseSafeCoordinate(docData["lng"] ?? docData["longitude"]);
       const isDefault = Boolean(primaryAddressId && docId === primaryAddressId);
+      const estimatedDistanceKm = parseOptionalMetric(docData["estimatedDistanceKm"] ?? docData["distanceKm"]);
+      const estimatedTimeMinutes = parseOptionalMetric(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
 
       return {
         id: docId,
@@ -559,6 +608,8 @@ export class LegacyCartAddressAdapter {
         lng,
         isDefault,
         tag: parseAddressTag(docData["tag"]),
+        ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
+        ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
       };
     });
   }
@@ -586,6 +637,8 @@ export class LegacyCartAddressAdapter {
     const lat = parseSafeCoordinate(docData["lat"] ?? docData["latitude"]);
     const lng = parseSafeCoordinate(docData["lng"] ?? docData["longitude"]);
     const isDefault = Boolean(primaryAddressId && cleanAddressId === primaryAddressId);
+    const estimatedDistanceKm = parseOptionalMetric(docData["estimatedDistanceKm"] ?? docData["distanceKm"]);
+    const estimatedTimeMinutes = parseOptionalMetric(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
 
     return {
       id: cleanAddressId,
@@ -601,6 +654,8 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault,
       tag: parseAddressTag(docData["tag"]),
+      ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
+      ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
     };
   }
 
@@ -656,6 +711,7 @@ export class LegacyCartAddressAdapter {
     const landmark = String(addressData["landmark"] || "");
     const pincode = String(addressData["pincode"] || "");
     const tag = parseAddressTag(addressData["tag"]);
+    const deliveryEstimates = resolveAddressDeliveryEstimates(addressData, lat, lng);
 
     const subcollectionPath = this.getCustomerSubcollectionPath(validUserId, "addresses");
 
@@ -679,6 +735,12 @@ export class LegacyCartAddressAdapter {
       lng,
       longitude: lng,
       tag,
+      ...(deliveryEstimates.estimatedDistanceKm !== undefined
+        ? { estimatedDistanceKm: deliveryEstimates.estimatedDistanceKm }
+        : {}),
+      ...(deliveryEstimates.estimatedTimeMinutes !== undefined
+        ? { estimatedTimeMinutes: deliveryEstimates.estimatedTimeMinutes }
+        : {}),
       createdAt: new Date().toISOString(),
       lastUsed: new Date().toISOString(),
     };
@@ -710,6 +772,12 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault: shouldBeDefault,
       tag,
+      ...(deliveryEstimates.estimatedDistanceKm !== undefined
+        ? { estimatedDistanceKm: deliveryEstimates.estimatedDistanceKm }
+        : {}),
+      ...(deliveryEstimates.estimatedTimeMinutes !== undefined
+        ? { estimatedTimeMinutes: deliveryEstimates.estimatedTimeMinutes }
+        : {}),
     };
   }
 
@@ -804,6 +872,39 @@ export class LegacyCartAddressAdapter {
       cleanPatch["longitude"] = lngVal;
     }
 
+    const effectiveLat = parseSafeCoordinate(
+      cleanPatch["lat"] ?? existing["lat"] ?? existing["latitude"],
+    );
+    const effectiveLng = parseSafeCoordinate(
+      cleanPatch["lng"] ?? existing["lng"] ?? existing["longitude"],
+    );
+    const shouldPersistEstimates =
+      patch["estimatedDistanceKm"] !== undefined ||
+      patch["estimatedTimeMinutes"] !== undefined ||
+      patch["lat"] !== undefined ||
+      patch["latitude"] !== undefined ||
+      patch["lng"] !== undefined ||
+      patch["longitude"] !== undefined ||
+      (existing["estimatedDistanceKm"] === undefined && (effectiveLat !== 0 || effectiveLng !== 0));
+    if (shouldPersistEstimates) {
+      const updatedEstimates = resolveAddressDeliveryEstimates(
+        patch,
+        effectiveLat,
+        effectiveLng,
+      );
+      if (effectiveLat === 0 && effectiveLng === 0 && patch["estimatedDistanceKm"] === undefined) {
+        cleanPatch["estimatedDistanceKm"] = null;
+        cleanPatch["estimatedTimeMinutes"] = null;
+      } else {
+        if (updatedEstimates.estimatedDistanceKm !== undefined) {
+          cleanPatch["estimatedDistanceKm"] = updatedEstimates.estimatedDistanceKm;
+        }
+        if (updatedEstimates.estimatedTimeMinutes !== undefined) {
+          cleanPatch["estimatedTimeMinutes"] = updatedEstimates.estimatedTimeMinutes;
+        }
+      }
+    }
+
     cleanPatch["lastUsed"] = new Date().toISOString();
 
     const updated = await this.driver.updateDoc(
@@ -834,6 +935,12 @@ export class LegacyCartAddressAdapter {
 
     const lat = parseSafeCoordinate(updated["lat"] ?? updated["latitude"] ?? existing["lat"]);
     const lng = parseSafeCoordinate(updated["lng"] ?? updated["longitude"] ?? existing["lng"]);
+    const estimatedDistanceKm = parseOptionalMetric(
+      updated["estimatedDistanceKm"] ?? updated["distanceKm"] ?? existing["estimatedDistanceKm"],
+    );
+    const estimatedTimeMinutes = parseOptionalMetric(
+      updated["estimatedTimeMinutes"] ?? updated["durationMinutes"] ?? existing["estimatedTimeMinutes"],
+    );
 
     return {
       id: cleanAddressId,
@@ -849,6 +956,8 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault: currentPrimary === cleanAddressId,
       tag: parseAddressTag(updated["tag"] ?? existing["tag"]),
+      ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
+      ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
     };
   }
 

@@ -323,7 +323,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
                 {wishlists.map((folder) => {
                   const productCount = collectionProductCounts.get(folder.id) ?? 0;
                   return (
-                    <div key={folder.id} className="flex items-center gap-3 h-10 rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2.5">
+                    <div key={folder.id} onClick={() => void saveToSelectedFolder(folder.id)} className="flex items-center gap-3 h-12 rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2.5 cursor-pointer">
                       <span className="material-symbols-outlined text-[20px] text-primary">folder</span>
                       <div className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className="truncate text-sm font-semibold text-on-surface">{folder.title}</span>
@@ -337,7 +337,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
                         title={`Save to ${folder.title}`}
                         disabled={isSavingSelection}
                         onClick={() => void saveToSelectedFolder(folder.id)}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center text-primary transition-opacity hover:opacity-75 disabled:opacity-50"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center text-primary transition-opacity hover:opacity-75 disabled:opacity-50 cursor-pointer"
                       >
                         <Bookmark size={18} strokeWidth={2} aria-hidden="true" />
                       </button>

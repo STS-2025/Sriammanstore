@@ -33,6 +33,10 @@ import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { AddressAutocompleteInput } from "../components/location/AddressAutocompleteInput";
 import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
 import {
+  LocationPermissionDialog,
+  isGeolocationPermissionDenied,
+} from "../components/location/LocationPermissionDialog";
+import {
   reverseGeocodeCoordinates,
   type ResolvedPostalAddress,
 } from "../services/reverseGeocodingService";
@@ -163,6 +167,7 @@ export function CartPage() {
   const [resolvedPinnedAddress, setResolvedPinnedAddress] = useState<ResolvedPostalAddress | null>(null);
   const [pinnedLocationAccuracyMeters, setPinnedLocationAccuracyMeters] = useState<number | null>(null);
   const [isGettingPinnedLocation, setIsGettingPinnedLocation] = useState(false);
+  const [showLocationPermissionModal, setShowLocationPermissionModal] = useState(false);
   const [isApplyingPinnedAddress, setIsApplyingPinnedAddress] = useState(false);
   const [highlightedCartAddressId, triggerHighlightedCartAddress] = useTransientValue<string>(1300);
   const [movedQuickProductId, triggerMovedQuickProduct] = useTransientValue<string>(1300);
@@ -617,6 +622,7 @@ export function CartPage() {
     setIsGettingPinnedLocation(true);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        setShowLocationPermissionModal(false);
         const nextCoords = { lat: coords.latitude, lng: coords.longitude };
         setPinnedCoordinates(nextCoords);
         setResolvedPinnedAddress(null);
@@ -629,11 +635,11 @@ export function CartPage() {
       },
       (error) => {
         setIsGettingPinnedLocation(false);
-        toast.error(
-          error.code === error.PERMISSION_DENIED
-            ? "Allow location access to use your current location."
-            : "Could not get your location. You can mark it on the map instead.",
-        );
+        if (isGeolocationPermissionDenied(error)) {
+          setShowLocationPermissionModal(true);
+          return;
+        }
+        toast.error("Could not get your location. You can mark it on the map instead.");
       },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
     );
@@ -1213,11 +1219,14 @@ export function CartPage() {
 
                   {/* Subtotal Banner inside Cart Card */}
                   <div className="pt-4 border-t border-outline-variant/15 flex flex-col items-start justify-between gap-2 text-xs bg-surface-container-low/50 p-3.5 rounded-2xl sm:flex-row sm:items-center">
-                    <span className="font-headline-sm font-bold text-on-surface flex items-center gap-1.5">
+                    <span className="w-full font-headline-sm font-bold text-on-surface flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-primary text-[18px]">
                         shopping_bag
                       </span>
-                      <span>Items Subtotal: ₹{(cartSubtotal ?? 0).toLocaleString("en-IN")}</span>
+                      <div className="flex flex-row w-full items-center ml-1">
+                          <span className="text-sm">Items Subtotal:</span>
+                          <span className="text-xl ml-auto">₹{(cartSubtotal ?? 0).toLocaleString("en-IN")}</span>
+                      </div>
                     </span>
                     {(cartTotalSavings ?? 0) > 0 && (
                       <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary font-black text-[11px]">
@@ -1451,7 +1460,7 @@ export function CartPage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-1">
                       {addresses.length === 0 && !pinnedAddress ? (
                         <div
                           data-testid="no-address-cart-banner"
@@ -1755,7 +1764,7 @@ export function CartPage() {
                         <span className="material-symbols-outlined text-white text-[15px]">pin_drop</span>
                         <span>
                           <span className="block text-xs font-bold text-white">
-                            Use Current Location for delivery
+                            Deliver to my Current Location
                           </span>
                           {/* <span className="mt-0.5 block text-[9px] text-on-surface-variant">
                             Use your current location or mark the delivery point on a map.
@@ -2490,6 +2499,18 @@ export function CartPage() {
           </div>
         )}
       </main>
+
+      <LocationPermissionDialog
+        isOpen={showLocationPermissionModal}
+        onClose={() => setShowLocationPermissionModal(false)}
+        onRetry={chooseCurrentPinnedLocation}
+        isRetrying={isGettingPinnedLocation}
+        fallbackActionLabel="Mark on map"
+        onFallbackAction={() => {
+          setShowLocationPermissionModal(false);
+          openPinMap();
+        }}
+      />
 
       <PhoneVerificationModal
         isOpen={showRecipientOtpModal}

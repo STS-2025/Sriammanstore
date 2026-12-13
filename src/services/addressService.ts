@@ -1,6 +1,7 @@
 import { apiClient } from "./apiClient";
 import type { Address } from "../types";
 import {
+  calculateDistanceKm,
   isWithinDeliveryGeofence,
   validateDeliveryServiceability,
   validateExpressDeliveryEligibility,
@@ -10,7 +11,12 @@ import {
 import { authManager } from "./authAdapter";
 import { productionAddressReader } from "./productionAddressReader";
 import { resolveCustomerDataSource } from "./customerDataSourceResolver";
-import type { StoreDeliverySettings } from "./settingsService";
+import { getDrivingRoute } from "./routingService";
+import {
+  DEFAULT_DELIVERY_SETTINGS,
+  settingsService,
+  type StoreDeliverySettings,
+} from "./settingsService";
 import { measureLoad } from "../lib/performanceDiagnostics";
 
 export const STORE_ADDRESSES_UPDATED_EVENT = "sri-amman:addresses-updated";
@@ -44,6 +50,42 @@ function notifyAddressesUpdated(userId: string, addresses: Address[]): void {
       })
     );
   }
+}
+
+const FALLBACK_AVERAGE_DELIVERY_SPEED_KMH = 25;
+
+export function estimateFallbackTravelMinutes(distanceKm: number): number {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0) return 1;
+  return Math.max(1, Math.round((distanceKm / FALLBACK_AVERAGE_DELIVERY_SPEED_KMH) * 60));
+}
+
+async function computeAddressDeliveryEstimates(
+  lat: unknown,
+  lng: unknown,
+): Promise<{ estimatedDistanceKm: number; estimatedTimeMinutes: number } | null> {
+  const numLat = typeof lat === "number" ? lat : Number(lat);
+  const numLng = typeof lng === "number" ? lng : Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng) || (numLat === 0 && numLng === 0)) {
+    return null;
+  }
+
+  const config = await settingsService
+    .getDeliveryConfiguration()
+    .catch(() => DEFAULT_DELIVERY_SETTINGS);
+  const store = config?.storeCoordinates ?? DEFAULT_DELIVERY_SETTINGS.storeCoordinates;
+  const directDistanceKm = calculateDistanceKm(numLat, numLng, store.lat, store.lng);
+  const route = await getDrivingRoute(store, { lat: numLat, lng: numLng }).catch(() => null);
+
+  const rawDistance = route?.distanceKm ?? directDistanceKm;
+  const estimatedDistanceKm = Number.isFinite(rawDistance)
+    ? Math.round(rawDistance * 100) / 100
+    : directDistanceKm;
+  const estimatedTimeMinutes =
+    route?.durationMinutes && Number.isFinite(route.durationMinutes)
+      ? Math.max(1, Math.round(route.durationMinutes))
+      : estimateFallbackTravelMinutes(estimatedDistanceKm);
+
+  return { estimatedDistanceKm, estimatedTimeMinutes };
 }
 
 export const addressService = {
@@ -119,9 +161,18 @@ export const addressService = {
       throw new Error("Cannot save an address without a valid customer userId");
     }
     const { resolvedUserId } = resolveAddressLookupIds(cleanUserId);
+    const hasExplicitEstimates =
+      typeof address.estimatedDistanceKm === "number" &&
+      Number.isFinite(address.estimatedDistanceKm) &&
+      typeof address.estimatedTimeMinutes === "number" &&
+      Number.isFinite(address.estimatedTimeMinutes);
+    const computedEstimates = hasExplicitEstimates
+      ? null
+      : await computeAddressDeliveryEstimates(address.lat, address.lng);
     const newId = `addr_${Date.now()}`;
     const newAddress: Address = {
       ...address,
+      ...(computedEstimates ?? {}),
       userId: cleanUserId,
       id: newId,
     };
@@ -144,12 +195,35 @@ export const addressService = {
     if (data.isDefault && data.userId) {
       await this.clearOtherDefaults(data.userId, id);
     }
-    const query = data.userId ? `?userId=${encodeURIComponent(data.userId)}` : "";
+    const hasExplicitEstimates =
+      typeof data.estimatedDistanceKm === "number" &&
+      Number.isFinite(data.estimatedDistanceKm) &&
+      typeof data.estimatedTimeMinutes === "number" &&
+      Number.isFinite(data.estimatedTimeMinutes);
+    let payload: Partial<Address> = data;
+    if (!hasExplicitEstimates) {
+      const resolvedUserId = data.userId
+        ? resolveAddressLookupIds(data.userId).resolvedUserId
+        : "";
+      const cachedMatch = resolvedUserId
+        ? cachedAddressesByUser.get(resolvedUserId)?.find((a) => a.id === id)
+        : undefined;
+      const effectiveLat = data.lat !== undefined ? data.lat : cachedMatch?.lat;
+      const effectiveLng = data.lng !== undefined ? data.lng : cachedMatch?.lng;
+      const computedEstimates = await computeAddressDeliveryEstimates(effectiveLat, effectiveLng);
+      if (computedEstimates) {
+        payload = {
+          ...data,
+          ...computedEstimates,
+        };
+      }
+    }
+    const query = payload.userId ? `?userId=${encodeURIComponent(payload.userId)}` : "";
     const updated = await apiClient.patch<Address>(
       `/addresses/${encodeURIComponent(id)}${query}`,
-      data
+      payload
     );
-    const targetUser = data.userId || updated.userId;
+    const targetUser = payload.userId || updated.userId;
     if (targetUser) {
       const { resolvedUserId } = resolveAddressLookupIds(targetUser);
       const prev = cachedAddressesByUser.get(resolvedUserId);
