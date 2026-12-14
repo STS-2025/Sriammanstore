@@ -13,7 +13,7 @@ import { productService } from "../services/productService";
 import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import type { Product, ProductReview } from "../types";
 import { ProductCard } from "../components/product/ProductCard";
-import { sortProductOptions } from "../lib/productUtils";
+import { resolveOptionDisplayDetails, sortProductOptions } from "../lib/productUtils";
 import { getSimilarProducts, getComplementaryProducts } from "../lib/recommendationUtils";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
@@ -63,6 +63,16 @@ function buildProductRecommendations(item: Product | null, all: Product[]) {
   return { similar, complementary, other };
 }
 
+function resolveInitialOptionIndex(item: Product | null | undefined, requestedProductId: string): number {
+  if (!item || item.options.length === 0) return 0;
+  const matchedMemberIndex = item.options.findIndex(
+    (option) => option.sourceProductId === requestedProductId,
+  );
+  if (matchedMemberIndex >= 0) return matchedMemberIndex;
+  const sorted = sortProductOptions(item.options);
+  return sorted[0]?.originalIndex ?? 0;
+}
+
 export function ProductDetailsPage() {
   const searchParams = useSearch({ from: "/product" });
   const productId = searchParams.id || "prod_groundnut_oil";
@@ -93,10 +103,9 @@ export function ProductDetailsPage() {
   const [otherProducts, setOtherProducts] = useState<Product[]>(
     () => initialRecommendations.other,
   );
-  const [selectedOptIndex, setSelectedOptIndex] = useState(() => {
-    const sorted = initialProduct ? sortProductOptions(initialProduct.options) : [];
-    return sorted[0]?.originalIndex ?? 0;
-  });
+  const [selectedOptIndex, setSelectedOptIndex] = useState(() =>
+    resolveInitialOptionIndex(initialProduct, productId),
+  );
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
@@ -122,9 +131,8 @@ export function ProductDetailsPage() {
     const cachedItem = productService.getCachedProductByIdSnapshot?.(productId) ?? null;
     const cachedAll = productService.getCachedProductsSnapshot?.() ?? null;
     if (cachedItem) {
-      const sorted = sortProductOptions(cachedItem.options);
       setProduct(cachedItem);
-      setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
+      setSelectedOptIndex(resolveInitialOptionIndex(cachedItem, productId));
       setActiveImageIndex(0);
       setQuantity(1);
       setError(null);
@@ -146,8 +154,7 @@ export function ProductDetailsPage() {
       const freshItem = await productService.getProductById(productId, { forceRefresh: true });
       setProduct(freshItem);
       if (!cachedItem) {
-        const sorted = freshItem ? sortProductOptions(freshItem.options) : [];
-        setSelectedOptIndex(sorted[0]?.originalIndex ?? 0);
+        setSelectedOptIndex(resolveInitialOptionIndex(freshItem, productId));
         setActiveImageIndex(0);
         setQuantity(1);
       } else if (freshItem) {
@@ -211,15 +218,25 @@ export function ProductDetailsPage() {
     });
   }, [productId]);
 
-  useEffect(() => {
-    setReviews([]);
-  }, [productId]);
+  const selectedOptionSnapshot = product
+    ? (product.options[selectedOptIndex] ?? product.options[0])
+    : undefined;
+  const activeDetails = product
+    ? resolveOptionDisplayDetails(product, selectedOptionSnapshot)
+    : null;
+  const activeReviewProductId = activeDetails?.reviewProductId;
+  const activeReviewCount = activeDetails?.reviewCount ?? 0;
+  const effectiveTab = activeTab === "reviews" && activeReviewCount > 0 ? "reviews" : "specs";
 
   useEffect(() => {
-    if (activeTab !== "reviews" || !product?.id) return;
+    setReviews([]);
+  }, [productId, activeReviewProductId]);
+
+  useEffect(() => {
+    if (effectiveTab !== "reviews" || !activeReviewProductId) return;
     let cancelled = false;
     setReviewsLoading(true);
-    void (productService.getProductReviews?.(product.id) ?? Promise.resolve([]))
+    void (productService.getProductReviews?.(activeReviewProductId) ?? Promise.resolve([]))
       .then((items) => {
         if (!cancelled) {
           setReviews(items);
@@ -233,7 +250,7 @@ export function ProductDetailsPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, product?.id, product?.reviewCount]);
+  }, [effectiveTab, activeReviewProductId, activeReviewCount]);
 
   if (loading) {
     return (
@@ -310,9 +327,16 @@ export function ProductDetailsPage() {
   }
 
   const currentOption = product.options[selectedOptIndex] || product.options[0];
-  if (!currentOption) return null;
-  const images = product.images?.length > 0 ? product.images : [product.imageUrl];
-  const activeImage = images[activeImageIndex] || product.imageUrl;
+  if (!currentOption || !activeDetails) return null;
+  const images =
+    currentOption.images && currentOption.images.length > 0
+      ? currentOption.images
+      : currentOption.imageUrl
+        ? [currentOption.imageUrl]
+        : product.images?.length > 0
+          ? product.images
+          : [product.imageUrl];
+  const activeImage = images[activeImageIndex] || images[0] || product.imageUrl;
   const wishlisted = isWishlisted(product.id);
   const isVip = !!user?.isVIP;
 
@@ -329,7 +353,7 @@ export function ProductDetailsPage() {
       await addToCart(product, selectedOptIndex, quantity);
       triggerJustAddedToCart();
       toast.success(
-        `Added ${quantity}x ${product.name} (${currentOption.unitSize}${currentOption.unit}) to cart`
+        `Added ${quantity}x ${activeDetails.name} (${currentOption.unitSize}${currentOption.unit}) to cart`
       );
     } catch (err: any) {
       toast.error(err.message || "Failed to add to cart");
@@ -359,9 +383,29 @@ export function ProductDetailsPage() {
   };
 
   const sortedOptions = sortProductOptions(product.options);
-  const normalizedProductType = product.productType?.trim().toLowerCase();
+  const normalizedProductType = activeDetails.productType?.trim().toLowerCase();
   const showNutrition =
     normalizedProductType === "veg" || normalizedProductType === "non-veg";
+  const nutritionLabelMap: Record<string, string> = {
+    energy: "Energy",
+    mufa: "MUFA",
+    pufa: "PUFA",
+    cholesterol: "Trans Fats & Cholesterol",
+    vitaminE: "Vitamin E",
+    carbs: "Carbohydrates",
+    protein: "Protein",
+    fiber: "Dietary Fiber",
+    fat: "Total Fat",
+    vitamins: "Vitamins",
+  };
+  const activeNutritionEntries = activeDetails.nutrition
+    ? Object.entries(activeDetails.nutrition).filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === "string" && entry[1].trim().length > 0
+      )
+    : [];
+  const hasValidHsn =
+    Boolean(activeDetails.hsnCode) && activeDetails.hsnCode!.trim() !== "0";
 
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
@@ -380,20 +424,21 @@ export function ProductDetailsPage() {
               <Link
                 to="/shop"
                 search={{
-                  category: product.categorySlug,
+                  category: activeDetails.categorySlug,
                 } as any}
                 className="hover:text-primary transition-colors"
               >
-                {product.category}
+                {activeDetails.category}
               </Link>
-              {product.subCategory && product.subCategory !== product.category && (
-                <>
-                  <span className="text-outline-variant font-bold">/</span>
-                  <span className="text-on-surface-variant font-medium">
-                    {product.subCategory}
-                  </span>
-                </>
-              )}
+              {activeDetails.subCategory &&
+                activeDetails.subCategory !== activeDetails.category && (
+                  <>
+                    <span className="text-outline-variant font-bold">/</span>
+                    <span className="text-on-surface-variant font-medium">
+                      {activeDetails.subCategory}
+                    </span>
+                  </>
+                )}
             </nav>
           </div>
         </div>
@@ -426,7 +471,7 @@ export function ProductDetailsPage() {
                   } md:h-auto md:max-h-none md:aspect-square flex items-center justify-center p-2 sm:p-6 bg-white transition-all overflow-hidden cursor-zoom-in [touch-action:pan-y]`}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Open ${product.name} image zoom`}
+                  aria-label={`Open ${activeDetails.name} image zoom`}
                   onClick={() => {
                     if (imageSwipeRef.current) {
                       imageSwipeRef.current = false;
@@ -471,7 +516,7 @@ export function ProductDetailsPage() {
                   {activeImage && !imageError ? (
                     <SmartImage
                       src={activeImage}
-                      alt={product.name}
+                      alt={activeDetails.name}
                       priority="high"
                       wrapperClassName="w-full h-full flex items-center justify-center pointer-events-none"
                       className="w-full h-full object-contain transition-transform duration-300 ease-out drop-shadow-md select-none pointer-events-none lg:w-[96%] lg:h-[96%]"
@@ -483,7 +528,7 @@ export function ProductDetailsPage() {
                         inventory_2
                       </span>
                       <span className="text-xs font-semibold text-on-surface-variant font-mono">
-                        {product.name}
+                        {activeDetails.name}
                       </span>
                     </div>
                   )}
@@ -529,9 +574,11 @@ export function ProductDetailsPage() {
               {/* Brand & Title */}
               <div className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-primary/10 text-primary font-headline-sm text-[10px] sm:text-xs font-bold uppercase tracking-wider">
-                    {product.brand}
-                  </span>
+                  {activeDetails.brand && (
+                    <span className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-primary/10 text-primary font-headline-sm text-[10px] sm:text-xs font-bold uppercase tracking-wider">
+                      {activeDetails.brand}
+                    </span>
+                  )}
                   {currentOption.stock > 0 ? (
                     <span className="text-[10px] sm:text-xs font-semibold text-primary flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
@@ -546,20 +593,20 @@ export function ProductDetailsPage() {
                 </div>
 
                 <h1 className="font-headline-lg text-lg sm:text-xl md:text-2xl text-on-surface font-extrabold tracking-tight leading-tight">
-                  {t(product.name, product.tamilName)}
+                  {t(activeDetails.name, activeDetails.tamilName)}
                 </h1>
-                <MobileExpandableDescription description={product.description} />
+                <MobileExpandableDescription description={activeDetails.description} />
 
                 {/* Rating Badge (Hidden when unverified) */}
-                {typeof product.rating === "number" &&
-                  typeof product.reviewCount === "number" &&
-                  product.rating > 0 &&
-                  product.reviewCount > 0 &&
-                  !Number.isNaN(product.rating) &&
-                  !Number.isNaN(product.reviewCount) && (
+                {typeof activeDetails.rating === "number" &&
+                  typeof activeDetails.reviewCount === "number" &&
+                  activeDetails.rating > 0 &&
+                  activeDetails.reviewCount > 0 &&
+                  !Number.isNaN(activeDetails.rating) &&
+                  !Number.isNaN(activeDetails.reviewCount) && (
                   <div data-testid="product-details-rating" className="flex items-center gap-3 pt-0.5">
                     <div className="inline-flex items-center gap-1 bg-primary text-on-primary px-2.5 py-0.5 sm:py-1 rounded-lg font-headline-sm text-xs font-bold shadow-sm">
-                      <span>{product.rating}</span>
+                      <span>{activeDetails.rating}</span>
                       <span
                         className="material-symbols-outlined text-[14px]"
                         style={{ fontVariationSettings: "'FILL' 1" }}
@@ -569,7 +616,7 @@ export function ProductDetailsPage() {
                     </div>
                     <span className="text-xs text-on-surface-variant font-medium">
                       <strong className="text-on-surface font-semibold">
-                        {product.reviewCount}
+                        {activeDetails.reviewCount}
                       </strong>{" "}
                       Verified Ratings
                     </span>
@@ -598,7 +645,14 @@ export function ProductDetailsPage() {
                       <button
                         key={`${originalIndex}-${opt.unitSize}-${opt.unit}`}
                         type="button"
-                        onClick={() => setSelectedOptIndex(originalIndex)}
+                        onClick={() => {
+                          setSelectedOptIndex(originalIndex);
+                          setActiveImageIndex(0);
+                          setImageError(false);
+                          setQuantity((prev) =>
+                            opt.stock > 0 ? Math.max(1, Math.min(prev, opt.stock)) : 1
+                          );
+                        }}
                         className={`min-w-[102px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
                           selectedOptIndex === originalIndex
                             ? "bg-primary/10 border-primary"
@@ -777,10 +831,10 @@ export function ProductDetailsPage() {
             <div className="flex flex-col items-stretch gap-2 pb-5">
               <button
                 type="button"
-                aria-expanded={activeTab === "specs" && isSpecsOpen}
+                aria-expanded={effectiveTab === "specs" && isSpecsOpen}
                 aria-controls="product-specifications-panel"
                 onClick={() => {
-                  if (activeTab !== "specs") {
+                  if (effectiveTab !== "specs") {
                     setActiveTab("specs");
                     setIsSpecsOpen(true);
                   } else {
@@ -798,21 +852,21 @@ export function ProductDetailsPage() {
                   </span>
                 </span>
                 <span className="material-symbols-outlined shrink-0 text-primary transition-transform duration-200">
-                  {activeTab === "specs" && isSpecsOpen ? "expand_less" : "expand_more"}
+                  {effectiveTab === "specs" && isSpecsOpen ? "expand_less" : "expand_more"}
                 </span>
               </button>
-              {typeof product.reviewCount === "number" &&
-                product.reviewCount > 0 && (
+              {typeof activeDetails.reviewCount === "number" &&
+                activeDetails.reviewCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setActiveTab("reviews")}
                     className={`self-start max-w-full px-4 py-2 rounded-full font-headline-sm text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
-                      activeTab === "reviews"
+                      effectiveTab === "reviews"
                         ? "bg-primary text-white shadow-sm"
                         : "bg-surface-container-low text-on-surface-variant hover:text-on-surface"
                     }`}
                   >
-                    Verified Customer Reviews ({product.reviewCount})
+                    Verified Customer Reviews ({activeDetails.reviewCount})
                   </button>
                 )}
             </div>
@@ -820,74 +874,216 @@ export function ProductDetailsPage() {
             {/* Specifications & Nutrition Content */}
             <div
               id="product-specifications-panel"
-              aria-hidden={activeTab !== "specs" || !isSpecsOpen}
+              aria-hidden={effectiveTab !== "specs" || !isSpecsOpen}
               className={
-                activeTab === "specs" && isSpecsOpen
+                effectiveTab === "specs" && isSpecsOpen
                   ? `grid grid-cols-1 ${showNutrition ? "md:grid-cols-2 " : ""}gap-4`
                   : "hidden"
               }
             >
-                <div className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm">
+                <div
+                  data-testid="product-specifications-details"
+                  className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm"
+                >
                   <h3 className="flex items-center gap-2 mb-3 font-headline-sm text-sm sm:text-base font-bold text-on-surface">
                     <span className="material-symbols-outlined text-primary text-[20px]">inventory_2</span>
                     Product Details
                   </h3>
                   <div className="space-y-2 text-xs sm:text-sm">
-                    {product.subCategory && (
+                    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                      <span className="text-on-surface-variant">Pack Size</span>
+                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                        {currentOption.unitSize} {currentOption.unit}
+                      </span>
+                    </div>
+                    {activeDetails.brand && (
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Brand</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.brand}
+                        </span>
+                      </div>
+                    )}
+                    {activeDetails.subCategory && (
                       <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
                         <span className="text-on-surface-variant">Subcategory</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">{product.subCategory}</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.subCategory}
+                        </span>
+                      </div>
+                    )}
+                    {activeDetails.productType && (
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Dietary Type</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.productType === "non-veg" ? "Non-Veg" : "Veg"}
+                        </span>
+                      </div>
+                    )}
+                    {activeDetails.origin && (
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Origin</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.origin}
+                        </span>
+                      </div>
+                    )}
+                    {activeDetails.extraction && (
+                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                        <span className="text-on-surface-variant">Method</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.extraction}
+                        </span>
                       </div>
                     )}
                     <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
                       <span className="text-on-surface-variant">Shelf Life</span>
-                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">6 Months from Press Date</span>
+                      <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                        {activeDetails.shelfLife || "6 Months from Press Date"}
+                      </span>
                     </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div
+                      className={`flex items-center justify-between gap-3 py-1.5 ${
+                        hasValidHsn ||
+                        typeof activeDetails.gstRate === "number" ||
+                        activeDetails.ingredients ||
+                        activeDetails.benefits ||
+                        activeDetails.usage
+                          ? "border-b border-outline-variant/15"
+                          : ""
+                      }`}
+                    >
                       <span className="text-on-surface-variant">FSSAI Certified</span>
-                      <span className="max-w-[60%] break-words font-bold text-primary font-mono text-right">#12421008000412</span>
+                      <span className="max-w-[60%] break-words font-bold text-primary font-mono text-right">
+                        {activeDetails.fssaiNumber || "#12421008000412"}
+                      </span>
                     </div>
+                    {hasValidHsn && (
+                      <div
+                        className={`flex items-center justify-between gap-3 py-1.5 ${
+                          typeof activeDetails.gstRate === "number" ||
+                          activeDetails.ingredients ||
+                          activeDetails.benefits ||
+                          activeDetails.usage
+                            ? "border-b border-outline-variant/15"
+                            : ""
+                        }`}
+                      >
+                        <span className="text-on-surface-variant">HSN Code</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface font-mono text-right">
+                          {activeDetails.hsnCode}
+                        </span>
+                      </div>
+                    )}
+                    {typeof activeDetails.gstRate === "number" && (
+                      <div
+                        className={`flex items-center justify-between gap-3 py-1.5 ${
+                          activeDetails.ingredients ||
+                          activeDetails.benefits ||
+                          activeDetails.usage
+                            ? "border-b border-outline-variant/15"
+                            : ""
+                        }`}
+                      >
+                        <span className="text-on-surface-variant">GST Rate</span>
+                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                          {activeDetails.gstRate}%
+                        </span>
+                      </div>
+                    )}
+                    {activeDetails.ingredients && (
+                      <div className="py-1.5 border-b border-outline-variant/15 last:border-b-0">
+                        <span className="block text-on-surface-variant mb-0.5">Ingredients</span>
+                        <p className="font-medium text-on-surface leading-relaxed break-words">
+                          {activeDetails.ingredients}
+                        </p>
+                      </div>
+                    )}
+                    {activeDetails.benefits && (
+                      <div className="py-1.5 border-b border-outline-variant/15 last:border-b-0">
+                        <span className="block text-on-surface-variant mb-0.5">Benefits</span>
+                        <p className="font-medium text-on-surface leading-relaxed break-words">
+                          {activeDetails.benefits}
+                        </p>
+                      </div>
+                    )}
+                    {activeDetails.usage && (
+                      <div className="py-1.5">
+                        <span className="block text-on-surface-variant mb-0.5">Usage</span>
+                        <p className="font-medium text-on-surface leading-relaxed break-words">
+                          {activeDetails.usage}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {showNutrition && (
-                  <div className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm">
+                  <div
+                    data-testid="product-specifications-nutrition"
+                    className="bg-surface-container-lowest p-4 sm:p-5 rounded-2xl border border-primary/15 shadow-sm"
+                  >
                     <h3 className="flex items-center gap-2 mb-3 font-headline-sm text-sm sm:text-base font-bold text-on-surface">
                       <span className="material-symbols-outlined text-secondary text-[20px]">nutrition</span>
                       Nutrition Facts
                     </h3>
                     <div className="space-y-2 text-xs sm:text-sm">
-                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                        <span className="text-on-surface-variant">Energy</span>
-                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                          {product.nutrition?.energy || "900 kcal"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                        <span className="text-on-surface-variant">MUFA</span>
-                        <span className="max-w-[60%] break-words font-bold text-primary text-right">
-                          {product.nutrition?.mufa || "48.2 g (Heart Healthy)"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
-                        <span className="text-on-surface-variant">Trans Fats & Cholesterol</span>
-                        <span className="max-w-[60%] break-words font-bold text-primary text-right">0.00 mg (Zero)</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-1.5">
-                        <span className="text-on-surface-variant">Vitamin E</span>
-                        <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
-                          {product.nutrition?.vitaminE || "15.7 mg"}
-                        </span>
-                      </div>
+                      {activeNutritionEntries.length > 0 ? (
+                        activeNutritionEntries.map(([key, value], idx) => (
+                          <div
+                            key={key}
+                            className={`flex items-center justify-between gap-3 py-1.5 ${
+                              idx < activeNutritionEntries.length - 1
+                                ? "border-b border-outline-variant/15"
+                                : ""
+                            }`}
+                          >
+                            <span className="text-on-surface-variant">
+                              {nutritionLabelMap[key] ||
+                                key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase())}
+                            </span>
+                            <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                              {value}
+                            </span>
+                          </div>
+                        ))
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                            <span className="text-on-surface-variant">Energy</span>
+                            <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                              900 kcal
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                            <span className="text-on-surface-variant">MUFA</span>
+                            <span className="max-w-[60%] break-words font-bold text-primary text-right">
+                              48.2 g (Heart Healthy)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-1.5 border-b border-outline-variant/15">
+                            <span className="text-on-surface-variant">Trans Fats & Cholesterol</span>
+                            <span className="max-w-[60%] break-words font-bold text-primary text-right">
+                              0.00 mg (Zero)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-1.5">
+                            <span className="text-on-surface-variant">Vitamin E</span>
+                            <span className="max-w-[60%] break-words font-bold text-on-surface text-right">
+                              15.7 mg
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
             </div>
 
             {/* Tab 3: Reviews */}
-            {activeTab === "reviews" &&
-              typeof product.reviewCount === "number" &&
-              product.reviewCount > 0 && (
+            {effectiveTab === "reviews" &&
+              typeof activeDetails.reviewCount === "number" &&
+              activeDetails.reviewCount > 0 && (
                 <div className="space-y-4 max-w-3xl" data-testid="product-reviews-list">
                   {reviewsLoading && reviews.length === 0 ? (
                     <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20 text-xs text-on-surface-variant">
@@ -961,9 +1157,9 @@ export function ProductDetailsPage() {
                     })
                   ) : (
                     <div className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/20 text-xs text-on-surface-variant">
-                      Rated <strong className="text-on-surface">{product.rating}★</strong> across{" "}
-                      <strong className="text-on-surface">{product.reviewCount}</strong> verified delivered order
-                      {product.reviewCount === 1 ? "" : "s"}.
+                      Rated <strong className="text-on-surface">{activeDetails.rating}★</strong> across{" "}
+                      <strong className="text-on-surface">{activeDetails.reviewCount}</strong> verified delivered order
+                      {activeDetails.reviewCount === 1 ? "" : "s"}.
                     </div>
                   )}
                 </div>
@@ -1087,7 +1283,7 @@ export function ProductDetailsPage() {
             isOpen
             images={images}
             activeIndex={activeImageIndex}
-            productName={product.name}
+            productName={activeDetails.name}
             onChangeIndex={(nextIndex) => {
               setActiveImageIndex(nextIndex);
               setImageError(false);

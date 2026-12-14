@@ -28,6 +28,7 @@ interface LocationPinPickerProps {
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
   onResolvingChange?: (resolving: boolean) => void;
   accuracyMeters?: number | null;
+  mapClassName?: string;
 }
 
 const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -38,6 +39,7 @@ export function LocationPinPicker({
   onAddressResolved,
   onResolvingChange,
   accuracyMeters,
+  mapClassName,
 }: LocationPinPickerProps) {
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Leaflet.Map | null>(null);
@@ -364,7 +366,7 @@ export function LocationPinPicker({
         ref={mapElementRef}
         role="application"
         aria-label="Map for selecting a delivery location"
-        className="h-56 w-full overflow-hidden rounded-xl border border-outline-variant/30"
+        className={mapClassName || "h-56 w-full overflow-hidden rounded-xl border border-outline-variant/30"}
       />
       <p className="text-[10px] text-on-surface-variant">
         {mapProvider === "google"

@@ -219,7 +219,9 @@ describe("ProductDetailsPage mobile layout, description toggle, pack order & Bot
 
     // Clicking main image opens zoom modal
     fireEvent.click(imageTrigger);
-    expect(screen.getByRole("dialog", { name: "Traditional Javvarisi image viewer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("dialog", { name: "Traditional Javvarisi image viewer" }),
+    ).toBeInTheDocument();
 
     // BottomNav shows the floating View Cart overlay on /product when cart has items
     expect(screen.getByRole("link", { name: /View Cart/i })).toBeInTheDocument();

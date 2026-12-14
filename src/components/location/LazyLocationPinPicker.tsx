@@ -14,6 +14,7 @@ interface LazyLocationPinPickerProps {
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
   onResolvingChange?: (resolving: boolean) => void;
   accuracyMeters?: number | null;
+  mapClassName?: string;
 }
 
 /**

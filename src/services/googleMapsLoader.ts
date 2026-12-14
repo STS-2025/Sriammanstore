@@ -140,7 +140,12 @@ export interface GoogleMapsApi {
     }) => GoogleMarkerInstance;
     Geocoder: new () => {
       geocode: (
-        request: { location?: { lat: number; lng: number }; placeId?: string },
+        request: {
+          location?: { lat: number; lng: number };
+          placeId?: string;
+          address?: string;
+          region?: string;
+        },
         callback: (
           results: Array<
             GoogleGeocoderResult & {

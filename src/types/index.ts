@@ -16,6 +16,52 @@ export interface ProductOption {
   specialPrice?: number;
   /** Verified available physical stock */
   stock: number;
+  /** Optional variant-specific primary image URL (used when variants have distinct packaging photos). */
+  imageUrl?: string;
+  /** Optional variant-specific gallery image URLs. */
+  images?: string[];
+  /** Backing product document ID when variants are combined across separate SKU documents. */
+  sourceProductId?: string;
+  /** Optional variant-specific product display name in English. */
+  name?: string;
+  /** Optional variant-specific product display name in Tamil. */
+  tamilName?: string;
+  /** Optional variant-specific brand name. */
+  brand?: string;
+  /** Optional variant-specific display category name. */
+  category?: string;
+  /** Optional variant-specific canonical URL category slug. */
+  categorySlug?: string;
+  /** Optional variant-specific subcategory name. */
+  subCategory?: string;
+  /** Optional variant-specific product description copy. */
+  description?: string;
+  /** Optional variant-specific rating. */
+  rating?: number;
+  /** Optional variant-specific review count. */
+  reviewCount?: number;
+  /** Optional variant-specific geographic origin. */
+  origin?: string;
+  /** Optional variant-specific extraction / processing method. */
+  extraction?: string;
+  /** Optional variant-specific nutritional breakdown facts. */
+  nutrition?: ProductNutrition;
+  /** Optional variant-specific ingredients list. */
+  ingredients?: string;
+  /** Optional variant-specific customer benefits summary. */
+  benefits?: string;
+  /** Optional variant-specific preparation / usage directions. */
+  usage?: string;
+  /** Optional variant-specific shelf life summary. */
+  shelfLife?: string;
+  /** Optional variant-specific FSSAI license number. */
+  fssaiNumber?: string;
+  /** Optional variant-specific GST rate percentage. */
+  gstRate?: number;
+  /** Optional variant-specific HSN code. */
+  hsnCode?: string;
+  /** Optional variant-specific dietary classification. */
+  productType?: "veg" | "non-veg";
 }
 
 export interface ProductNutrition {
@@ -82,6 +128,12 @@ export interface Product {
   nutrition?: ProductNutrition;
   /** Verified ingredients list from packaging */
   ingredients?: string;
+  /** Customer-facing health or product benefits */
+  benefits?: string;
+  /** Customer-facing usage or recipe directions */
+  usage?: string;
+  /** Customer-facing shelf life statement */
+  shelfLife?: string;
   /** FSSAI license / registration number */
   fssaiNumber?: string;
   /** GST rate percentage (e.g. 5 for 5%) */
@@ -191,13 +243,23 @@ export interface Address {
   id: string;
   userId: string;
   tag: "Home" | "Work" | "Other";
+  /** Optional custom tag description when `tag === "Other"` (e.g., "Parents' Home", "Hostel"). */
+  customLabel?: string;
   name: string;
   phone: string;
+  /** Optional secondary recipient/contact phone number (`+91...`). */
+  alternatePhone?: string;
   houseNo: string;
+  /** Optional apartment, building, block, or floor details. */
+  buildingFloor?: string;
   street: string;
   landmark?: string;
   city: string;
+  /** Optional state/region name (e.g., "Tamil Nadu"). */
+  state?: string;
   pincode: string;
+  /** Optional gate / rider delivery note. */
+  deliveryInstructions?: string;
   lat: number;
   lng: number;
   isDefault: boolean;

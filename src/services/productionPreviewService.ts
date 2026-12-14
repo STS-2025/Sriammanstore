@@ -21,6 +21,12 @@ import {
   type LegacyProductContext,
 } from "./legacySchemaMapper";
 import {
+  combineSkuVariantProducts,
+  extractRawProductSku,
+  isSingleVariantProductDoc,
+  type SkuCombinableProductEntry,
+} from "../lib/skuVariantGrouping";
+import {
   fetchProductionCategoryDocs,
   buildProductionCategoryResolution,
   resolveProductionCategories,
@@ -71,6 +77,21 @@ export const PRODUCTION_SDK_APP_NAME = "sri-amman-prod-preview-isolated";
 
 // Keep raw catalog documents and resolved Firestore paths private to this module.
 const rawProductionProductsById = new Map<string, Record<string, unknown>>();
+const productionSkuSiblingsByMemberId = new Map<string, string[]>();
+const productionCanonicalIdByMemberId = new Map<string, string>();
+const productionRawSkuById = new Map<string, string>();
+
+export function getProductionSkuMemberIds(productId: string): string[] | null {
+  return productionSkuSiblingsByMemberId.get(productId) ?? null;
+}
+
+export function getProductionCanonicalProductId(memberId: string): string | null {
+  return productionCanonicalIdByMemberId.get(memberId) ?? null;
+}
+
+export function getProductionRawSku(productId: string): string | null {
+  return productionRawSkuById.get(productId) ?? null;
+}
 const knownProductPathsById = new Map<
   string,
   { topPath?: string | undefined; nestedPaths: Array<{ path: string; parentCategory?: string | undefined }> }
@@ -1071,6 +1092,7 @@ export async function fetchFullProductionCatalogue(
   const duplicateDetails: DuplicateDetail[] = [];
   const skippedDocuments: SkippedDocumentDetail[] = [];
   const normalizedProducts: Product[] = [];
+  const skuCombinableEntries: SkuCombinableProductEntry[] = [];
   const rawCategoryInputs: RawProductCategoryInput[] = [];
   const chosenRawDocsMap = new Map<string, Record<string, unknown>>();
   const allPathsMap = new Map<string, string[]>();
@@ -1346,6 +1368,16 @@ export async function fetchFullProductionCatalogue(
       sourceProject: config.projectId,
     });
 
+    const rawSku = extractRawProductSku(selectedEntry.data);
+    if (rawSku) {
+      productionRawSkuById.set(id, rawSku);
+    }
+    skuCombinableEntries.push({
+      product: normProduct,
+      rawSku,
+      canCombineBySku:
+        isSingleVariantProductDoc(selectedEntry.data) && normProduct.options.length === 1,
+    });
     normalizedProducts.push(normProduct);
     rawCategoryInputs.push({
       id,
@@ -1358,8 +1390,60 @@ export async function fetchFullProductionCatalogue(
     });
   }
 
+  // Combine separately stored single-SKU pack documents sharing a SKU prefix (e.g. SAK-SAM-020, SAK-SAM-050)
+  productionSkuSiblingsByMemberId.clear();
+  productionCanonicalIdByMemberId.clear();
+  const skuCombinedResult = combineSkuVariantProducts(skuCombinableEntries);
+  const finalProducts = skuCombinedResult.products;
+  const combinedProductByPrimaryId = new Map<string, Product>();
+  const secondaryCombinedMemberIds = new Set<string>();
+  const memberIdsByPrimaryId = new Map<string, string[]>();
+  for (const group of skuCombinedResult.combinedGroups) {
+    combinedProductByPrimaryId.set(group.primaryProductId, group.combinedProduct);
+    memberIdsByPrimaryId.set(group.primaryProductId, group.memberProductIds);
+    for (const memberId of group.memberProductIds) {
+      productionSkuSiblingsByMemberId.set(memberId, group.memberProductIds);
+      productionCanonicalIdByMemberId.set(memberId, group.primaryProductId);
+      if (memberId !== group.primaryProductId) {
+        secondaryCombinedMemberIds.add(memberId);
+      }
+    }
+  }
+
+  // Keep preview items and POS audit counts aligned 1:1 with combined products
+  const previewItemByDocId = new Map(previewItems.map((item) => [item.docId, item]));
+  const alignedPreviewItems: ProductionProductPreviewData[] = [];
+  for (const item of previewItems) {
+    if (secondaryCombinedMemberIds.has(item.docId)) {
+      continue;
+    }
+    const combinedProduct = combinedProductByPrimaryId.get(item.docId);
+    if (!combinedProduct) {
+      alignedPreviewItems.push(item);
+      continue;
+    }
+    const groupMemberIds = memberIdsByPrimaryId.get(item.docId) ?? [item.docId];
+    const mergedPosFiltered = Array.from(
+      new Set(
+        groupMemberIds.flatMap(
+          (memberId) => previewItemByDocId.get(memberId)?.internalPosFieldsFiltered ?? []
+        )
+      )
+    );
+    alignedPreviewItems.push({
+      ...item,
+      product: combinedProduct,
+      internalPosFieldsFiltered: mergedPosFiltered,
+    });
+  }
+  previewItems.length = 0;
+  previewItems.push(...alignedPreviewItems);
+  posFieldsFilteredCount = previewItems.filter(
+    (item) => item.internalPosFieldsFiltered.length > 0
+  ).length;
+
   // Sort products deterministically by name
-  normalizedProducts.sort((a, b) => a.name.localeCompare(b.name));
+  finalProducts.sort((a, b) => a.name.localeCompare(b.name));
   previewItems.sort((a, b) => a.product.name.localeCompare(b.product.name));
 
   // 7b. Correlate with production category resolver using verified category documents and raw inputs
@@ -1404,7 +1488,7 @@ export async function fetchFullProductionCatalogue(
     topLevelCount,
     nestedCount,
     totalRawDocuments: topLevelCount + nestedCount,
-    uniqueProductCount: normalizedProducts.length,
+    uniqueProductCount: finalProducts.length,
     duplicateCount,
     duplicateDetails,
     skippedDocuments,
@@ -1430,7 +1514,7 @@ export async function fetchFullProductionCatalogue(
   };
 
   return {
-    products: normalizedProducts,
+    products: finalProducts,
     previews: previewItems,
     diagnostics,
     categoryResult,
@@ -1600,6 +1684,8 @@ export async function fetchProductionProductById(
       mergedData["barcode"] = barcodeSource;
     }
     rawProductionProductsById.set(productId, mergedData);
+    const mergedSku = extractRawProductSku(mergedData);
+    if (mergedSku) productionRawSkuById.set(productId, mergedSku);
 
     const parentCat = nestedDoc.parentCategory;
     const catMapping = resolveProductCategoryMapping(mergedData, categoryDocsMap, parentCat);
@@ -1616,6 +1702,8 @@ export async function fetchProductionProductById(
   // If topData exists without a nested match, normalize directly.
   if (topData) {
     rawProductionProductsById.set(productId, topData);
+    const topSku = extractRawProductSku(topData);
+    if (topSku) productionRawSkuById.set(productId, topSku);
     const catMapping = resolveProductCategoryMapping(topData, categoryDocsMap);
     return normalizeLegacyProduct(topData, {
       docId: productId,

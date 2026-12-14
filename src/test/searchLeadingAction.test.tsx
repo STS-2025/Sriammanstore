@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { StoreHeader } from "../components/layout/StoreHeader";
@@ -123,5 +125,12 @@ describe("StoreHeader top search bar clear cross", () => {
 
     fireEvent.blur(mobileInput);
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+  });
+
+  it("hides native WebKit/Edge search clear buttons in styles.css so no duplicate cross appears", () => {
+    const cssPath = path.resolve(__dirname, "../styles.css");
+    const css = fs.readFileSync(cssPath, "utf8");
+    expect(css).toContain('input[type="search"]::-webkit-search-cancel-button');
+    expect(css).toContain("display: none;");
   });
 });

@@ -196,7 +196,10 @@ describe("Mobile number fields, +91 prefix lock, and 10-digit limit", () => {
     fireEvent.change(screen.getByLabelText("Street / Area"), {
       target: { value: "Amman Kovil Street" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/PIN is suggested from area/i), {
+    fireEvent.change(screen.getByLabelText("City"), {
+      target: { value: "Gobichettipalayam" },
+    });
+    fireEvent.change(screen.getByLabelText("Pincode"), {
       target: { value: "638452" },
     });
 

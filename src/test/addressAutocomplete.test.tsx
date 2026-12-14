@@ -161,7 +161,7 @@ describe("Dynamic address autocomplete (without deliveryZones)", () => {
     });
   });
 
-  it("shows live street/area dropdown in AddressesPage and fills Street, City, Pincode, and pin coordinates on selection", async () => {
+  it("shows live street/area dropdown in AddressesPage and fills Street, City, Pincode, and coordinates on selection", async () => {
     const searchSpy = vi
       .spyOn(reverseGeocodingService, "searchAddressSuggestions")
       .mockResolvedValue([
@@ -178,6 +178,21 @@ describe("Dynamic address autocomplete (without deliveryZones)", () => {
           source: "osm",
         },
       ]);
+    const addSpy = vi.spyOn(addressService, "addAddress").mockResolvedValue({
+      id: "addr_auto_1",
+      userId: mockUser.id,
+      tag: "Home",
+      name: mockUser.name,
+      phone: "+919876543210",
+      houseNo: "14/2",
+      street: "Avinashi Road, Peelamedu",
+      landmark: "PSG Tech",
+      city: "Coimbatore",
+      pincode: "641004",
+      lat: 11.0248,
+      lng: 77.0028,
+      isDefault: true,
+    });
 
     render(
       <LanguageProvider>
@@ -204,9 +219,24 @@ describe("Dynamic address autocomplete (without deliveryZones)", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Street / Area")).toHaveValue("Avinashi Road, Peelamedu");
       expect(screen.getByLabelText("City")).toHaveValue("Coimbatore");
-      expect(screen.getByPlaceholderText("PIN is suggested from area")).toHaveValue("641004");
-      expect(screen.getByTestId("mock-pin-picker")).toHaveAttribute("data-lat", "11.0248");
-      expect(screen.getByTestId("mock-pin-picker")).toHaveAttribute("data-lng", "77.0028");
+      expect(screen.getByLabelText("Pincode")).toHaveValue("641004");
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street"), {
+      target: { value: "14/2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Location" }));
+
+    await waitFor(() => {
+      expect(addSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          street: "Avinashi Road, Peelamedu",
+          city: "Coimbatore",
+          pincode: "641004",
+          lat: 11.0248,
+          lng: 77.0028,
+        }),
+      );
     });
   });
 
@@ -251,7 +281,7 @@ describe("Dynamic address autocomplete (without deliveryZones)", () => {
 
     await waitFor(() => {
       expect(screen.getByLabelText("City")).toHaveValue("Tiruppur");
-      expect(screen.getByPlaceholderText("Suggested from area")).toHaveValue("641601");
+      expect(screen.getByLabelText("Pincode")).toHaveValue("641601");
     });
   });
 });

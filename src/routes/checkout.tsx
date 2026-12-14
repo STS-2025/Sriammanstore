@@ -26,6 +26,7 @@ import type { Address, DeliverySlot } from "../types";
 import { toast } from "sonner";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
+import { formatAddressLines, formatAddressTagLabel } from "../lib/addressFormUtils";
 import { useTransientFlag } from "../hooks/useTransientAction";
 import {
   createRazorpayOrder,
@@ -974,14 +975,17 @@ export function CheckoutPage() {
                             {contextRecipientName?.trim() || selectedAddress.name}
                           </span>
                           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
-                            {selectedAddress.tag || "Home"}
+                            {formatAddressTagLabel(selectedAddress)}
                           </span>
                         </div>
                         <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
-                          {selectedAddress.houseNo}, {selectedAddress.street}
-                          {selectedAddress.landmark ? `, ${selectedAddress.landmark}` : ""},{" "}
-                          {selectedAddress.city} {selectedAddress.pincode}
+                          {formatAddressLines(selectedAddress)}
                         </p>
+                        {selectedAddress.deliveryInstructions && (
+                          <p className="mt-1 text-[11px] text-on-surface-variant">
+                            Note: {selectedAddress.deliveryInstructions}
+                          </p>
+                        )}
                         {activeOrderPhone && (
                           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
                             <span>{activeOrderPhone}</span>

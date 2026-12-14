@@ -7,6 +7,7 @@ import {
 } from "firebase/firestore";
 import { getProductionFirestoreInstance } from "./productionOrderReader";
 import {
+  extractOptionalAddressExtras,
   parseAddressTag,
   parseSafeCoordinate,
   CANONICAL_CUSTOMER_ID_RE,
@@ -90,6 +91,7 @@ export function normalizeLegacyAddressDocument(
     lat,
     lng,
     isDefault,
+    ...extractOptionalAddressExtras(docData),
     ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
     ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
   };

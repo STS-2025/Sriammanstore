@@ -255,6 +255,7 @@ export const cartService = {
       const matchedIndex = optionIndex >= 0 ? optionIndex : item.optionIndex;
       const option = product.options[matchedIndex];
       if (!option) return { ...item, name: product.name, image: product.imageUrl, stock: 0 };
+      const optionImage = option.imageUrl || product.imageUrl;
 
       const cartKey = buildCartKey(product.id, matchedIndex, option.unit, option.unitSize);
       return {
@@ -272,7 +273,7 @@ export const cartService = {
             : option.offerPrice || option.mrp,
         mrp: option.mrp,
         ...(option.specialPrice !== undefined ? { specialPrice: option.specialPrice } : {}),
-        image: product.imageUrl,
+        image: optionImage,
         stock: option.stock,
       };
     });
@@ -389,6 +390,7 @@ export const cartService = {
     }
 
     const { storageKey, isGuest, effectiveUser } = resolveCartStorageTarget(userId);
+    const optionImage = option.imageUrl || product.imageUrl;
     const cartKey = buildCartKey(product.id, optionIndex, option.unit, option.unitSize);
     const price =
       isVIP && option.specialPrice && option.specialPrice > 0
@@ -413,7 +415,7 @@ export const cartService = {
         delete existing.specialPrice;
       }
       existing.name = `${product.name} (${option.unitSize}${option.unit})`;
-      existing.image = product.imageUrl;
+      existing.image = optionImage;
       if (!isGuest) existing.userId = effectiveUser;
 
       writeCartSnapshot(storageKey, items);
@@ -442,7 +444,7 @@ export const cartService = {
       mrp: option.mrp,
       ...(option.specialPrice !== undefined ? { specialPrice: option.specialPrice } : {}),
       quantity,
-      image: product.imageUrl,
+      image: optionImage,
       stock: option.stock,
     };
 

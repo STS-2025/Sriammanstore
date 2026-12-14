@@ -1,4 +1,4 @@
-import type { ProductOption } from "../types";
+import type { Product, ProductNutrition, ProductOption } from "../types";
 
 /**
  * Builds the canonical cart item key verified from the production codebase:
@@ -102,5 +102,100 @@ export function sortProductOptions(options: readonly ProductOption[]): SortedPro
 
       return a.originalIndex - b.originalIndex;
     });
+}
+
+export interface ResolvedOptionDisplayDetails {
+  name: string;
+  tamilName?: string | undefined;
+  brand: string;
+  category: string;
+  categorySlug: string;
+  subCategory?: string | undefined;
+  description: string;
+  rating: number;
+  reviewCount: number;
+  origin?: string | undefined;
+  extraction?: string | undefined;
+  nutrition?: ProductNutrition | undefined;
+  ingredients?: string | undefined;
+  benefits?: string | undefined;
+  usage?: string | undefined;
+  shelfLife?: string | undefined;
+  fssaiNumber?: string | undefined;
+  gstRate?: number | undefined;
+  hsnCode?: string | undefined;
+  productType?: ("veg" | "non-veg") | undefined;
+  reviewProductId: string;
+}
+
+/**
+ * Resolves customer-facing details and specifications for the currently selected pack option.
+ * For SKU-combined products (`sourceProductId` set), each option reflects its own document snapshot;
+ * for inline `variants[]`, defined option fields override parent product fields while omitted ones fall back.
+ */
+export function resolveOptionDisplayDetails(
+  product: Product,
+  option: ProductOption | undefined,
+): ResolvedOptionDisplayDetails {
+  if (!option) {
+    return {
+      name: product.name,
+      tamilName: product.tamilName,
+      brand: product.brand,
+      category: product.category,
+      categorySlug: product.categorySlug,
+      subCategory: product.subCategory,
+      description: product.description,
+      rating: product.rating,
+      reviewCount: product.reviewCount,
+      origin: product.origin,
+      extraction: product.extraction,
+      nutrition: product.nutrition,
+      ingredients: product.ingredients,
+      benefits: product.benefits,
+      usage: product.usage,
+      shelfLife: product.shelfLife,
+      fssaiNumber: product.fssaiNumber,
+      gstRate: product.gstRate,
+      hsnCode: product.hsnCode,
+      productType: product.productType,
+      reviewProductId: product.id,
+    };
+  }
+
+  const hasIndependentSnapshot = Boolean(option.sourceProductId);
+  const pickOptional = <T,>(
+    optionVal: T | undefined,
+    productVal: T | undefined,
+  ): T | undefined =>
+    hasIndependentSnapshot
+      ? (optionVal !== undefined ? optionVal : undefined)
+      : (optionVal !== undefined ? optionVal : productVal);
+
+  return {
+    name: option.name ?? product.name,
+    tamilName: pickOptional(option.tamilName, product.tamilName),
+    brand: option.brand ?? product.brand,
+    category: option.category ?? product.category,
+    categorySlug: option.categorySlug ?? product.categorySlug,
+    subCategory: pickOptional(option.subCategory, product.subCategory),
+    description:
+      option.description !== undefined ? option.description : product.description,
+    rating: option.rating !== undefined ? option.rating : product.rating,
+    reviewCount:
+      option.reviewCount !== undefined ? option.reviewCount : product.reviewCount,
+    origin: pickOptional(option.origin, product.origin),
+    extraction: pickOptional(option.extraction, product.extraction),
+    nutrition: pickOptional(option.nutrition, product.nutrition),
+    ingredients: pickOptional(option.ingredients, product.ingredients),
+    benefits: pickOptional(option.benefits, product.benefits),
+    usage: pickOptional(option.usage, product.usage),
+    shelfLife: pickOptional(option.shelfLife, product.shelfLife),
+    fssaiNumber: pickOptional(option.fssaiNumber, product.fssaiNumber),
+    gstRate: pickOptional(option.gstRate, product.gstRate),
+    hsnCode: pickOptional(option.hsnCode, product.hsnCode),
+    productType: pickOptional(option.productType, product.productType),
+    reviewProductId: option.sourceProductId ?? product.id,
+  };
 }
 

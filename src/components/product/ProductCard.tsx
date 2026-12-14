@@ -150,6 +150,11 @@ export function ProductCard({
     WISHLIST_IMAGE_ANIMATION_DURATION_MS,
   );
   const currentOption = product.options[optIndex] || product.options[0];
+  const displayImageUrl = currentOption?.imageUrl || product.imageUrl;
+
+  useEffect(() => {
+    setImageError(false);
+  }, [displayImageUrl]);
 
   useEffect(() => {
     if (!showVariantDialog) return;
@@ -347,7 +352,7 @@ export function ProductCard({
 
   return (
     <>
-    <div className={`flex h-full flex-col rounded-2xl bg-linear-to-br from-emerald-100/75 via-emerald-100/5 to-yellow-100 p-[1.5px] shadow-xs ${className}`}>
+    <div className={`flex h-full flex-col rounded-2xl bg-linear-to-br from-emerald-100/75 via-emerald-100/5 to-yellow-100/60 p-[1.5px] shadow-xs ${className}`}>
     <div
       ref={cardRootRef}
       data-product-card-root
@@ -378,11 +383,11 @@ export function ProductCard({
       <div>
         {/* Product Image & Badges */}
         <div data-product-image-container className="relative w-full aspect-square rounded-2xl overflow-hidden sm:mb-space-md flex items-center justify-center border border-outline-variant/10">
-          {product.imageUrl && !imageError ? (
+          {displayImageUrl && !imageError ? (
             readOnly ? (
               <div className="absolute inset-0 flex items-center justify-center cursor-default sm:inset-3">
                 <SmartImage
-                  src={product.imageUrl}
+                  src={displayImageUrl}
                   alt={product.name}
                   className="h-full w-full object-contain object-center select-none"
                   loading="lazy"
@@ -397,7 +402,7 @@ export function ProductCard({
                 className="absolute inset-0 flex items-center justify-center sm:inset-3"
               >
                 <SmartImage
-                  src={product.imageUrl}
+                  src={displayImageUrl}
                   alt={product.name}
                   className="h-full w-full object-contain object-center transition-transform duration-300 drop-shadow-sm select-none sm:group-hover:scale-[1.02]"
                   loading="lazy"
@@ -511,7 +516,7 @@ export function ProductCard({
           {currentPackSizeLabel && (
             <span
               data-testid="product-pack-size"
-              className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-semibold text-black sm:text-xs"
+              className="min-w-0 truncate whitespace-nowrap text-right text-[11px] font-bold text-black sm:text-xs"
             >
               {currentPackSizeLabel}
             </span>
@@ -583,11 +588,17 @@ export function ProductCard({
               <span>{variantCountLabel}</span>
             </div>
           ) : (
-            <span
-              className="w-full items-center justify-center gap-1 py-0.5 text-[10px] underline decoration-yellow-300 underline-offset-2 font-bold text-primary transition-colors hover:bg-primary/10 sm:text-[11px] cursor-pointer"
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openVariantSelectionDialog();
+              }}
+              className="block w-full py-0.5 text-left text-[10px] underline decoration-yellow-300 underline-offset-2 font-bold text-primary transition-colors hover:bg-primary/10 sm:text-[11px] cursor-pointer"
             >
               {variantCountLabel} available
-            </span>
+            </button>
           ))}
         </div>
       </div>
@@ -885,6 +896,8 @@ export function ProductCard({
                     );
                     const optionQty = getItemQuantity(optionCartKey);
                     const unitLabel = `${opt.unitSize}${opt.unit}`;
+                    const optionImage = opt.imageUrl || product.imageUrl;
+                    const showVariantThumb = product.options.some((o) => Boolean(o.imageUrl)) && Boolean(optionImage);
                     const displayPrice =
                       isVipCustomer && opt.specialPrice ? opt.specialPrice : opt.offerPrice;
                     const savings = opt.mrp > opt.offerPrice ? opt.mrp - opt.offerPrice : 0;
@@ -894,26 +907,43 @@ export function ProductCard({
                       <div
                         key={`${optionCartKey}-${originalIndex}`}
                         data-testid={`variant-option-row-${originalIndex}`}
-                        className="flex items-center justify-between gap-2.5 rounded-2xl border border-outline-variant/25 bg-surface-container-low/50 px-3 py-2.5"
+                        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 transition-colors ${
+                          optIndex === originalIndex
+                            ? "border-primary/45 bg-primary/5"
+                            : "border-outline-variant/25 bg-surface-container-low/50"
+                        }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-bold text-on-surface">{unitLabel}</div>
-                          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                            <span className="font-price-card text-sm font-black text-on-surface">
-                              ₹{displayPrice}
-                            </span>
-                            {opt.mrp > opt.offerPrice && (
-                              <span className="font-price-mrp text-xs text-outline line-through">
-                                ₹{opt.mrp}
+                        <button
+                          type="button"
+                          onClick={() => setOptIndex(originalIndex)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          {showVariantThumb && (
+                            <img
+                              src={optionImage}
+                              alt=""
+                              className="h-10 w-10 shrink-0 rounded-xl border border-outline-variant/20 bg-white object-contain p-0.5"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-on-surface">{unitLabel}</div>
+                            <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                              <span className="font-price-card text-sm font-black text-on-surface">
+                                ₹{displayPrice}
                               </span>
-                            )}
-                            {savings > 0 && (
-                              <span className="text-[11px] font-bold text-primary">
-                                Save ₹{savings}
-                              </span>
-                            )}
+                              {opt.mrp > opt.offerPrice && (
+                                <span className="font-price-mrp text-xs text-outline line-through">
+                                  ₹{opt.mrp}
+                                </span>
+                              )}
+                              {savings > 0 && (
+                                <span className="text-[11px] font-bold text-primary">
+                                  Save ₹{savings}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        </button>
 
                         <div className="flex shrink-0 items-center gap-2">
                           <span
@@ -932,7 +962,10 @@ export function ProductCard({
                             <button
                               type="button"
                               disabled={pendingOptionIndex === originalIndex}
-                              onClick={(e) => void handleAddOptionToCart(e, originalIndex)}
+                              onClick={(e) => {
+                                setOptIndex(originalIndex);
+                                void handleAddOptionToCart(e, originalIndex);
+                              }}
                               aria-label={`Add ${unitLabel}`}
                               className="min-w-[88px] rounded-xl bg-primary-fixed px-4 py-2 text-xs font-bold text-on-primary-fixed shadow-sm transition-colors hover:bg-primary-fixed-dim active:scale-95 disabled:opacity-60 cursor-pointer"
                             >

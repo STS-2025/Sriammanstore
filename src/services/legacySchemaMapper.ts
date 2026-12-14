@@ -1,4 +1,11 @@
 import type { Product, ProductOption } from "../types";
+import {
+  combineSkuVariantProducts,
+  extractRawProductSku,
+  isSingleVariantProductDoc,
+  type CombineSkuVariantResult,
+  type SkuCombinableProductEntry,
+} from "../lib/skuVariantGrouping";
 
 /**
  * Optional metadata context when normalizing a product document retrieved from
@@ -568,6 +575,20 @@ export function normalizeLegacyProductOption(
 
   const stock = resolveOptionStock(rawVariant, rawProduct, index);
 
+  // Extract per-variant images and customer-facing specs only when `rawVariant` is a distinct
+  // nested variant record that explicitly carries them (keeping flat single-doc options identical).
+  let variantImages: string[] | undefined;
+  let variantImageUrl: string | undefined;
+  let variantDetails: Partial<ProductOption> = {};
+  if (rawVariant !== rawProduct) {
+    const collected = collectProductImages(rawVariant, []);
+    if (collected.imageUrl) {
+      variantImageUrl = collected.imageUrl;
+      variantImages = collected.images;
+    }
+    variantDetails = extractVariantCustomerDetails(rawVariant, correspondingRawVariant);
+  }
+
   const normalizedOption: ProductOption = {
     unit,
     unitSize,
@@ -575,6 +596,9 @@ export function normalizeLegacyProductOption(
     offerPrice,
     stock,
     ...(specialPrice !== null ? { specialPrice } : {}),
+    ...(variantImageUrl !== undefined ? { imageUrl: variantImageUrl } : {}),
+    ...(variantImages !== undefined && variantImages.length > 0 ? { images: variantImages } : {}),
+    ...variantDetails,
   };
 
   return normalizedOption;
@@ -764,6 +788,143 @@ function resolveFlashDealMetadata(rawDoc: Record<string, unknown>): {
   return {
     ...(isFlashDeal !== undefined ? { isFlashDeal } : {}),
     ...(flashDiscount !== undefined ? { flashDiscount } : {}),
+  };
+}
+
+function resolveNormalizedProductType(
+  record: Record<string, unknown>
+): "veg" | "non-veg" | undefined {
+  const rawProductType = pickFirstString(record, [
+    "productType",
+    "product_type",
+  ])
+    ?.trim()
+    .toLowerCase();
+  if (!rawProductType) return undefined;
+  if (/^(veg|vegetarian|vegetable|pure[_ -]?veg)$/i.test(rawProductType)) {
+    return "veg";
+  }
+  if (
+    /^(non[_ -]?veg|nonvegetarian|non[_ -]?vegetarian|meat|chicken|fish|egg)$/i.test(
+      rawProductType
+    )
+  ) {
+    return "non-veg";
+  }
+  return undefined;
+}
+
+function extractCustomerSpecsFromRecord(
+  record: Record<string, unknown>
+) {
+  const origin = pickFirstString(record, ["origin", "Origin", "sourceOrigin"]);
+  const extraction = pickFirstString(record, [
+    "extraction",
+    "extractionMethod",
+    "process",
+  ]);
+  const nutrition = normalizeNutrition(record);
+  const ingredients = pickFirstString(record, [
+    "ingredients",
+    "ingredientList",
+    "contents",
+  ]);
+  const benefits = pickFirstString(record, [
+    "benefits",
+    "keyBenefits",
+    "healthBenefits",
+  ]);
+  const usage = pickFirstString(record, [
+    "usage",
+    "howToUse",
+    "directions",
+    "recipe",
+  ]);
+  const shelfLife = pickFirstString(record, [
+    "shelfLife",
+    "shelf_life",
+    "bestBefore",
+  ]);
+  const fssaiNumber = pickFirstString(record, [
+    "fssaiNumber",
+    "fssai",
+    "fssaiLicense",
+    "fssaiLicNo",
+  ]);
+  const gstRate =
+    parseNonNegativeNumber(record["gstRate"]) ??
+    parseNonNegativeNumber(record["gst"]);
+  const hsnCode = pickFirstString(record, ["hsnCode", "hsn", "hsn_code"]);
+  const productType = resolveNormalizedProductType(record);
+
+  return {
+    ...(origin !== null ? { origin } : {}),
+    ...(extraction !== null ? { extraction } : {}),
+    ...(nutrition !== undefined ? { nutrition } : {}),
+    ...(ingredients !== null ? { ingredients } : {}),
+    ...(benefits !== null ? { benefits } : {}),
+    ...(usage !== null ? { usage } : {}),
+    ...(shelfLife !== null ? { shelfLife } : {}),
+    ...(fssaiNumber !== null ? { fssaiNumber } : {}),
+    ...(gstRate !== null ? { gstRate } : {}),
+    ...(hsnCode !== null ? { hsnCode } : {}),
+    ...(productType !== undefined ? { productType } : {}),
+  };
+}
+
+function extractVariantCustomerDetails(
+  rawVariant: Record<string, unknown>,
+  correspondingRawVariant?: Record<string, unknown> | null
+): Partial<ProductOption> {
+  const fallbackSpecs =
+    correspondingRawVariant && correspondingRawVariant !== rawVariant
+      ? extractCustomerSpecsFromRecord(correspondingRawVariant)
+      : {};
+  const primarySpecs = extractCustomerSpecsFromRecord(rawVariant);
+
+  // Only read explicit product title fields (not `name`, which on variants[] is typically the pack size label like "50g Pack")
+  const variantTitle =
+    pickFirstString(rawVariant, ["productName", "title", "variantTitle"]) ??
+    (correspondingRawVariant
+      ? pickFirstString(correspondingRawVariant, [
+          "productName",
+          "title",
+          "variantTitle",
+        ])
+      : null);
+  const tamilName =
+    pickFirstString(rawVariant, ["tamilName", "nameTamil"]) ??
+    (correspondingRawVariant
+      ? pickFirstString(correspondingRawVariant, ["tamilName", "nameTamil"])
+      : null);
+  const brand =
+    pickFirstString(rawVariant, ["brand", "brandName"]) ??
+    (correspondingRawVariant
+      ? pickFirstString(correspondingRawVariant, ["brand", "brandName"])
+      : null);
+  const subCategory =
+    pickFirstString(rawVariant, ["subCategory", "subcategory"]) ??
+    (correspondingRawVariant
+      ? pickFirstString(correspondingRawVariant, ["subCategory", "subcategory"])
+      : null);
+  const description =
+    pickFirstString(rawVariant, ["description", "desc", "details"]) ??
+    (correspondingRawVariant
+      ? pickFirstString(correspondingRawVariant, [
+          "description",
+          "desc",
+          "details",
+        ])
+      : null);
+
+  return {
+    ...(variantTitle !== null ? { name: variantTitle } : {}),
+    ...(tamilName !== null ? { tamilName } : {}),
+    ...(brand !== null ? { brand } : {}),
+    ...(subCategory !== null ? { subCategory } : {}),
+    ...(description !== null ? { description } : {}),
+    ...fallbackSpecs,
+    ...primarySpecs,
   };
 }
 
@@ -963,28 +1124,7 @@ export function normalizeLegacyProduct(
   const tags = normalizeTags(rawDoc);
   const isActive = resolveIsActive(rawDoc);
   const { isFlashDeal, flashDiscount } = resolveFlashDealMetadata(rawDoc);
-  const origin = pickFirstString(rawDoc, ["origin", "Origin", "sourceOrigin"]);
-  const extraction = pickFirstString(rawDoc, [
-    "extraction",
-    "extractionMethod",
-    "process",
-  ]);
-  const nutrition = normalizeNutrition(rawDoc);
-  const ingredients = pickFirstString(rawDoc, [
-    "ingredients",
-    "ingredientList",
-    "contents",
-  ]);
-  const fssaiNumber = pickFirstString(rawDoc, [
-    "fssaiNumber",
-    "fssai",
-    "fssaiLicense",
-    "fssaiLicNo",
-  ]);
-  const gstRate =
-    parseNonNegativeNumber(rawDoc["gstRate"]) ??
-    parseNonNegativeNumber(rawDoc["gst"]);
-  const hsnCode = pickFirstString(rawDoc, ["hsnCode", "hsn", "hsn_code"]);
+  const customerSpecs = extractCustomerSpecsFromRecord(rawDoc);
   const isNew =
     typeof rawDoc["isNew"] === "boolean" ? rawDoc["isNew"] : undefined;
   const isBestSeller =
@@ -997,14 +1137,6 @@ export function normalizeLegacyProduct(
     typeof rawDoc["isFeatured"] === "boolean" ? rawDoc["isFeatured"] : undefined;
   const isOffer =
     typeof rawDoc["isOffer"] === "boolean" ? rawDoc["isOffer"] : undefined;
-
-  const rawProductType = pickFirstString(rawDoc, ["productType", "product_type"])?.trim().toLowerCase();
-  const productType: "veg" | "non-veg" | undefined =
-    rawProductType && /^(veg|vegetarian|vegetable|pure[_ -]?veg)$/i.test(rawProductType)
-      ? "veg"
-      : rawProductType && /^(non[_ -]?veg|nonvegetarian|non[_ -]?vegetarian|meat|chicken|fish|egg)$/i.test(rawProductType)
-        ? "non-veg"
-        : undefined;
 
   const product: Product = {
     id,
@@ -1025,36 +1157,29 @@ export function normalizeLegacyProduct(
     isActive,
     ...(isFlashDeal !== undefined ? { isFlashDeal } : {}),
     ...(flashDiscount !== undefined ? { flashDiscount } : {}),
-    ...(origin !== null ? { origin } : {}),
-    ...(extraction !== null ? { extraction } : {}),
-    ...(nutrition !== undefined ? { nutrition } : {}),
-    ...(ingredients !== null ? { ingredients } : {}),
-    ...(fssaiNumber !== null ? { fssaiNumber } : {}),
-    ...(gstRate !== null ? { gstRate } : {}),
-    ...(hsnCode !== null ? { hsnCode } : {}),
+    ...customerSpecs,
     ...(isNew !== undefined ? { isNew } : {}),
     ...(isBestSeller !== undefined ? { isBestSeller } : {}),
     ...(isFeatured !== undefined ? { isFeatured } : {}),
     ...(isOffer !== undefined ? { isOffer } : {}),
-    ...(productType !== undefined ? { productType } : {}),
   };
 
   return product;
 }
 
 /**
- * Normalizes a list of raw product documents (or a legacy category container
- * containing an `items` array/map), filtering out invalid or un-renderable entries.
+ * Normalizes a list of raw product documents (including embedded category containers)
+ * and combines matching single-SKU pack documents while returning SKU group metadata.
  */
-export function normalizeLegacyProductList(
+export function normalizeLegacyProductListWithMetadata(
   rawDocs: unknown,
   context?: LegacyProductContext
-): Product[] {
+): CombineSkuVariantResult {
   if (!Array.isArray(rawDocs)) {
-    return [];
+    return { products: [], combinedGroups: [] };
   }
 
-  const results: Product[] = [];
+  const entries: SkuCombinableProductEntry[] = [];
   for (const item of rawDocs) {
     // Support category container documents that embed an `items` array or map
     if (
@@ -1066,16 +1191,39 @@ export function normalizeLegacyProductList(
         item,
         context?.parentCategory
       );
-      results.push(...nestedProducts);
+      for (const nestedProduct of nestedProducts) {
+        entries.push({
+          product: nestedProduct,
+          rawSku: null,
+          canCombineBySku: false,
+        });
+      }
       continue;
     }
 
     const normalized = normalizeLegacyProduct(item, context);
     if (normalized !== null) {
-      results.push(normalized);
+      const rawSku = extractRawProductSku(item);
+      entries.push({
+        product: normalized,
+        rawSku,
+        canCombineBySku: isSingleVariantProductDoc(item) && normalized.options.length === 1,
+      });
     }
   }
-  return results;
+
+  return combineSkuVariantProducts(entries);
+}
+
+/**
+ * Normalizes a list of raw product documents (or a legacy category container
+ * containing an `items` array/map), filtering out invalid or un-renderable entries.
+ */
+export function normalizeLegacyProductList(
+  rawDocs: unknown,
+  context?: LegacyProductContext
+): Product[] {
+  return normalizeLegacyProductListWithMetadata(rawDocs, context).products;
 }
 
 /**

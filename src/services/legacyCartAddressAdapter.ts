@@ -95,6 +95,35 @@ function resolveAddressDeliveryEstimates(
   };
 }
 
+/** Extracts optional delivery and label metadata fields without polluting empty docs. */
+export function extractOptionalAddressExtras(
+  docData: Record<string, unknown>,
+): Partial<
+  Pick<
+    Address,
+    "customLabel" | "buildingFloor" | "state" | "alternatePhone" | "deliveryInstructions"
+  >
+> {
+  const readStr = (val: unknown) => (typeof val === "string" ? val.trim() : "");
+  const customLabel = readStr(docData["customLabel"]);
+  const buildingFloor = readStr(
+    docData["buildingFloor"] ?? docData["apartment"] ?? docData["floor"],
+  );
+  const state = readStr(docData["state"]);
+  const alternatePhone = readStr(docData["alternatePhone"] ?? docData["secondaryPhone"]);
+  const deliveryInstructions = readStr(
+    docData["deliveryInstructions"] ?? docData["instructions"],
+  );
+
+  return {
+    ...(customLabel ? { customLabel } : {}),
+    ...(buildingFloor ? { buildingFloor } : {}),
+    ...(state ? { state } : {}),
+    ...(alternatePhone ? { alternatePhone } : {}),
+    ...(deliveryInstructions ? { deliveryInstructions } : {}),
+  };
+}
+
 /**
  * Normalizes address tags to valid Address union values: "Home" | "Work" | "Other".
  */
@@ -608,6 +637,7 @@ export class LegacyCartAddressAdapter {
         lng,
         isDefault,
         tag: parseAddressTag(docData["tag"]),
+        ...extractOptionalAddressExtras(docData),
         ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
         ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
       };
@@ -654,6 +684,7 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault,
       tag: parseAddressTag(docData["tag"]),
+      ...extractOptionalAddressExtras(docData),
       ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
       ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
     };
@@ -711,6 +742,7 @@ export class LegacyCartAddressAdapter {
     const landmark = String(addressData["landmark"] || "");
     const pincode = String(addressData["pincode"] || "");
     const tag = parseAddressTag(addressData["tag"]);
+    const extras = extractOptionalAddressExtras(addressData);
     const deliveryEstimates = resolveAddressDeliveryEstimates(addressData, lat, lng);
 
     const subcollectionPath = this.getCustomerSubcollectionPath(validUserId, "addresses");
@@ -735,6 +767,7 @@ export class LegacyCartAddressAdapter {
       lng,
       longitude: lng,
       tag,
+      ...extras,
       ...(deliveryEstimates.estimatedDistanceKm !== undefined
         ? { estimatedDistanceKm: deliveryEstimates.estimatedDistanceKm }
         : {}),
@@ -772,6 +805,7 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault: shouldBeDefault,
       tag,
+      ...extras,
       ...(deliveryEstimates.estimatedDistanceKm !== undefined
         ? { estimatedDistanceKm: deliveryEstimates.estimatedDistanceKm }
         : {}),
@@ -860,6 +894,21 @@ export class LegacyCartAddressAdapter {
     }
     if (patch["pincode"] !== undefined) cleanPatch["pincode"] = String(patch["pincode"]);
     if (patch["tag"] !== undefined) cleanPatch["tag"] = patch["tag"];
+    if (patch["customLabel"] !== undefined) {
+      cleanPatch["customLabel"] = String(patch["customLabel"] ?? "").trim();
+    }
+    if (patch["buildingFloor"] !== undefined) {
+      cleanPatch["buildingFloor"] = String(patch["buildingFloor"] ?? "").trim();
+    }
+    if (patch["state"] !== undefined) {
+      cleanPatch["state"] = String(patch["state"] ?? "").trim();
+    }
+    if (patch["alternatePhone"] !== undefined) {
+      cleanPatch["alternatePhone"] = String(patch["alternatePhone"] ?? "").trim();
+    }
+    if (patch["deliveryInstructions"] !== undefined) {
+      cleanPatch["deliveryInstructions"] = String(patch["deliveryInstructions"] ?? "").trim();
+    }
 
     if (patch["lat"] !== undefined || patch["latitude"] !== undefined) {
       const latVal = parseSafeCoordinate(patch["lat"] ?? patch["latitude"]);
@@ -956,6 +1005,11 @@ export class LegacyCartAddressAdapter {
       lng,
       isDefault: currentPrimary === cleanAddressId,
       tag: parseAddressTag(updated["tag"] ?? existing["tag"]),
+      ...extractOptionalAddressExtras({
+        ...existing,
+        ...updated,
+        ...cleanPatch,
+      }),
       ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
       ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
     };

@@ -1,6 +1,15 @@
 import { apiClient } from "./apiClient";
 import type { Product, Category, Banner } from "../types";
-import { normalizeLegacyProduct, normalizeLegacyProductList } from "./legacySchemaMapper";
+import {
+  normalizeLegacyProduct,
+  normalizeLegacyProductList,
+  normalizeLegacyProductListWithMetadata,
+} from "./legacySchemaMapper";
+import {
+  combineSkuVariantProducts,
+  extractRawProductSku,
+  parseSkuVariantGroup,
+} from "../lib/skuVariantGrouping";
 import {
   APPROVED_PRODUCTION_PRODUCT_IDS,
   EXPECTED_PRODUCTION_PROJECT_ID,
@@ -9,6 +18,9 @@ import {
   fetchFullProductionCatalogue,
   fetchProductionProductById,
   fetchProductionProductBarcodeById,
+  getProductionCanonicalProductId,
+  getProductionRawSku,
+  getProductionSkuMemberIds,
   type ApprovedProductionProductId,
   type ProductionCatalogueResult,
 } from "./productionPreviewService";
@@ -114,6 +126,9 @@ export class CatalogDataSource {
   private inFlightProductRefreshes = new Map<string, Promise<Product | null>>();
   private mutationSeq = 0;
   private catalogListeners = new Set<CatalogUpdateListener>();
+  private skuSiblingsByMemberId = new Map<string, string[]>();
+  private canonicalIdByMemberId = new Map<string, string>();
+  private rawSkuByMemberId = new Map<string, string>();
 
   constructor(initialMode?: CatalogDataSourceMode) {
     this.mode = initialMode ?? resolveDefaultCatalogMode();
@@ -150,6 +165,9 @@ export class CatalogDataSource {
     this.cachedProductionCataloguePromise = null;
     this.cachedProductsById.clear();
     this.inFlightProductRefreshes.clear();
+    this.skuSiblingsByMemberId.clear();
+    this.canonicalIdByMemberId.clear();
+    this.rawSkuByMemberId.clear();
   }
 
   public clearCategoryCache(): void {
@@ -309,7 +327,9 @@ export class CatalogDataSource {
   }
 
   public getCachedProductByIdSnapshot(id: string): Product | null {
-    const cachedEntry = this.cachedProductsById.get(id);
+    const targetId =
+      this.canonicalIdByMemberId.get(id) ?? getProductionCanonicalProductId(id) ?? id;
+    const cachedEntry = this.cachedProductsById.get(targetId);
     if (
       cachedEntry &&
       isFreshCacheTimestamp(cachedEntry.fetchedAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
@@ -320,12 +340,31 @@ export class CatalogDataSource {
       this.cachedProducts &&
       isFreshCacheTimestamp(this.cachedProductsAt, STALE_SNAPSHOT_FALLBACK_MAX_MS)
     ) {
-      const fromCatalog = this.cachedProducts.find((item) => item.id === id);
+      const fromCatalog = this.cachedProducts.find((item) => item.id === targetId);
       if (fromCatalog) {
         return fromCatalog;
       }
     }
     return null;
+  }
+
+  private registerCombinedSkuGroups(products: Product[]): void {
+    for (const product of products) {
+      const memberIds = Array.from(
+        new Set([
+          product.id,
+          ...product.options
+            .map((opt) => opt.sourceProductId)
+            .filter((sid): sid is string => Boolean(sid)),
+        ]),
+      );
+      if (memberIds.length > 1) {
+        for (const memberId of memberIds) {
+          this.skuSiblingsByMemberId.set(memberId, memberIds);
+          this.canonicalIdByMemberId.set(memberId, product.id);
+        }
+      }
+    }
   }
 
   public getStatus(): CatalogDataSourceStatus {
@@ -395,8 +434,25 @@ export class CatalogDataSource {
     } else {
       // Test-only local catalogue. Normal runtime defaults to production-readonly above.
       const rawItems = await apiClient.get<unknown[]>("/products");
+      this.skuSiblingsByMemberId.clear();
+      this.canonicalIdByMemberId.clear();
+      this.rawSkuByMemberId.clear();
+      if (Array.isArray(rawItems)) {
+        for (const rawItem of rawItems) {
+          if (rawItem && typeof rawItem === "object" && !Array.isArray(rawItem)) {
+            const record = rawItem as Record<string, unknown>;
+            const rawId = typeof record["id"] === "string" ? record["id"].trim() : "";
+            const rawSku = extractRawProductSku(record);
+            if (rawId && rawSku) {
+              this.rawSkuByMemberId.set(rawId, rawSku);
+            }
+          }
+        }
+      }
+      const normalizedWithGroups = normalizeLegacyProductListWithMetadata(rawItems);
+      this.registerCombinedSkuGroups(normalizedWithGroups.products);
       items = this.mergeNewerProductOverrides(
-        normalizeLegacyProductList(rawItems),
+        normalizedWithGroups.products,
         fetchStartSeq,
       );
       const now = Date.now();
@@ -449,11 +505,44 @@ export class CatalogDataSource {
     id: string,
     forceRefresh: boolean,
   ): Promise<Product | null> {
+    const canonicalId =
+      this.canonicalIdByMemberId.get(id) ?? getProductionCanonicalProductId(id) ?? id;
+    const knownSiblingIds =
+      this.skuSiblingsByMemberId.get(id) ??
+      this.skuSiblingsByMemberId.get(canonicalId) ??
+      getProductionSkuMemberIds(id) ??
+      getProductionSkuMemberIds(canonicalId);
 
     if (this.mode === "production-readonly") {
+      if (knownSiblingIds && knownSiblingIds.length > 1) {
+        const fetchedMembers = await Promise.all(
+          knownSiblingIds.map((memberId) =>
+            fetchProductionProductById(memberId, { optIn: true }).catch(() => null),
+          ),
+        );
+        const validMembers = fetchedMembers.filter((item): item is Product => item !== null);
+        if (validMembers.length > 0) {
+          const combined = combineSkuVariantProducts(
+            validMembers.map((member) => ({
+              product: member,
+              rawSku: this.rawSkuByMemberId.get(member.id) ?? getProductionRawSku(member.id),
+              canCombineBySku: member.options.length === 1,
+            })),
+          );
+          const targetProduct =
+            combined.products.find((p) => p.id === canonicalId) ?? combined.products[0] ?? null;
+          if (targetProduct) {
+            this.registerCombinedSkuGroups([targetProduct]);
+            this.upsertProductIntoCache(targetProduct);
+            return targetProduct;
+          }
+        }
+      }
+
       if (!forceRefresh && this.cachedProductionCataloguePromise) {
         const result = await this.loadProductionCatalogue();
-        const fromCatalog = result.products.find((item) => item.id === id);
+        const resolvedId = getProductionCanonicalProductId(id) ?? id;
+        const fromCatalog = result.products.find((item) => item.id === resolvedId);
         if (fromCatalog) {
           return fromCatalog;
         }
@@ -461,6 +550,21 @@ export class CatalogDataSource {
       try {
         const product = await fetchProductionProductById(id, { optIn: true });
         if (product) {
+          // On cold deep links to a single SKU document when full catalogue isn't loaded yet,
+          // check the full catalogue so sibling SKU pack variants combine cleanly.
+          const rawSku = getProductionRawSku(id);
+          if (
+            product.options.length === 1 &&
+            parseSkuVariantGroup(rawSku) !== null &&
+            !this.cachedProductionCatalogueResult
+          ) {
+            const fullCatalog = await this.loadProductionCatalogue(forceRefresh).catch(() => null);
+            const resolvedId = getProductionCanonicalProductId(id) ?? id;
+            const combinedMatch = fullCatalog?.products.find((item) => item.id === resolvedId);
+            if (combinedMatch) {
+              return combinedMatch;
+            }
+          }
           this.upsertProductIntoCache(product);
         } else {
           this.removeProductFromCache(id);
@@ -499,6 +603,25 @@ export class CatalogDataSource {
     }
 
     // Local mode: fetch from apiClient (Firestore Emulator / JSON Server)
+    if (knownSiblingIds && knownSiblingIds.length > 1) {
+      const rawMembers = await Promise.all(
+        knownSiblingIds.map((memberId) =>
+          apiClient.get<unknown>(`/products/${encodeURIComponent(memberId)}`).catch(() => null),
+        ),
+      );
+      const validRaw = rawMembers.filter(Boolean);
+      if (validRaw.length > 0) {
+        const combined = normalizeLegacyProductListWithMetadata(validRaw);
+        const targetProduct =
+          combined.products.find((p) => p.id === canonicalId) ?? combined.products[0] ?? null;
+        if (targetProduct) {
+          this.registerCombinedSkuGroups([targetProduct]);
+          this.upsertProductIntoCache(targetProduct);
+          return targetProduct;
+        }
+      }
+    }
+
     try {
       const rawProduct = await apiClient.get<unknown>(`/products/${id}`);
       const normalized = normalizeLegacyProduct(rawProduct, { docId: id });
@@ -519,21 +642,31 @@ export class CatalogDataSource {
 
   /** Resolves a barcode for an order snapshot without exposing it on the storefront Product model. */
   public async getProductBarcodeById(id: string, optionIndex = 0): Promise<string | null> {
+    const cachedProduct = this.getCachedProductByIdSnapshot(id);
+    const sourceDocId = cachedProduct?.options[optionIndex]?.sourceProductId;
+    const resolvedDocId = sourceDocId || id;
+    const resolvedOptionIndex = sourceDocId && sourceDocId !== id ? 0 : optionIndex;
+
     if (this.mode === "production-readonly") {
-      return fetchProductionProductBarcodeById(id, optionIndex, { optIn: true });
+      return fetchProductionProductBarcodeById(resolvedDocId, resolvedOptionIndex, { optIn: true });
     }
 
     if (this.mode === "production-preview") {
-      if (!APPROVED_PRODUCTION_PRODUCT_IDS.includes(id as ApprovedProductionProductId)) {
+      if (!APPROVED_PRODUCTION_PRODUCT_IDS.includes(resolvedDocId as ApprovedProductionProductId)) {
         return null;
       }
-      return fetchProductionProductBarcodeById(id, optionIndex, { optIn: true });
+      return fetchProductionProductBarcodeById(resolvedDocId, resolvedOptionIndex, { optIn: true });
     }
 
     try {
-      const rawProduct = await apiClient.get<unknown>(`/products/${encodeURIComponent(id)}`);
+      const rawProduct = await apiClient.get<unknown>(
+        `/products/${encodeURIComponent(resolvedDocId)}`,
+      );
       if (!rawProduct || typeof rawProduct !== "object" || Array.isArray(rawProduct)) return null;
-      return getProductBarcodeFromRawRecord(rawProduct as Record<string, unknown>, optionIndex);
+      return getProductBarcodeFromRawRecord(
+        rawProduct as Record<string, unknown>,
+        resolvedOptionIndex,
+      );
     } catch (error: any) {
       if (error?.status === 404 || error?.message?.includes("404")) return null;
       throw error;
@@ -571,6 +704,7 @@ export class CatalogDataSource {
           this.cachedProductionCatalogueResult = finalResult;
           this.cachedProducts = mergedProducts;
           this.cachedProductsAt = now;
+          this.registerCombinedSkuGroups(mergedProducts);
           for (const prod of mergedProducts) {
             const existingEntry = this.cachedProductsById.get(prod.id);
             if (!existingEntry || existingEntry.seq <= fetchStartSeq) {
