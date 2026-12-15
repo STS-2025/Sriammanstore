@@ -40,6 +40,7 @@ describe("Unique per-page loading animations across routes", () => {
       { path: "/cart", expectedKey: "cart", expectedClass: ".route-anim-cart" },
       { path: "/checkout", expectedKey: "checkout", expectedClass: ".route-anim-checkout" },
       { path: "/orders", expectedKey: "orders", expectedClass: ".route-anim-orders" },
+      { path: "/order-details", expectedKey: "order-details", expectedClass: ".route-anim-order-details" },
       { path: "/wishlist", expectedKey: "wishlist", expectedClass: ".route-anim-wishlist" },
       { path: "/rewards", expectedKey: "rewards", expectedClass: ".route-anim-rewards" },
       { path: "/addresses", expectedKey: "addresses", expectedClass: ".route-anim-addresses" },
@@ -110,5 +111,63 @@ describe("Unique per-page loading animations across routes", () => {
     expect(container.querySelector('[data-route-theme="orders"]')).toBeTruthy();
     expect(container.querySelector(".route-anim-orders")).toBeTruthy();
     expect(screen.getByText("Tracking your orders…")).toBeInTheDocument();
+
+    // Navigating from "/cart" to "/product" while resolvedLocation still points at "/cart" shows Product loading screen
+    mockRouterState = {
+      isLoading: false,
+      status: "idle",
+      location: { pathname: "/cart" },
+      resolvedLocation: { pathname: "/cart" },
+    };
+    rerender(<RouteNavigationProgress />);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+
+    mockRouterState = {
+      isLoading: true,
+      status: "pending",
+      location: { pathname: "/product" },
+      resolvedLocation: { pathname: "/cart" },
+    };
+    rerender(<RouteNavigationProgress />);
+
+    overlay = screen.getByTestId("route-navigation-progress");
+    expect(overlay).toHaveAttribute("data-route-path", "/product");
+    expect(container.querySelector('[data-route-theme="product"]')).toBeTruthy();
+    expect(container.querySelector(".route-anim-product")).toBeTruthy();
+    expect(screen.getByText("Opening product details…")).toBeInTheDocument();
+  });
+
+  it("shows dedicated order-details animation when switching from /orders list to a specific /orders?id=... page", () => {
+    mockRouterState = {
+      isLoading: false,
+      status: "idle",
+      location: { pathname: "/orders" },
+      resolvedLocation: { pathname: "/orders" },
+    };
+    const { container, rerender } = render(<RouteNavigationProgress />);
+
+    expect(screen.queryByTestId("route-navigation-progress")).toBeNull();
+
+    // Opening a specific order via /orders?id=ORD-9365 triggers order-details animation
+    mockRouterState = {
+      isLoading: false,
+      status: "idle",
+      location: { pathname: "/orders", searchStr: "?id=ORD-9365", search: { id: "ORD-9365" } } as any,
+      resolvedLocation: { pathname: "/orders" },
+    };
+    rerender(<RouteNavigationProgress />);
+
+    const overlay = screen.getByTestId("route-navigation-progress");
+    expect(overlay).toHaveAttribute("data-route-path", "/orders?id=ORD-9365");
+    expect(container.querySelector('[data-route-theme="order-details"]')).toBeTruthy();
+    expect(container.querySelector(".route-anim-order-details")).toBeTruthy();
+    expect(screen.getByText("Loading order #ORD-9365…")).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByTestId("route-navigation-progress")).toBeNull();
   });
 });

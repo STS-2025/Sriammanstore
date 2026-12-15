@@ -256,4 +256,57 @@ describe("Wishlist Image Lottie Animation Overlay", () => {
       expect(mockLoadAnimation).toHaveBeenCalled();
     });
   });
+
+  it("renders a share button directly beneath the wishlist icon on ProductDetailsPage and opens the share dialog", async () => {
+    vi.spyOn(productService, "getCachedProductByIdSnapshot").mockReturnValue(sampleProduct);
+    vi.spyOn(productService, "getCachedProductsSnapshot").mockReturnValue([sampleProduct]);
+    vi.spyOn(productService, "getProductById").mockResolvedValue(sampleProduct);
+    vi.spyOn(productService, "getProducts").mockResolvedValue([sampleProduct]);
+    vi.spyOn(wishlistService, "getWishlistProducts").mockResolvedValue([]);
+    vi.spyOn(wishlistService, "getWishlists").mockResolvedValue([]);
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WishlistProvider>
+          <ProductDetailsPage />
+        </WishlistProvider>
+      </QueryClientProvider>,
+    );
+
+    const actionsContainer = await screen.findByTestId("product-hero-actions");
+    const wishlistBtn = await screen.findByRole("button", { name: "Add to wishlist" });
+    const shareBtn = screen.getByTestId("product-hero-share-btn");
+
+    expect(actionsContainer).toContainElement(wishlistBtn);
+    expect(actionsContainer).toContainElement(shareBtn);
+    expect(shareBtn.querySelector("svg")).not.toBeNull();
+    expect(
+      wishlistBtn.compareDocumentPosition(shareBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(shareBtn);
+
+    const shareDialog = await screen.findByRole("dialog", { name: "Share product" });
+    expect(shareDialog).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "WhatsApp" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+    });
+    const rawCopied = writeTextMock.mock.calls[0]?.[0];
+    expect(typeof rawCopied).toBe("string");
+    const copiedUrl = new URL(rawCopied as string);
+    expect(copiedUrl.pathname).toBe("/product");
+    expect(copiedUrl.searchParams.get("id")).toBe(sampleProduct.id);
+    expect(copiedUrl.searchParams.get("ref")).toBe("ARUN100");
+  });
 });

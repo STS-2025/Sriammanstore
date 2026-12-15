@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import { toast } from "sonner";
+import {
+  getSettledCurrentPosition,
+  LOW_ACCURACY_WARNING_THRESHOLD_METERS,
+} from "../../lib/geolocationUtils";
 import { STORE_COORDINATES } from "../../lib/haversine";
 import { reverseGeocodeCoordinates, type ResolvedPostalAddress } from "../../services/reverseGeocodingService";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
+import { AddressAutocompleteInput } from "./AddressAutocompleteInput";
 import {
   LocationPermissionDialog,
   isGeolocationPermissionDenied,
@@ -24,6 +29,7 @@ export interface LocationCoordinates {
 
 interface LocationPinPickerProps {
   position: LocationCoordinates | null;
+  defaultCenter?: LocationCoordinates | undefined;
   onChange: (position: LocationCoordinates) => void;
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
   onResolvingChange?: (resolving: boolean) => void;
@@ -35,6 +41,7 @@ const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export function LocationPinPicker({
   position,
+  defaultCenter,
   onChange,
   onAddressResolved,
   onResolvingChange,
@@ -59,6 +66,7 @@ export function LocationPinPicker({
   const [isResolvingPreview, setIsResolvingPreview] = useState(false);
   const [nearbyPlaces, setNearbyPlaces] = useState<GoogleNearbyPlace[]>([]);
   const [nearbyPlacesState, setNearbyPlacesState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
+  const [mapSearchQuery, setMapSearchQuery] = useState("");
   const nearbyPlacesRequestIdRef = useRef(0);
   const positionLat = position?.lat;
   const positionLng = position?.lng;
@@ -112,12 +120,16 @@ export function LocationPinPicker({
     let googleMapFailed = false;
 
     const initializeMap = async () => {
-      const initialPosition = positionRef.current ?? {
-        lat: STORE_COORDINATES.lat,
-        lng: STORE_COORDINATES.lng,
-      };
+      const initialPosition =
+        positionRef.current ??
+        (defaultCenter && (defaultCenter.lat !== 0 || defaultCenter.lng !== 0)
+          ? defaultCenter
+          : {
+              lat: STORE_COORDINATES.lat,
+              lng: STORE_COORDINATES.lng,
+            });
 
-      if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) {
+      if (import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim()) {
         try {
           const google = await loadGoogleMapsApi();
           if (cancelled || !mapElementRef.current) return;
@@ -187,7 +199,7 @@ export function LocationPinPicker({
       createdMap = map;
       mapRef.current = map;
 
-      const tileUrl = import.meta.env.VITE_OSM_TILE_URL || DEFAULT_TILE_URL;
+      const tileUrl = import.meta.env["VITE_OSM_TILE_URL"] || DEFAULT_TILE_URL;
       L.tileLayer(tileUrl, {
         maxZoom: 19,
         attribution:
@@ -318,8 +330,8 @@ export function LocationPinPicker({
     }
 
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
+    void getSettledCurrentPosition()
+      .then(({ coords }) => {
         setShowPermissionModal(false);
         const coordinates = { lat: coords.latitude, lng: coords.longitude };
         googleMapRef.current?.setCenter(coordinates);
@@ -328,40 +340,91 @@ export function LocationPinPicker({
         placePinRef.current?.(coordinates);
         onChangeRef.current(coordinates);
         findNearbyPlaces(coordinates, mapProvider ?? "osm");
-        setLocationAccuracyMeters(coords.accuracy);
-        setIsLocating(false);
-      },
-      (error) => {
-        setIsLocating(false);
-        if (isGeolocationPermissionDenied(error)) {
+        setLocationAccuracyMeters(
+          Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+        );
+      })
+      .catch((error: unknown) => {
+        if (isGeolocationPermissionDenied(error as GeolocationPositionError)) {
           setShowPermissionModal(true);
           return;
         }
         toast.error("Could not get your location. Move the map pin to set it manually.");
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
-    );
+      })
+      .finally(() => {
+        setIsLocating(false);
+      });
+  };
+
+  const handleSearchPlaceSelect = (
+    resolved: ResolvedPostalAddress & { lat?: number; lng?: number },
+  ) => {
+    const label = [resolved.street || resolved.area, resolved.city]
+      .filter(Boolean)
+      .join(", ");
+    if (label) setMapSearchQuery(label);
+
+    if (typeof resolved.lat === "number" && typeof resolved.lng === "number") {
+      const coordinates = { lat: resolved.lat, lng: resolved.lng };
+      googleMapRef.current?.setCenter(coordinates);
+      googleMapRef.current?.setZoom(18);
+      mapRef.current?.setView([coordinates.lat, coordinates.lng], 18);
+      placePinRef.current?.(coordinates);
+      setLocationAccuracyMeters(null);
+      onChangeRef.current(coordinates);
+      findNearbyPlaces(coordinates, mapProvider ?? "osm");
+    }
   };
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <p className="text-xs font-bold text-on-surface">Pin your delivery location</p>
-          <p className="text-[10px] text-on-surface-variant">
-            Tap the map or drag the pin. Google Maps shows nearby places and street names.
+          {/* <p className="text-xs font-bold text-on-surface">Pin your delivery location</p> */}
+          <p className="text-[12px] text-on-surface">
+            Search your street/landmark, or tap and drag the pin.
           </p>
         </div>
         <button
           type="button"
+          aria-busy={isLocating}
           onClick={useCurrentLocation}
           disabled={isLocating}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 py-2 text-[10px] font-bold text-white disabled:opacity-60"
+          className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-2 text-[10px] font-bold transition-colors disabled:cursor-wait ${
+            isLocating
+              ? "gps-track-button-active border border-primary/40 text-primary"
+              : "bg-primary text-white"
+          }`}
         >
-          <span className="material-symbols-outlined text-[15px]">my_location</span>
+          {isLocating ? (
+            <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center" aria-hidden="true">
+              <span className="gps-radar-ring absolute inset-0 rounded-full border border-emerald-600/60 bg-emerald-400/20" />
+              <span className="material-symbols-outlined relative z-10 text-[14px] animate-pulse">
+                my_location
+              </span>
+            </span>
+          ) : (
+            <span className="material-symbols-outlined text-[15px]">my_location</span>
+          )}
           {isLocating ? "Locating…" : "Use current location"}
         </button>
       </div>
+      <AddressAutocompleteInput
+        id="map-pin-search-input"
+        mode="street"
+        ariaLabel="Search street, area, or nearby landmark on map"
+        value={mapSearchQuery}
+        onChange={setMapSearchQuery}
+        onSelectResolved={handleSearchPlaceSelect}
+        biasCoordinates={
+          position ??
+          (defaultCenter && (defaultCenter.lat !== 0 || defaultCenter.lng !== 0)
+            ? defaultCenter
+            : STORE_COORDINATES)
+        }
+        placeholder="Search street, area, or nearby landmark..."
+        className="w-full rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2 text-xs text-on-surface"
+      />
       <div
         ref={mapElementRef}
         role="application"
@@ -387,28 +450,29 @@ export function LocationPinPicker({
         </p>
       )}
       {locationAccuracyMeters !== null && (
-        <p className={`text-[10px] ${locationAccuracyMeters > 1000 ? "font-semibold text-error" : "text-on-surface-variant"}`}>
+        <p className={`text-[10px] ${locationAccuracyMeters > LOW_ACCURACY_WARNING_THRESHOLD_METERS ? "font-semibold text-amber-700" : "text-on-surface-variant"}`}>
           Device reported accuracy: +/-{Math.round(locationAccuracyMeters)} m.
-          {locationAccuracyMeters > 1000 && " This fix may be approximate; move the pin to your actual address."}
+          {locationAccuracyMeters > LOW_ACCURACY_WARNING_THRESHOLD_METERS &&
+            " This fix may be approximate; drag the pin or search your street above."}
         </p>
       )}
       {position && (
-        <div className="rounded-lg border border-outline-variant/30 bg-surface-container-low p-2.5 text-[10px]">
-          <p className="mb-1 font-bold text-on-surface">Pinned address</p>
+        <div className="rounded-lg border border-outline-variant/30 bg-surface-container-low p-2.5">
+          <p className="mb-1 font-bold text-[14px]">Pinned address</p>
           {isResolvingPreview && !addressPreview ? (
-            <p className="text-on-surface-variant">Finding street and area...</p>
+            <p className="text-on-surface">Finding street and area...</p>
           ) : addressPreview ? (
-            <div className="space-y-0.5 text-on-surface-variant">
+            <div className="space-y-0.5 text-[12px] text-on-surface-variant">
               {addressPreview.formattedAddress && <p className="font-medium text-on-surface">{addressPreview.formattedAddress}</p>}
-              {(addressPreview.road || addressPreview.street) && <p><span className="font-semibold">Street:</span> {addressPreview.road || addressPreview.street}</p>}
+              {/* {(addressPreview.road || addressPreview.street) && <p><span className="font-semibold">Street:</span> {addressPreview.road || addressPreview.street}</p>}
               {addressPreview.area && <p><span className="font-semibold">Area:</span> {addressPreview.area}</p>}
               {addressPreview.city && <p><span className="font-semibold">City:</span> {addressPreview.city}</p>}
-              {addressPreview.pincode && <p><span className="font-semibold">PIN:</span> {addressPreview.pincode}</p>}
+              {addressPreview.pincode && <p><span className="font-semibold">PIN:</span> {addressPreview.pincode}</p>} */}
             </div>
           ) : (
             <p className="text-on-surface-variant">Address details are unavailable for this pin.</p>
           )}
-          <div className="mt-2 border-t border-outline-variant/30 pt-2">
+          {/* <div className="mt-2 border-t border-outline-variant/30 pt-2">
             <p className="font-bold text-on-surface">Nearby places <span className="font-normal text-on-surface-variant">(within 500 m)</span></p>
             {nearbyPlacesState === "loading" ? (
               <p className="mt-1 text-on-surface-variant">Searching nearby shops, temples and landmarks...</p>
@@ -450,7 +514,7 @@ export function LocationPinPicker({
               <p className="mt-1 text-on-surface-variant">No nearby places were found in Google Maps.</p>
             )}
             {mapProvider === "google" && <p className="mt-1 text-on-surface-variant">Nearby places provided by Google.</p>}
-          </div>
+          </div> */}
         </div>
       )}
       <LocationPermissionDialog

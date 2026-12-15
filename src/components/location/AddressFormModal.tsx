@@ -14,6 +14,7 @@ import {
   type ResolvedPostalAddress,
 } from "../../services/reverseGeocodingService";
 import { extractAddressFormPatch } from "../../lib/addressFormUtils";
+import { LOW_ACCURACY_WARNING_THRESHOLD_METERS } from "../../lib/geolocationUtils";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
 import { AddressAutocompleteInput } from "./AddressAutocompleteInput";
 import { LazyLocationPinPicker, type LocationCoordinates } from "./LazyLocationPinPicker";
@@ -106,7 +107,7 @@ async function resolveManualCoordinatesFallback(params: {
     return await Promise.race([
       forwardGeocodeAddress(query).catch(() => null),
       new Promise<null>((resolve) => {
-        timeoutId = window.setTimeout(() => resolve(null), 700);
+        timeoutId = window.setTimeout(() => resolve(null), 3500);
       }),
     ]);
   } catch {
@@ -156,6 +157,8 @@ export function AddressFormModal({
   const [isDefault, setIsDefault] = useState(Boolean(initialValues.isDefault));
   const [lat, setLat] = useState(initialValues.lat ?? 0);
   const [lng, setLng] = useState(initialValues.lng ?? 0);
+  const [capturedAccuracyMeters, setCapturedAccuracyMeters] = useState<number | null>(null);
+  const [isTrackingLiveLocation, setIsTrackingLiveLocation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showMapPickerPopup, setShowMapPickerPopup] = useState(false);
   const [draftMapPin, setDraftMapPin] = useState<LocationCoordinates | null>(null);
@@ -190,6 +193,8 @@ export function AddressFormModal({
     setIsDefault(Boolean(initialValues.isDefault));
     setLat(initialValues.lat ?? 0);
     setLng(initialValues.lng ?? 0);
+    setCapturedAccuracyMeters(null);
+    setIsTrackingLiveLocation(false);
     setIsSubmitting(false);
   }, [
     isOpen,
@@ -200,9 +205,7 @@ export function AddressFormModal({
 
   const applyResolvedAddress = useCallback((resolved: ResolvedPostalAddress) => {
     const patch = extractAddressFormPatch(resolved);
-    if (patch.houseNo) setHouseNo(patch.houseNo);
     if (patch.street) setStreet(patch.street);
-    if (patch.landmark) setLandmark(patch.landmark);
     if (patch.city) setCity(patch.city);
     if (patch.state) setState(patch.state);
     if (patch.pincode) setPincode(sanitizePincodeInput(patch.pincode));
@@ -250,6 +253,7 @@ export function AddressFormModal({
     if (!draftMapPin) return;
     setLat(draftMapPin.lat);
     setLng(draftMapPin.lng);
+    setCapturedAccuracyMeters(null);
     if (draftMapAddress) {
       applyResolvedAddress(draftMapAddress);
       toast.success("Pinned location address filled into the form.");
@@ -415,7 +419,7 @@ export function AddressFormModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Recipient full name"
-                className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
+                className="read-only:cursor-not-allowed text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
               />
             </div>
 
@@ -488,7 +492,7 @@ export function AddressFormModal({
 
               <div>
                 <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-building-floor">
-                  Building / Floor (Optional)
+                  Building / Floor<span className="font-normal text-[10px] text-on-surface mb-1">(Optional)</span>
                 </label>
                 <input
                   id="address-building-floor"
@@ -520,7 +524,7 @@ export function AddressFormModal({
 
             <div>
               <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-landmark">
-                Landmark (Optional)
+                Landmark / Nearby Places<span className="font-normal text-[10px] text-on-surface mb-1">(Optional)</span>
               </label>
               <input
                 id="address-landmark"
@@ -583,7 +587,7 @@ export function AddressFormModal({
 
             <div>
               <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-delivery-instructions">
-                Delivery Instructions (Optional)
+                Delivery Instructions<span className="font-normal text-[10px] text-on-surface mb-1">(Optional)</span>
               </label>
               <input
                 id="address-delivery-instructions"
@@ -610,11 +614,13 @@ export function AddressFormModal({
               <div className="grid grid-cols-2 gap-2">
                 <TrackLiveLocationButton
                   hasCapturedLocation={lat !== 0 || lng !== 0}
-                  onLocationCaptured={(coords) => {
+                  onLocationCaptured={(coords, accuracy) => {
                     setLat(coords.lat);
                     setLng(coords.lng);
+                    setCapturedAccuracyMeters(accuracy ?? null);
                   }}
                   onAddressResolved={applyResolvedAddress}
+                  onTrackingChange={setIsTrackingLiveLocation}
                 />
                 <button
                   type="button"
@@ -627,6 +633,36 @@ export function AddressFormModal({
                   <span className="truncate">Pin on Map</span>
                 </button>
               </div>
+              {isTrackingLiveLocation && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="live-location-loading-banner"
+                  className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/85 px-3 py-2 text-[11px] font-medium text-emerald-900"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+                      <span className="gps-radar-ring absolute inset-0 rounded-full border border-emerald-500/70 bg-emerald-400/20" />
+                      <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
+                    </span>
+                    <span>Locking GPS signal &amp; detecting your street details…</span>
+                  </div>
+                  <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-emerald-200/70">
+                    <div className="gps-live-scan-bar h-full w-full rounded-full" />
+                  </div>
+                </div>
+              )}
+              {capturedAccuracyMeters !== null &&
+                capturedAccuracyMeters > LOW_ACCURACY_WARNING_THRESHOLD_METERS && (
+                  <p
+                    role="status"
+                    data-testid="live-location-accuracy-warning"
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800"
+                  >
+                    Live GPS fix is approximate (~{Math.round(capturedAccuracyMeters)} m). Tap{" "}
+                    <span className="font-bold">Pin on Map</span> to pinpoint your exact house or street.
+                  </p>
+                )}
 
               <div className="flex gap-2">
                 <button
@@ -660,10 +696,10 @@ export function AddressFormModal({
         >
           <div className="w-full max-w-[380px] overflow-hidden rounded-3xl border border-outline-variant/20 bg-surface-container-lowest shadow-2xl">
             <ScrollableListContainer containOverscroll className="max-h-[90dvh] p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-outline-variant/15">
-                <h4 className="font-headline-sm text-sm font-bold text-on-surface">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/15">
+                <h3 className="font-headline-sm text-sm font-bold text-on-surface">
                   Pin Address on Map
-                </h4>
+                </h3>
                 <button
                   type="button"
                   aria-label="Close map pin popup"
@@ -676,9 +712,12 @@ export function AddressFormModal({
 
               <LazyLocationPinPicker
                 position={draftMapPin}
+                defaultCenter={deliveryConfig.storeCoordinates}
+                accuracyMeters={capturedAccuracyMeters}
                 onChange={(coords) => {
                   setDraftMapPin(coords);
                   setDraftMapAddress(null);
+                  setCapturedAccuracyMeters(null);
                 }}
                 onAddressResolved={setDraftMapAddress}
                 onResolvingChange={setIsResolvingMapPin}

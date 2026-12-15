@@ -34,6 +34,7 @@ import { productionOrderReader } from "./productionOrderReader";
 import { getCustomerProfileEndpoint, resolveCustomerDataSource } from "./customerDataSourceResolver";
 import { productService } from "./productService";
 import { measureLoad } from "../lib/performanceDiagnostics";
+import { resolveOrderDeliverySlotForStorage } from "../lib/deliverySlots";
 import { getDrivingRoute } from "./routingService";
 import { formatStoredIndianPhone } from "./phoneVerificationService";
 
@@ -126,6 +127,157 @@ export const orderService = {
       if (err.message?.includes("404") || err.status === 404) return null;
       throw err;
     }
+  },
+
+  /**
+   * Subscribes to live status/progress updates for a single order.
+   * Uses real-time Firestore `onSnapshot` listeners in production mode (with visibility refresh fallback)
+   * and periodic polling in emulator/mock/override modes.
+   */
+  subscribeToOrder(
+    orderId: string,
+    onOrder: (order: Order | null) => void,
+    options?: {
+      userId?: string | undefined;
+      legacySassId?: string | undefined;
+      pollIntervalMs?: number | undefined;
+      onError?: ((error: Error) => void) | undefined;
+    }
+  ): () => void {
+    const cleanOrderId = (orderId || "").trim();
+    if (!cleanOrderId) return () => {};
+
+    const cleanUserId = (options?.userId || "").trim();
+    let resolvedUserId = cleanUserId;
+    let resolvedLegacySassId = options?.legacySassId;
+    if (cleanUserId) {
+      try {
+        const ds = resolveCustomerDataSource(cleanUserId);
+        resolvedUserId = ds.canonicalCustomerId;
+        resolvedLegacySassId = options?.legacySassId || ds.legacySassId;
+      } catch {
+        // fallback
+      }
+    }
+
+    const currentUser = authService.getCurrentUser();
+    const finalLegacySassId = resolvedLegacySassId || currentUser?.legacySassId;
+
+    let disposed = false;
+    let lastFingerprint: string | null = null;
+    let inFlight = false;
+
+    const getOrderFingerprint = (order: Order | null): string => {
+      if (!order) return "null";
+      const raw = order as unknown as Record<string, unknown>;
+      const timeline = Array.isArray(raw["timeline"])
+        ? (raw["timeline"] as Array<{ status?: unknown; timestamp?: unknown }>)
+        : [];
+      const timelineTail = timeline.at(-1);
+      return JSON.stringify([
+        order.orderId,
+        order.status,
+        order.rawStatus ?? "",
+        order.legacyStatus ?? "",
+        raw["updatedAt"] ?? "",
+        raw["confirmedAt"] ?? "",
+        raw["processingAt"] ?? "",
+        raw["pickedAt"] ?? "",
+        raw["packedAt"] ?? "",
+        raw["dispatchedAt"] ?? "",
+        raw["outForDeliveryAt"] ?? "",
+        order.deliveredAt ?? "",
+        order.cancelledAt ?? "",
+        order.payment?.status ?? "",
+        order.rating ?? null,
+        order.ratedAt ?? "",
+        timeline.length,
+        timelineTail?.status ?? "",
+        timelineTail?.timestamp ?? "",
+      ]);
+    };
+
+    const emitIfChanged = (order: Order | null) => {
+      if (disposed) return;
+      const nextFingerprint = getOrderFingerprint(order);
+      if (nextFingerprint === lastFingerprint) return;
+      lastFingerprint = nextFingerprint;
+      onOrder(order);
+    };
+
+    const fetchOnce = async () => {
+      if (disposed || inFlight) return;
+      inFlight = true;
+      try {
+        const fresh = await this.getOrderById(cleanOrderId, cleanUserId || undefined, finalLegacySassId);
+        if (fresh || lastFingerprint !== null) {
+          emitIfChanged(fresh);
+        }
+      } catch (err) {
+        options?.onError?.(err instanceof Error ? err : new Error("Failed to refresh order status"));
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const unsubscribers: Array<() => void> = [];
+    const isProductionFirestore =
+      authManager.getMode() === "production" &&
+      Boolean(resolvedUserId) &&
+      !productionOrderReader.hasCustomOverride();
+
+    if (isProductionFirestore) {
+      const authUser = authManager.getActiveAdapter().getCurrentUser();
+      try {
+        const unsubSnapshot = productionOrderReader.subscribeToOrder(
+          {
+            orderId: cleanOrderId,
+            customerId: resolvedUserId,
+            ...(authUser?.uid ? { authUserUid: authUser.uid } : {}),
+            ...(finalLegacySassId ? { legacySassId: finalLegacySassId } : {}),
+          },
+          emitIfChanged,
+          options?.onError
+        );
+        unsubscribers.push(unsubSnapshot);
+      } catch (err) {
+        options?.onError?.(err instanceof Error ? err : new Error("Failed to start live order listener"));
+      }
+    } else {
+      const pollIntervalMs = options?.pollIntervalMs ?? 5000;
+      void fetchOnce();
+      if (pollIntervalMs > 0) {
+        const timer = setInterval(() => {
+          if (typeof document !== "undefined" && document.hidden) return;
+          void fetchOnce();
+        }, pollIntervalMs);
+        unsubscribers.push(() => clearInterval(timer));
+      }
+    }
+
+    if (typeof window !== "undefined") {
+      const handleResume = () => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        void fetchOnce();
+      };
+      document.addEventListener("visibilitychange", handleResume);
+      window.addEventListener("online", handleResume);
+      unsubscribers.push(() => {
+        document.removeEventListener("visibilitychange", handleResume);
+        window.removeEventListener("online", handleResume);
+      });
+    }
+
+    return () => {
+      disposed = true;
+      for (const unsub of unsubscribers) {
+        try {
+          unsub();
+        } catch {
+          // Ignore unsubscribe errors
+        }
+      }
+    };
   },
 
   async createOrder(params: {
@@ -374,6 +526,7 @@ export const orderService = {
         ? submittedCustomerName
         : (customerRecord.name || "Customer").trim();
 
+    const resolvedDeliverySlot = resolveOrderDeliverySlotForStorage(params.deliverySlot);
     const newOrder: Order = {
       id: orderId,
       orderId,
@@ -396,7 +549,8 @@ export const orderService = {
       },
       delivery: {
         type: params.deliverySlot.type,
-        slot: params.deliverySlot.title,
+        slot: resolvedDeliverySlot.slot,
+        scheduledDate: resolvedDeliverySlot.scheduledDate,
         estimatedTime:
           params.deliverySlot.type === "express"
             ? "Within 60-90 minutes"

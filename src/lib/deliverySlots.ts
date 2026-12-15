@@ -37,6 +37,75 @@ function dateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function formatConcreteSlotDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+function parseIsoDateKey(isoDate: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const parsed = new Date(year, month, day);
+  if (
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Resolves the concrete calendar date (`YYYY-MM-DD`) and non-relative database slot label
+ * for a chosen delivery slot so stored orders always record the exact date instead of Today/Tomorrow.
+ */
+export function resolveOrderDeliverySlotForStorage(
+  deliverySlot: DeliverySlot,
+  now = new Date(),
+): { scheduledDate: string; slot: string } {
+  const explicitDate = deliverySlot.scheduledDate
+    ? parseIsoDateKey(deliverySlot.scheduledDate)
+    : null;
+  const idDateMatch = /^(\d{4}-\d{2}-\d{2})_/.exec(deliverySlot.id || "");
+  const idDate = idDateMatch?.[1] ? parseIsoDateKey(idDateMatch[1]) : null;
+
+  let resolvedDate = explicitDate ?? idDate;
+  if (!resolvedDate) {
+    resolvedDate = new Date(now);
+    resolvedDate.setHours(0, 0, 0, 0);
+    if (/^\s*tomorrow\b/i.test(deliverySlot.title || "")) {
+      resolvedDate.setDate(resolvedDate.getDate() + 1);
+    }
+  }
+
+  const scheduledDate = dateKey(resolvedDate);
+  const concreteDateLabel = formatConcreteSlotDate(resolvedDate);
+
+  if (deliverySlot.storedSlotLabel?.trim()) {
+    return {
+      scheduledDate,
+      slot: deliverySlot.storedSlotLabel.trim(),
+    };
+  }
+
+  const cleanedTitle = (deliverySlot.title || "")
+    .replace(/^\s*(?:today|tomorrow)\s*(?:\([^)]*\))?\s*(?:·|-|:)?\s*/i, "")
+    .trim();
+
+  const windowLabel = cleanedTitle || deliverySlot.title || "Scheduled Delivery";
+  return {
+    scheduledDate,
+    slot: `${concreteDateLabel} · ${windowLabel}`,
+  };
+}
+
 /** Expands configured daily slots into bookable choices for today and tomorrow. */
 export function getBookableDeliverySlots(
   configuredSlots: DeliverySlot[],
@@ -53,6 +122,8 @@ export function getBookableDeliverySlots(
       month: "short",
       day: "numeric",
     }).format(date);
+    const isoDate = dateKey(date);
+    const concreteDate = formatConcreteSlotDate(date);
 
     return configuredSlots.flatMap((slot) => {
       if (dayOffset === 0) {
@@ -66,8 +137,10 @@ export function getBookableDeliverySlots(
 
       return [{
         ...slot,
-        id: `${dateKey(date)}_${slot.id}`,
+        id: `${isoDate}_${slot.id}`,
         title: `${dayName} (${dateLabel}) · ${slot.title}`,
+        scheduledDate: isoDate,
+        storedSlotLabel: `${concreteDate} · ${slot.title}`,
       }];
     });
   });

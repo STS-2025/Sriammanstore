@@ -8,6 +8,7 @@ import {
 import { authManager } from "../services/authAdapter";
 import { LegacyCartAddressAdapter } from "../services/legacyCartAddressAdapter";
 import * as routingService from "../services/routingService";
+import * as reverseGeocodingService from "../services/reverseGeocodingService";
 import { settingsService, DEFAULT_DELIVERY_SETTINGS } from "../services/settingsService";
 
 describe("Address estimated distance and time storage in Firebase", () => {
@@ -152,5 +153,155 @@ describe("Address estimated distance and time storage in Firebase", () => {
     const storedDoc = await driver.getDoc(`onlineCustomers/${userId}/addresses`, created.id);
     expect(storedDoc?.["estimatedDistanceKm"]).toBe(updated.estimatedDistanceKm);
     expect(storedDoc?.["estimatedTimeMinutes"]).toBe(updated.estimatedTimeMinutes);
+  });
+
+  it("re-validates service area and updates metrics for all other existing addresses whenever a new address is added", async () => {
+    vi.spyOn(routingService, "getDrivingRoute").mockResolvedValue(null);
+
+    // Seed two existing addresses directly in Firestore before service-area rules tightened:
+    // 1) Coords within 20 km (eligible under 50 km), missing inServiceArea & estimates
+    // 2) Coords 60+ km away (outside 50 km), wrongly marked inServiceArea: true previously
+    await driver.setDoc(`onlineCustomers/${userId}/addresses`, "addr_existing_in", {
+      id: "addr_existing_in",
+      userId,
+      tag: "Home",
+      name: "Saravana Kumar",
+      phone: "+919876543210",
+      houseNo: "10",
+      street: "Town Road",
+      city: "Gobichettipalayam",
+      pincode: "638452",
+      lat: 11.47,
+      lng: 77.35,
+      inServiceArea: false,
+    });
+    await driver.setDoc(`onlineCustomers/${userId}/addresses`, "addr_existing_out", {
+      id: "addr_existing_out",
+      userId,
+      tag: "Work",
+      name: "Saravana Kumar",
+      phone: "+919876543210",
+      houseNo: "99",
+      street: "Chennai Hwy",
+      city: "Chennai",
+      pincode: "600001",
+      lat: 13.0827,
+      lng: 80.2707,
+      inServiceArea: true,
+    });
+    await driver.updateDoc("onlineCustomers", userId, { primaryAddressId: "addr_existing_out" });
+
+    // Store shrinks radius to 25 km; existing default in Chennai is outside, Gobi is inside,
+    // and user adds a new serviceable address (isDefault: false).
+    vi.spyOn(settingsService, "getDeliveryConfiguration").mockResolvedValue({
+      ...DEFAULT_DELIVERY_SETTINGS,
+      deliveryRadiusKm: 25,
+      storeCoordinates: { lat: 11.459319, lng: 77.333565 },
+    });
+
+    const savedNew = await addressService.addAddress({
+      userId,
+      tag: "Other",
+      name: "Saravana Kumar",
+      phone: "+919876543210",
+      houseNo: "22",
+      street: "Bazaar Street",
+      city: "Gobichettipalayam",
+      pincode: "638454",
+      lat: 11.462,
+      lng: 77.34,
+      isDefault: false,
+    });
+
+    // Newly added serviceable address takes default since previous default was out of service area
+    expect(savedNew.inServiceArea).toBe(true);
+    expect(savedNew.isDefault).toBe(true);
+
+    const updatedInDoc = await driver.getDoc(`onlineCustomers/${userId}/addresses`, "addr_existing_in");
+    expect(updatedInDoc?.["inServiceArea"]).toBe(true);
+    expect(typeof updatedInDoc?.["estimatedDistanceKm"]).toBe("number");
+    expect(typeof updatedInDoc?.["estimatedTimeMinutes"]).toBe("number");
+
+    const updatedOutDoc = await driver.getDoc(`onlineCustomers/${userId}/addresses`, "addr_existing_out");
+    expect(updatedOutDoc?.["inServiceArea"]).toBe(false);
+    expect(typeof updatedOutDoc?.["estimatedDistanceKm"]).toBe("number");
+    expect(updatedOutDoc?.["estimatedDistanceKm"]).toBeGreaterThan(200);
+
+    const cached = addressService.getCachedAddressesSnapshot(userId);
+    expect(cached?.find((a) => a.id === savedNew.id)?.isDefault).toBe(true);
+    expect(cached?.find((a) => a.id === "addr_existing_in")?.inServiceArea).toBe(true);
+    expect(cached?.find((a) => a.id === "addr_existing_out")?.inServiceArea).toBe(false);
+    expect(cached?.find((a) => a.id === "addr_existing_out")?.isDefault).toBe(false);
+  });
+
+  it("geocodes changed storeAddress even when stale default coordinates exist and validates new + existing addresses against the new store", async () => {
+    vi.restoreAllMocks();
+    settingsService.invalidateCache();
+    vi.spyOn(routingService, "getDrivingRoute").mockResolvedValue(null);
+    const geocodeSpy = vi
+      .spyOn(reverseGeocodingService, "geocodeStoreAddress")
+      .mockResolvedValue({ lat: 11.2325, lng: 77.1065 });
+
+    await driver.setDoc("businessSettings", "businessSettings", {
+      storeName: "Sriman Smart Store",
+      storeAddress: "Annur Road, Coimbatore, Tamil Nadu 641653",
+      deliveryRadiusKm: 15,
+      centerLat: 11.459319,
+      centerLng: 77.333565,
+      state: "Tamil Nadu",
+    });
+
+    // Existing saved address near old Gobichettipalayam store (~36 km from Annur/Coimbatore)
+    await driver.setDoc(`onlineCustomers/${userId}/addresses`, "addr_old_gobi", {
+      id: "addr_old_gobi",
+      userId,
+      tag: "Home",
+      name: "Saravana Kumar",
+      phone: "+919876543210",
+      houseNo: "14/2",
+      street: "Main Road",
+      city: "Gobichettipalayam",
+      pincode: "638452",
+      lat: 11.459319,
+      lng: 77.333565,
+      inServiceArea: true,
+    });
+    await driver.updateDoc("onlineCustomers", userId, { primaryAddressId: "addr_old_gobi" });
+
+    const freshConfig = await settingsService.getDeliveryConfiguration({ forceRefresh: true });
+    expect(geocodeSpy).toHaveBeenCalledWith("Annur Road, Coimbatore, Tamil Nadu 641653");
+    expect(freshConfig.storeCoordinates).toEqual({ lat: 11.2325, lng: 77.1065 });
+    expect(freshConfig.serviceAreaDistrict).toBe("Coimbatore");
+
+    // Manual address without coordinates inside the new store's PIN/city is serviceable
+    const manualNewStoreAddr = addressService.validateDeliveryServiceability(
+      { city: "Annur", state: "Tamil Nadu", pincode: "641653" },
+      freshConfig,
+    );
+    expect(manualNewStoreAddr.eligible).toBe(true);
+
+    // Adding an address near the new store succeeds as inServiceArea: true and demotes out-of-range old store default
+    const addedNew = await addressService.addAddress({
+      userId,
+      tag: "Work",
+      name: "Saravana Kumar",
+      phone: "+919876543210",
+      houseNo: "88",
+      street: "Annur Main Rd",
+      city: "Coimbatore",
+      pincode: "641653",
+      lat: 11.235,
+      lng: 77.11,
+      isDefault: false,
+    });
+
+    expect(addedNew.inServiceArea).toBe(true);
+    expect(addedNew.isDefault).toBe(true);
+
+    const oldGobiDoc = await driver.getDoc(`onlineCustomers/${userId}/addresses`, "addr_old_gobi");
+    expect(oldGobiDoc?.["inServiceArea"]).toBe(false);
+    expect(oldGobiDoc?.["estimatedDistanceKm"]).toBeGreaterThan(15);
+
+    settingsService.invalidateCache();
   });
 });

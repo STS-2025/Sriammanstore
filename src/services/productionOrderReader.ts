@@ -5,9 +5,13 @@ import {
   getDoc,
   collection,
   getDocs,
+  onSnapshot,
   query,
   where,
+  type DocumentData,
+  type DocumentReference,
   type Firestore,
+  type Query,
 } from "firebase/firestore";
 import {
   PRODUCTION_AUTH_APP_NAME,
@@ -107,6 +111,14 @@ export type ProductionOrderReaderOverride = {
     authUserUid?: string,
     legacySassId?: string
   ) => Promise<Order | null>;
+  subscribeToOrder?: (
+    orderId: string,
+    customerId: string,
+    onOrder: (order: Order | null) => void,
+    authUserUid?: string,
+    legacySassId?: string,
+    onError?: (error: Error) => void
+  ) => () => void;
 };
 
 let readerOverride: ProductionOrderReaderOverride | null = null;
@@ -491,6 +503,258 @@ export const productionOrderReader = {
 
     const firstOrder = reconciled[0];
     return firstOrder ?? null;
+  },
+
+  hasCustomOverride(): boolean {
+    return Boolean(readerOverride);
+  },
+
+  /**
+   * Subscribes to real-time Firestore snapshot updates for a single order across both
+   * customer subcollections (`onlineCustomers`/`users`) and top-level `orders`.
+   */
+  subscribeToOrder(
+    params: {
+      orderId: string;
+      customerId: string;
+      authUserUid?: string;
+      legacySassId?: string;
+    },
+    onOrder: (order: Order | null) => void,
+    onError?: (error: Error) => void
+  ): () => void {
+    const cleanOrderId = (params.orderId || "").trim();
+    if (!cleanOrderId) {
+      onOrder(null);
+      return () => {};
+    }
+
+    if (readerOverride?.subscribeToOrder) {
+      return readerOverride.subscribeToOrder(
+        cleanOrderId,
+        params.customerId,
+        onOrder,
+        params.authUserUid,
+        params.legacySassId,
+        onError
+      );
+    }
+
+    const cleanCustomerId = this.assertValidCustomer(params.customerId);
+    const cleanLegacySassId =
+      typeof params.legacySassId === "string" && params.legacySassId.trim()
+        ? params.legacySassId.trim()
+        : undefined;
+    const cleanAuthUid = typeof params.authUserUid === "string" ? params.authUserUid.trim() : "";
+
+    const db = getProductionFirestoreInstance();
+    const primaryCol = cleanCustomerId.toUpperCase().startsWith("ONCUS")
+      ? "onlineCustomers"
+      : "users";
+
+    let disposed = false;
+    const nestedSources = new Map<string, Map<string, Record<string, unknown>>>();
+    const topSources = new Map<string, Map<string, Record<string, unknown>>>();
+    const settledSources = new Set<string>();
+    const unsubscribers: Array<() => void> = [];
+    let totalListeners = 0;
+    let successfulSources = 0;
+    let erroredSources = 0;
+    let lastError: unknown = null;
+
+    const matchesTargetOrder = (data: Record<string, unknown>, docId: string): boolean => {
+      if (docId === cleanOrderId) return true;
+      const canonical = String(data["orderId"] || data["orderNumber"] || data["id"] || "").trim();
+      return canonical === cleanOrderId;
+    };
+
+    const isAuthorizedTopOrder = (topDoc: Record<string, unknown>): boolean => {
+      if (isPosOrNonRetailOrder(topDoc)) return false;
+      const topOwner = String(
+        topDoc["userId"] ||
+          topDoc["buyerId"] ||
+          (topDoc["userProfile"] as any)?.userId ||
+          ""
+      ).trim();
+      const topUid = String(
+        topDoc["buyerUid"] ||
+          (topDoc["userProfile"] as any)?.uid ||
+          ""
+      ).trim();
+      const isAuthorized =
+        (topOwner && (topOwner === cleanCustomerId || Boolean(cleanLegacySassId && topOwner === cleanLegacySassId))) ||
+        (cleanAuthUid && topUid && topUid === cleanAuthUid);
+      return !(!isAuthorized && (topOwner || topUid));
+    };
+
+    const emitReconciled = () => {
+      if (disposed) return;
+
+      const mergedNested = new Map<string, Record<string, unknown>>();
+      for (const [sourceKey, docsMap] of nestedSources.entries()) {
+        const isLegacySource = sourceKey === "nested-legacy";
+        for (const [docId, docData] of docsMap.entries()) {
+          if (!isLegacySource || !mergedNested.has(docId)) {
+            mergedNested.set(docId, docData);
+          }
+        }
+      }
+
+      const mergedTop = new Map<string, Record<string, unknown>>();
+      for (const docsMap of topSources.values()) {
+        for (const [docId, docData] of docsMap.entries()) {
+          mergedTop.set(docId, docData);
+        }
+      }
+
+      const reconciled = reconcileCustomerOrders({
+        nestedOrders: Array.from(mergedNested.values()),
+        topLevelOrders: Array.from(mergedTop.values()),
+        userId: cleanCustomerId,
+        ...(cleanLegacySassId ? { legacySassId: cleanLegacySassId } : {}),
+      });
+      const matched = reconciled[0] ?? null;
+
+      if (matched) {
+        onOrder(matched);
+      } else if (settledSources.size >= totalListeners) {
+        if (successfulSources === 0 && erroredSources > 0 && lastError) {
+          const category = classifyStorageError(lastError);
+          const msg = lastError instanceof Error ? lastError.message : "Failed to listen for order updates";
+          onError?.(
+            new StorageAdapterError(msg, {
+              status: category === "permission" ? 403 : category === "connectivity" ? 503 : 500,
+              code: category === "permission" ? "permission-denied" : "unavailable",
+              category,
+              causeError: lastError,
+            })
+          );
+          return;
+        }
+        onOrder(null);
+      }
+    };
+
+    const attachQueryListener = (
+      sourceKey: string,
+      targetBucket: "nested" | "top",
+      refOrQuery: DocumentReference<DocumentData> | Query<DocumentData>,
+      filterDoc: (data: Record<string, unknown>, docId: string) => boolean
+    ) => {
+      totalListeners += 1;
+      const bucket = targetBucket === "nested" ? nestedSources : topSources;
+      bucket.set(sourceKey, new Map());
+
+      const unsub = onSnapshot(
+        refOrQuery as any,
+        (snap: any) => {
+          if (disposed) return;
+          const nextMap = new Map<string, Record<string, unknown>>();
+          if (typeof snap?.forEach === "function") {
+            snap.forEach((d: any) => {
+              const raw = { id: d.id, ...(d.data() as Record<string, unknown>) };
+              if (filterDoc(raw, d.id)) {
+                nextMap.set(d.id, raw);
+              }
+            });
+          } else if (snap && typeof snap.exists === "function" && snap.exists()) {
+            const raw = { id: snap.id, ...(snap.data() as Record<string, unknown>) };
+            if (filterDoc(raw, snap.id)) {
+              nextMap.set(snap.id, raw);
+            }
+          }
+          bucket.set(sourceKey, nextMap);
+          settledSources.add(sourceKey);
+          successfulSources += 1;
+          emitReconciled();
+        },
+        (err: unknown) => {
+          if (disposed) return;
+          bucket.set(sourceKey, new Map());
+          settledSources.add(sourceKey);
+          erroredSources += 1;
+          lastError = err;
+          emitReconciled();
+        }
+      );
+      unsubscribers.push(unsub);
+    };
+
+    attachQueryListener(
+      "nested-primary",
+      "nested",
+      collection(db, primaryCol, cleanCustomerId, "orders"),
+      matchesTargetOrder
+    );
+
+    if (primaryCol === "onlineCustomers" && cleanLegacySassId) {
+      attachQueryListener(
+        "nested-legacy",
+        "nested",
+        collection(db, "users", cleanLegacySassId, "orders"),
+        matchesTargetOrder
+      );
+    }
+
+    const topFilter = (raw: Record<string, unknown>, docId: string) =>
+      matchesTargetOrder(raw, docId) && isAuthorizedTopOrder(raw);
+
+    attachQueryListener("top-doc", "top", doc(db, "orders", cleanOrderId), topFilter);
+
+    const topColRef = collection(db, "orders");
+    attachQueryListener(
+      "top-userId",
+      "top",
+      query(topColRef, where("userId", "==", cleanCustomerId)),
+      topFilter
+    );
+    attachQueryListener(
+      "top-buyerId",
+      "top",
+      query(topColRef, where("buyerId", "==", cleanCustomerId)),
+      topFilter
+    );
+
+    if (cleanLegacySassId) {
+      attachQueryListener(
+        "top-legacy-userId",
+        "top",
+        query(topColRef, where("userId", "==", cleanLegacySassId)),
+        topFilter
+      );
+      attachQueryListener(
+        "top-legacy-buyerId",
+        "top",
+        query(topColRef, where("buyerId", "==", cleanLegacySassId)),
+        topFilter
+      );
+    }
+
+    if (cleanAuthUid) {
+      attachQueryListener(
+        "top-uid",
+        "top",
+        query(topColRef, where("userProfile.uid", "==", cleanAuthUid)),
+        topFilter
+      );
+      attachQueryListener(
+        "top-buyerUid",
+        "top",
+        query(topColRef, where("buyerUid", "==", cleanAuthUid)),
+        topFilter
+      );
+    }
+
+    return () => {
+      disposed = true;
+      for (const unsub of unsubscribers) {
+        try {
+          unsub();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
   },
 };
 

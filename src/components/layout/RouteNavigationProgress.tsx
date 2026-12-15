@@ -8,18 +8,56 @@ const ROUTE_TRANSITION_MIN_MS = 460;
  * Full-screen branded loading overlay with per-route custom animations
  * whenever switching pages or waiting for TanStack Router to resolve a route.
  */
+function buildNavigationTarget(location?: {
+  pathname?: string;
+  searchStr?: string;
+  search?: Record<string, unknown>;
+}): string {
+  const pathname = location?.pathname || "";
+  if (!pathname) return "";
+  if (pathname === "/orders") {
+    const rawSearchId =
+      typeof location?.search?.["id"] === "string"
+        ? location.search["id"].trim()
+        : location?.searchStr
+          ? new URLSearchParams(location.searchStr.replace(/^\?/, "")).get("id")?.trim() || ""
+          : "";
+    if (rawSearchId) {
+      return `/orders?id=${encodeURIComponent(rawSearchId)}`;
+    }
+  }
+  return pathname;
+}
+
 export function RouteNavigationProgress() {
   const navState = useRouterState({
     select: (state) => ({
       isPending: Boolean(state.isLoading || state.status === "pending"),
-      locationPath: state.location?.pathname || "",
-      resolvedPath: state.resolvedLocation?.pathname || "",
+      locationPath: buildNavigationTarget(state.location as any),
+      resolvedPath: buildNavigationTarget(state.resolvedLocation as any),
     }),
   });
 
-  const targetPath = navState.resolvedPath || navState.locationPath || "/";
   const prevPathRef = useRef<string | null>(null);
+  const prevResolvedRef = useRef<string | null>(null);
+  const activePendingTargetRef = useRef<string | null>(null);
   const [transitionPath, setTransitionPath] = useState<string | null>(null);
+
+  if (navState.isPending) {
+    if (navState.locationPath && navState.locationPath !== prevPathRef.current) {
+      activePendingTargetRef.current = navState.locationPath;
+    } else if (navState.resolvedPath && navState.resolvedPath !== prevResolvedRef.current) {
+      activePendingTargetRef.current = navState.resolvedPath;
+    } else if (!activePendingTargetRef.current) {
+      activePendingTargetRef.current = navState.locationPath || navState.resolvedPath || "/";
+    }
+  } else {
+    activePendingTargetRef.current = null;
+  }
+
+  useEffect(() => {
+    prevResolvedRef.current = navState.resolvedPath || null;
+  }, [navState.resolvedPath]);
 
   useEffect(() => {
     if (!navState.locationPath) return undefined;
@@ -46,7 +84,9 @@ export function RouteNavigationProgress() {
     return undefined;
   }, [navState.locationPath]);
 
-  const activeRoutePath = navState.isPending ? targetPath : transitionPath;
+  const activeRoutePath = navState.isPending
+    ? activePendingTargetRef.current
+    : transitionPath;
   if (!activeRoutePath) {
     return null;
   }

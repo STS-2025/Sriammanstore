@@ -232,10 +232,11 @@ describe("Cart page recipient phone number & OTP verification", () => {
     ).toBeTruthy();
 
     const differentRecipientCheckbox = screen.getByRole("checkbox", {
-      name: /Add a different phone number/i,
+      name: /Set recipient name & alternate phone/i,
     }) as HTMLInputElement;
     expect(differentRecipientCheckbox.checked).toBe(false);
     expect(screen.queryByTestId("recipient-details-dropdown")).toBeNull();
+    expect(screen.getByText(/Current Phone Number/i)).toBeInTheDocument();
     expect(screen.getByText(/\+91\s+9876543210/)).toBeInTheDocument();
     expect(screen.getByText("Account Verified")).toBeInTheDocument();
 
@@ -266,13 +267,14 @@ describe("Cart page recipient phone number & OTP verification", () => {
     fireEvent.click(screen.getByText(/12\/A, Main Road/i));
 
     const checkbox = screen.getByRole("checkbox", {
-      name: /Add a different phone number/i,
+      name: /Set recipient name & alternate phone/i,
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(false);
 
-    // Checking the box opens the recipient details form dropdown
+    // Checking the box opens the recipient details form dropdown while keeping current phone visible
     fireEvent.click(checkbox);
     expect(checkbox.checked).toBe(true);
+    expect(screen.getByText(/\+91\s+9876543210/)).toBeInTheDocument();
 
     const dropdown = screen.getByTestId("recipient-details-dropdown");
     expect(dropdown).toBeInTheDocument();
@@ -404,5 +406,58 @@ describe("Cart page recipient phone number & OTP verification", () => {
     expect(screen.queryByTestId("standard-slot-dropdown-menu")).toBeNull();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveTextContent(/Evening Slot/i);
+  });
+
+  it("renders cart products in a mobile scrollable list capped at 6 visible rows while keeping desktop unclipped", async () => {
+    const eightItems: CartItem[] = Array.from({ length: 8 }, (_, idx) => ({
+      ...sampleCartItems[0]!,
+      id: `cart_${idx + 1}`,
+      cartKey: `prod_${idx + 1}__opt0__1kg`,
+      productId: `prod_${idx + 1}`,
+      name: `Sample Grocery Product ${idx + 1}`,
+    }));
+    vi.spyOn(cartService, "getCart").mockResolvedValue(eightItems);
+
+    renderCartPage();
+
+    const listEl = await screen.findByTestId("cart-items-scroll-list");
+    expect(listEl.className).toContain("max-h-[600px]");
+    expect(listEl.className).toContain("overflow-y-auto");
+    expect(listEl.className).toContain("overscroll-auto");
+    expect(listEl.className).toContain("sm:max-h-none");
+    expect(listEl.className).toContain("sm:overflow-visible");
+    expect(screen.getByText("Sample Grocery Product 8")).toBeInTheDocument();
+  });
+
+  it("shows a mobile-only center-bottom arrow button that steps smoothly through subsequent cart sections", async () => {
+    const scrollIntoViewMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    renderCartPage();
+    await screen.findByText(/12\/A, Main Road/i);
+
+    const nextBtn = screen.getByTestId("mobile-next-section-btn");
+    expect(nextBtn.className).toContain("md:hidden");
+    expect(nextBtn.className).toContain("left-1/2");
+    expect(nextBtn.className).toContain("-translate-x-1/2");
+    expect(nextBtn.getAttribute("data-next-section")).toBe("cart-delivery-address");
+
+    fireEvent.click(nextBtn);
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(nextBtn.getAttribute("data-next-section")).toBe("cart-recipient-phone");
+
+    fireEvent.click(nextBtn);
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(2);
+    expect(nextBtn.getAttribute("data-next-section")).toBe("cart-delivery-slot");
+
+    fireEvent.click(nextBtn);
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(3);
+    expect(nextBtn.getAttribute("data-next-section")).toBe("cart-proceed-cta");
+
+    fireEvent.click(nextBtn);
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(4);
+    await waitFor(() => {
+      expect(screen.queryByTestId("mobile-next-section-btn")).toBeNull();
+    });
   });
 });

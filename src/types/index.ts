@@ -267,6 +267,8 @@ export interface Address {
   estimatedDistanceKm?: number;
   /** Estimated route/delivery time from the store in minutes. */
   estimatedTimeMinutes?: number;
+  /** Last persisted delivery service-area eligibility result. */
+  inServiceArea?: boolean;
 }
 
 export interface OrderItem {
@@ -353,6 +355,8 @@ export interface Order {
   delivery: {
     type: "standard" | "express";
     slot: string;
+    /** Exact ISO calendar date (`YYYY-MM-DD`) chosen for delivery (Today or Tomorrow resolved at order time). */
+    scheduledDate?: string;
     estimatedTime?: string;
     /** Estimated driving distance from the configured store in kilometers. */
     estimatedDistance?: number;
@@ -522,6 +526,10 @@ export interface DeliverySlot {
   badge?: string;
   subtitle: string;
   charge: number;
+  /** Exact ISO calendar date (`YYYY-MM-DD`) represented by this slot. */
+  scheduledDate?: string;
+  /** Concrete date + time window label persisted to the database instead of relative Today/Tomorrow text. */
+  storedSlotLabel?: string;
 }
 
 export interface StoreInfo {

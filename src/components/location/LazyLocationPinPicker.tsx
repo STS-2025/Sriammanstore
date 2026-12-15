@@ -10,6 +10,7 @@ const LocationPinPickerModule = lazy(() =>
 
 interface LazyLocationPinPickerProps {
   position: LocationCoordinates | null;
+  defaultCenter?: LocationCoordinates;
   onChange: (position: LocationCoordinates) => void;
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
   onResolvingChange?: (resolving: boolean) => void;

@@ -175,7 +175,11 @@ function getDistrictFromStoreAddress(address: string): string {
   const parts = address.split(",").map((part) => part.trim()).filter(Boolean);
   const cityAndPin = parts.find((part) => /-\s*\d{6}/.test(part));
   if (cityAndPin) return cityAndPin.replace(/-\s*\d{6}.*/, "").trim();
-  return parts.at(-2) || parts.at(-1) || "";
+
+  const meaningfulParts = parts
+    .map((part) => part.replace(/\b\d{6}\b/g, "").trim())
+    .filter((part) => part.length > 0 && !/^(tamil\s*nadu|india|tn)$/i.test(part));
+  return meaningfulParts.at(-1) || parts.at(-2) || parts.at(-1) || "";
 }
 
 export function isOrderCutoffPassed(
@@ -218,35 +222,54 @@ async function readLegacySetting(
 }
 
 export const settingsService = {
-  async getBusinessSettings(): Promise<Record<string, unknown>> {
+  invalidateCache(): void {
+    cachedBusinessSettings = null;
+  },
+
+  async getBusinessSettings(forceRefresh = false): Promise<Record<string, unknown>> {
     const cached = cachedBusinessSettings;
-    if (cached && Date.now() - cached.fetchedAt < BUSINESS_SETTINGS_STALE_TIME_MS) {
+    if (
+      !forceRefresh &&
+      cached &&
+      Date.now() - cached.fetchedAt < BUSINESS_SETTINGS_STALE_TIME_MS
+    ) {
       return cached.value;
     }
 
     const refresh = () => {
-      if (!pendingBusinessSettingsRequest) {
-        pendingBusinessSettingsRequest = apiClient
-          .get<Record<string, unknown>>("/businessSettings/businessSettings")
-          .then((value) => {
-            cachedBusinessSettings = { value, fetchedAt: Date.now() };
-            return value;
-          })
-          .finally(() => {
-            pendingBusinessSettingsRequest = null;
-          });
+      if (!forceRefresh && pendingBusinessSettingsRequest) {
+        return pendingBusinessSettingsRequest;
       }
-      return pendingBusinessSettingsRequest;
+
+      let request: Promise<Record<string, unknown>>;
+      request = apiClient
+        .get<Record<string, unknown>>("/businessSettings/businessSettings")
+        .then((value) => {
+          const safeValue = value && typeof value === "object" ? value : {};
+          // A slower request must not replace settings from a newer forced refresh.
+          if (pendingBusinessSettingsRequest === request) {
+            cachedBusinessSettings = { value: safeValue, fetchedAt: Date.now() };
+          }
+          return safeValue;
+        })
+        .finally(() => {
+          if (pendingBusinessSettingsRequest === request) {
+            pendingBusinessSettingsRequest = null;
+          }
+        });
+      pendingBusinessSettingsRequest = request;
+      return request;
     };
 
-    if (cached) {
-      void refresh().catch((error) => {
+    try {
+      return await refresh();
+    } catch (error) {
+      if (cached) {
         console.warn("Could not refresh cached business settings:", error);
-      });
-      return cached.value;
+        return cached.value;
+      }
+      throw error;
     }
-
-    return refresh();
   },
 
   async getDeliverySettings(): Promise<DeliverySettings> {
@@ -398,14 +421,19 @@ export const settingsService = {
   },
 
   /** Combines business settings, store coordinates, and legacy delivery policy. */
-  async getDeliveryConfiguration(): Promise<StoreDeliverySettings> {
+  async getDeliveryConfiguration(
+    options?: { forceRefresh?: boolean },
+  ): Promise<StoreDeliverySettings> {
     try {
-      const [businessSettings, deliveryDoc] = await Promise.all([
-        this.getBusinessSettings(),
+      const [businessSettingsRaw, deliveryDoc] = await Promise.all([
+        this.getBusinessSettings(Boolean(options?.forceRefresh)).catch(
+          () => ({} as Record<string, unknown>),
+        ),
         readLegacySetting("delivery").catch(() => null),
       ]);
+      const businessSettings = businessSettingsRaw || {};
 
-      if (businessSettings || deliveryDoc) {
+      if (Object.keys(businessSettings).length > 0 || deliveryDoc) {
         const storeAddress = textSetting(
           businessSettings,
           ["storeAddress"],
@@ -432,6 +460,13 @@ export const settingsService = {
           }
           return null;
         };
+        const isValidCoordPair = (lat: number | null, lng: number | null): boolean =>
+          lat !== null &&
+          lng !== null &&
+          Math.abs(lat) <= 90 &&
+          Math.abs(lng) <= 180 &&
+          (lat !== 0 || lng !== 0);
+
         const businessLat = parseCoordinate([
           businessCoordinates["lat"],
           businessCoordinates["latitude"],
@@ -452,39 +487,56 @@ export const settingsService = {
           businessSettings["longitude"],
           businessSettings["lng"],
         ]);
-        const hasValidBusinessCoordinates =
-          businessLat !== null &&
-          businessLng !== null &&
-          Math.abs(businessLat) <= 90 &&
-          Math.abs(businessLng) <= 180 &&
-          (businessLat !== 0 || businessLng !== 0);
+        const hasValidBusinessCoordinates = isValidCoordPair(businessLat, businessLng);
 
-        let configuredStoreCoordinates: { lat: number; lng: number } | null = hasValidBusinessCoordinates
-          ? { lat: businessLat as number, lng: businessLng as number }
-          : await geocodeStoreAddress(storeAddress);
+        const legacyLat = parseCoordinate([
+          legacyCoordinates["lat"],
+          legacyCoordinates["latitude"],
+          deliveryDoc?.["storeLat"],
+        ]);
+        const legacyLng = parseCoordinate([
+          legacyCoordinates["lng"],
+          legacyCoordinates["longitude"],
+          deliveryDoc?.["storeLng"],
+        ]);
+        const hasValidLegacyCoordinates = isValidCoordPair(legacyLat, legacyLng);
 
-        if (!configuredStoreCoordinates) {
-          const legacyLat = parseCoordinate([
-            legacyCoordinates["lat"],
-            legacyCoordinates["latitude"],
-            deliveryDoc?.["storeLat"],
-          ]);
-          const legacyLng = parseCoordinate([
-            legacyCoordinates["lng"],
-            legacyCoordinates["longitude"],
-            deliveryDoc?.["storeLng"],
-          ]);
-          if (
-            legacyLat !== null &&
-            legacyLng !== null &&
-            Math.abs(legacyLat) <= 90 &&
-            Math.abs(legacyLng) <= 180 &&
-            (legacyLat !== 0 || legacyLng !== 0)
-          ) {
-            configuredStoreCoordinates = { lat: legacyLat, lng: legacyLng };
+        const effectiveLat = hasValidBusinessCoordinates
+          ? businessLat
+          : hasValidLegacyCoordinates
+            ? legacyLat
+            : null;
+        const effectiveLng = hasValidBusinessCoordinates
+          ? businessLng
+          : hasValidLegacyCoordinates
+            ? legacyLng
+            : null;
+        const hasValidEffectiveCoordinates = isValidCoordPair(effectiveLat, effectiveLng);
+
+        const normalizedStoreAddr = storeAddress.toLowerCase();
+        const addressMatchesDefaultStore =
+          normalizedStoreAddr.includes("kasipalayam") ||
+          normalizedStoreAddr.includes("gobichettipalayam");
+        const coordsMatchDefaultStore =
+          effectiveLat !== null &&
+          effectiveLng !== null &&
+          Math.abs(effectiveLat - STORE_COORDINATES.lat) < 0.005 &&
+          Math.abs(effectiveLng - STORE_COORDINATES.lng) < 0.005;
+
+        let configuredStoreCoordinates: { lat: number; lng: number } | null = null;
+        if (hasValidEffectiveCoordinates && (!coordsMatchDefaultStore || addressMatchesDefaultStore)) {
+          configuredStoreCoordinates = { lat: effectiveLat as number, lng: effectiveLng as number };
+        } else if (!addressMatchesDefaultStore && storeAddress.trim()) {
+          configuredStoreCoordinates = await geocodeStoreAddress(storeAddress);
+          if (!configuredStoreCoordinates && hasValidEffectiveCoordinates) {
+            configuredStoreCoordinates = { lat: effectiveLat as number, lng: effectiveLng as number };
           }
         }
         configuredStoreCoordinates ||= DEFAULT_DELIVERY_SETTINGS.storeCoordinates;
+
+        const derivedDistrict =
+          getDistrictFromStoreAddress(storeAddress) ||
+          String(deliveryDoc?.["serviceAreaDistrict"] || DEFAULT_DELIVERY_SETTINGS.serviceAreaDistrict);
 
         return {
           deliveryEnabled: deliveryDoc?.["deliveryEnabled"] !== false,
@@ -493,7 +545,7 @@ export const settingsService = {
           storeCoordinates: configuredStoreCoordinates,
           storeName: textSetting(businessSettings, ["storeName"], String(deliveryDoc?.["storeName"] || DEFAULT_DELIVERY_SETTINGS.storeName)),
           storeAddress,
-          serviceAreaDistrict: getDistrictFromStoreAddress(storeAddress) || String(deliveryDoc?.["serviceAreaDistrict"] || DEFAULT_DELIVERY_SETTINGS.serviceAreaDistrict),
+          serviceAreaDistrict: derivedDistrict,
           serviceAreaState: textSetting(businessSettings, ["state"], String(deliveryDoc?.["serviceAreaState"] || DEFAULT_DELIVERY_SETTINGS.serviceAreaState)),
           minOrderValue: finiteSetting(businessSettings["minimumOrderAmount"], Number(deliveryDoc?.["minOrderValue"] ?? 0)),
         };
@@ -523,7 +575,7 @@ export const settingsService = {
           codEnabled: businessSettings["codAllowed"] !== false,
           maxCodAmount: finiteSetting(
             businessSettings["maxCodAmount"],
-            DEFAULT_PAYMENT_SETTINGS.maxCodAmount
+            DEFAULT_PAYMENT_SETTINGS.maxCodAmount ?? 3000
           ),
           ...(paymentDoc?.["qrCodeUrl"] ? { qrCodeUrl: String(paymentDoc["qrCodeUrl"]) } : {}),
         };

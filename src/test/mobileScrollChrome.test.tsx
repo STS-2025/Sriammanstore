@@ -89,8 +89,8 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
   });
 
   it("hides both StoreHeader and BottomNav while scrolling on enabled pages and shows them after stopping", () => {
-    mockPathname = "/product";
-    window.history.replaceState({}, "", "/product");
+    mockPathname = "/orders";
+    window.history.replaceState({}, "", "/orders");
 
     const { container } = render(
       <>
@@ -363,5 +363,47 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close mobile search" }));
     expect(storeHeaderBar.className).not.toContain("hidden md:flex");
     expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
+  });
+
+  it("keeps StoreHeader hidden on mobile when scrolled down on /product until returning to the top", () => {
+    mockPathname = "/product";
+    window.history.replaceState({}, "", "/product");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    expect(header.className).toContain("translate-y-0");
+
+    // Scroll down on Product page -> top header hides
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 240, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("-translate-y-full");
+
+    // Stopping while still scrolled down keeps top header hidden
+    act(() => {
+      vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS * 2);
+    });
+    expect(header.className).toContain("-translate-y-full");
+
+    // Partial scroll up while still scrolled down keeps top header hidden
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 120, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("-translate-y-full");
+
+    // Scrolling back to top restores top header
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 0, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(header.className).toContain("translate-y-0");
   });
 });

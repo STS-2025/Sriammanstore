@@ -13,6 +13,8 @@ import { HelpPage } from "../routes/help";
 import { ProfilePage } from "../routes/profile";
 import { AccountSettingsPage } from "../routes/settings";
 import { ShopPage } from "../routes/shop";
+import { ProductDetailsPage } from "../routes/product";
+import { productService } from "../services/productService";
 import { SignUpPage } from "../routes/sign-up";
 import { ResetPasswordPage } from "../routes/reset-password";
 import { CheckoutPage } from "../routes/checkout";
@@ -334,5 +336,22 @@ describe("Shell-first progressive rendering while data/auth loads", () => {
     );
     expect(screen.getByRole("heading", { name: "Notifications" })).toBeInTheDocument();
     expect(notifRender.container.querySelector(".animate-pulse")).not.toBeNull();
+  });
+
+  it("renders ProductDetailsPage StoreLoadingScreen animation while product details load", () => {
+    vi.spyOn(productService, "getCachedProductByIdSnapshot").mockReturnValue(null);
+    vi.spyOn(productService, "getProductById").mockImplementation(
+      () => new Promise(() => {})
+    );
+
+    const { container } = render(
+      <LanguageProvider>
+        <ProductDetailsPage />
+      </LanguageProvider>
+    );
+
+    const productLoader = container.querySelector('.store-loading-screen[data-route-theme="product"]');
+    expect(productLoader).toBeInTheDocument();
+    expect(screen.getByText("Opening product details…")).toBeInTheDocument();
   });
 });

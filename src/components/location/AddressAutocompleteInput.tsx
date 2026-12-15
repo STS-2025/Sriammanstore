@@ -61,6 +61,9 @@ export function AddressAutocompleteInput({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
+  const biasLat = biasCoordinates?.lat;
+  const biasLng = biasCoordinates?.lng;
+
   useEffect(() => {
     if (!userTypedRef.current) return;
 
@@ -78,7 +81,10 @@ export function AddressAutocompleteInput({
       void searchAddressSuggestions({
         query: cleanQuery,
         mode,
-        biasCoordinates,
+        biasCoordinates:
+          typeof biasLat === "number" && typeof biasLng === "number"
+            ? { lat: biasLat, lng: biasLng }
+            : null,
         signal: controller.signal,
       })
         .then((items) => {
@@ -104,7 +110,7 @@ export function AddressAutocompleteInput({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [value, mode, biasCoordinates, debounceMs]);
+  }, [value, mode, biasLat, biasLng, debounceMs]);
 
   const handleSelectSuggestion = async (suggestion: AddressAutocompleteSuggestion) => {
     userTypedRef.current = false;

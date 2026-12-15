@@ -16,6 +16,12 @@ import {
   CANONICAL_CUSTOMER_ID_RE,
 } from "./legacyCartAddressAdapter";
 import { OFFICIAL_COIN_CONVERSION_RATE } from "./coinService";
+import {
+  classifyOrderStatusText,
+  collectDocStatusCandidates,
+  highestMilestoneStageFromRaw,
+  ORDER_STATUS_CANDIDATE_KEYS,
+} from "../utils/orderLifecycle";
 
 /**
  * Validates whether an order belongs to POS/ERP/in-store operations rather
@@ -105,136 +111,127 @@ export function normalizeLegacyOrderStatus(docOrValue: unknown): {
   rawStatus: string;
   isUnknown: boolean;
 } {
-  let rawCandidate = "";
-
   if (typeof docOrValue === "string") {
-    rawCandidate = docOrValue.trim();
-  } else if (typeof docOrValue === "object" && docOrValue !== null) {
-    const doc = docOrValue as Record<string, unknown>;
-
-    // Order of precedence for status fields observed in legacy audit:
-    const candidates = [
-      doc["operationalStatus"],
-      doc["deliveryStatus"],
-      doc["dispatchStatus"],
-      doc["orderStatus"],
-      doc["currentStage"],
-      doc["stage"],
-      doc["lifecycleStage"],
-      doc["status"],
-      doc["pickStatus"],
-      (doc["delivery"] as any)?.status,
-      (doc["shipping"] as any)?.status,
-    ];
-
-    for (const c of candidates) {
-      if (typeof c === "string" && c.trim().length > 0) {
-        rawCandidate = c.trim();
-        break;
-      }
-    }
-
-    // Fallback: check statusHistory or timeline array if candidates are empty
+    const rawCandidate = docOrValue.trim();
     if (!rawCandidate) {
-      const history = doc["statusHistory"] || doc["timeline"];
-      if (Array.isArray(history) && history.length > 0) {
-        const lastEntry = history[history.length - 1];
-        if (typeof lastEntry === "string" && lastEntry.trim()) {
-          rawCandidate = lastEntry.trim();
-        } else if (typeof lastEntry === "object" && lastEntry !== null) {
-          const entryStatus = (lastEntry as any).status || (lastEntry as any).stage;
-          if (typeof entryStatus === "string" && entryStatus.trim()) {
-            rawCandidate = entryStatus.trim();
-          }
-        }
-      }
+      return { status: "pending", rawStatus: "", isUnknown: false };
+    }
+    const classified = classifyOrderStatusText(rawCandidate);
+    return {
+      status: classified.status,
+      rawStatus: rawCandidate,
+      isUnknown: classified.isUnknown,
+    };
+  }
+
+  if (typeof docOrValue !== "object" || docOrValue === null) {
+    return { status: "pending", rawStatus: "", isUnknown: false };
+  }
+
+  const doc = docOrValue as Record<string, unknown>;
+  const directCandidates: string[] = [];
+  for (const key of ORDER_STATUS_CANDIDATE_KEYS) {
+    const val = doc[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      directCandidates.push(val.trim());
+    }
+  }
+  const nestedDeliveryStatus = (doc["delivery"] as Record<string, unknown> | undefined)?.["status"];
+  if (typeof nestedDeliveryStatus === "string" && nestedDeliveryStatus.trim().length > 0) {
+    directCandidates.push(nestedDeliveryStatus.trim());
+  }
+  const nestedShippingStatus = (doc["shipping"] as Record<string, unknown> | undefined)?.["status"];
+  if (typeof nestedShippingStatus === "string" && nestedShippingStatus.trim().length > 0) {
+    directCandidates.push(nestedShippingStatus.trim());
+  }
+
+  // Terminal direct status takes precedence (cancelled / returned / failed)
+  for (const candidate of directCandidates) {
+    const classified = classifyOrderStatusText(candidate);
+    if (!classified.isUnknown && (classified.status === "cancelled" || classified.status === "returned")) {
+      return {
+        status: classified.status,
+        rawStatus: candidate,
+        isUnknown: false,
+      };
     }
   }
 
-  if (!rawCandidate) {
+  const allCandidates = collectDocStatusCandidates(doc);
+  let bestKnown: {
+    candidate: string;
+    classified: ReturnType<typeof classifyOrderStatusText>;
+  } | null = null;
+
+  for (const candidate of allCandidates) {
+    const classified = classifyOrderStatusText(candidate);
+    if (classified.isUnknown) continue;
+    if (classified.status === "cancelled" || classified.status === "returned") {
+      // Only treat history terminal entry as active when no non-terminal direct field surpassed it
+      if (directCandidates.length === 0) {
+        return {
+          status: classified.status,
+          rawStatus: candidate,
+          isUnknown: false,
+        };
+      }
+      continue;
+    }
+    if (!bestKnown || classified.progressionRank > bestKnown.classified.progressionRank) {
+      bestKnown = { candidate, classified };
+    }
+  }
+
+  // Never regress to an earlier stage if timestamp milestones explicitly confirm a later stage
+  const milestoneStage = highestMilestoneStageFromRaw(doc);
+  if (bestKnown) {
+    if (milestoneStage > bestKnown.classified.stageIndex && bestKnown.classified.stageIndex < 5) {
+      const milestoneStatusMap: Record<number, { status: OrderStatus; rawStatus: string }> = {
+        1: { status: "pending", rawStatus: "Order Confirmed" },
+        2: {
+          status: doc["packedAt"] || doc["packed_at"] ? "packed" : "processing",
+          rawStatus: doc["packedAt"] || doc["packed_at"] ? "Packed" : "Processing",
+        },
+        3: { status: "in transit", rawStatus: "Dispatched" },
+        4: { status: "in transit", rawStatus: "Out for Delivery" },
+      };
+      const upgraded = milestoneStatusMap[milestoneStage];
+      if (upgraded) {
+        return { ...upgraded, isUnknown: false };
+      }
+    }
     return {
-      status: "pending",
-      rawStatus: "",
+      status: bestKnown.classified.status,
+      rawStatus: bestKnown.candidate,
       isUnknown: false,
     };
   }
 
-  const normalized = rawCandidate
-    .toLowerCase()
-    .replace(/[_-]+/g, " ")
-    .trim();
-
-  // Mapping to frontend OrderStatus union:
-  // "pending" | "processing" | "packed" | "in transit" | "delivered" | "cancelled" | "returned"
-
-  if (
-    normalized === "pending" ||
-    normalized === "order confirmed" ||
-    normalized === "order placed" ||
-    normalized === "confirmed" ||
-    normalized === "placed" ||
-    normalized === "created"
-  ) {
-    return { status: "pending", rawStatus: rawCandidate, isUnknown: false };
+  if (milestoneStage > 0) {
+    const milestoneFallback: Record<number, { status: OrderStatus; rawStatus: string }> = {
+      1: { status: "pending", rawStatus: "Order Confirmed" },
+      2: { status: "processing", rawStatus: "Processing" },
+      3: { status: "in transit", rawStatus: "Dispatched" },
+      4: { status: "in transit", rawStatus: "Out for Delivery" },
+    };
+    const upgraded = milestoneFallback[milestoneStage];
+    if (upgraded) {
+      return { ...upgraded, isUnknown: false };
+    }
   }
 
-  if (
-    normalized === "processing" ||
-    normalized === "packing" ||
-    normalized === "preparing" ||
-    normalized === "in progress"
-  ) {
-    return { status: "processing", rawStatus: rawCandidate, isUnknown: false };
+  if (allCandidates.length > 0 && allCandidates[0]) {
+    return {
+      status: "pending",
+      rawStatus: allCandidates[0],
+      isUnknown: true,
+    };
   }
 
-  if (
-    normalized === "packed" ||
-    normalized === "ready for dispatch" ||
-    normalized === "bagged" ||
-    normalized === "quality checked"
-  ) {
-    return { status: "packed", rawStatus: rawCandidate, isUnknown: false };
-  }
-
-  if (
-    normalized === "in transit" ||
-    normalized === "out for delivery" ||
-    normalized === "dispatched" ||
-    normalized === "shipped" ||
-    normalized === "on the way" ||
-    normalized === "picked up"
-  ) {
-    return { status: "in transit", rawStatus: rawCandidate, isUnknown: false };
-  }
-
-  if (normalized === "delivered" || normalized === "completed") {
-    return { status: "delivered", rawStatus: rawCandidate, isUnknown: false };
-  }
-
-  if (
-    normalized === "cancelled" ||
-    normalized === "canceled" ||
-    normalized === "rejected" ||
-    normalized === "failed"
-  ) {
-    return { status: "cancelled", rawStatus: rawCandidate, isUnknown: false };
-  }
-
-  if (
-    normalized === "returned" ||
-    normalized === "refunded" ||
-    normalized === "return requested"
-  ) {
-    return { status: "returned", rawStatus: rawCandidate, isUnknown: false };
-  }
-
-  // Unknown or unmapped legacy status:
-  // Do NOT silently convert to a misleading status. Keep safe active status "pending"
-  // but explicitly flag as isUnknown and preserve rawStatus.
   return {
     status: "pending",
-    rawStatus: rawCandidate,
-    isUnknown: true,
+    rawStatus: "",
+    isUnknown: false,
   };
 }
 
@@ -342,6 +339,7 @@ export function normalizeLegacyAddress(doc: Record<string, unknown>): {
 export function normalizeLegacyDelivery(doc: Record<string, unknown>): {
   type: "standard" | "express";
   slot: string;
+  scheduledDate?: string;
   estimatedTime?: string;
   driver?: {
     name: string;
@@ -368,6 +366,14 @@ export function normalizeLegacyDelivery(doc: Record<string, unknown>): {
         ? "Instant 60-Min Express Dispatch"
         : "Standard Scheduled Delivery")
   );
+  const rawScheduledDate =
+    del["scheduledDate"] ||
+    del["slotDate"] ||
+    doc["scheduledDeliveryDate"];
+  const scheduledDate =
+    typeof rawScheduledDate === "string" && rawScheduledDate.trim()
+      ? rawScheduledDate.trim()
+      : undefined;
 
   const estimatedTime = del["estimatedTime"]
     ? String(del["estimatedTime"])
@@ -390,6 +396,7 @@ export function normalizeLegacyDelivery(doc: Record<string, unknown>): {
   return {
     type,
     slot,
+    ...(scheduledDate ? { scheduledDate } : {}),
     estimatedTime,
     ...(driver ? { driver } : {}),
   };
@@ -757,10 +764,25 @@ export function reconcileCustomerOrders(params: {
           status: resolvedTerminalStatus,
         };
       } else {
-        // Top-level may have newer operational status from Admin
+        // Top-level may have newer operational status from Admin, but keep the higher known stage if one record is stale at pending
+        const topStatus = normalizeLegacyOrderStatus(pair.top);
+        const topRank = topStatus.isUnknown ? -1 : classifyOrderStatusText(topStatus.rawStatus).progressionRank;
+        const nestedRank = nestedStatus.isUnknown ? -1 : classifyOrderStatusText(nestedStatus.rawStatus).progressionRank;
+        const preserveNestedStage =
+          topStatus.status !== "cancelled" &&
+          topStatus.status !== "returned" &&
+          nestedRank > topRank &&
+          nestedStatus.rawStatus;
+
         mergedRaw = {
           ...pair.nested,
           ...pair.top,
+          ...(preserveNestedStage
+            ? {
+                operationalStatus: nestedStatus.rawStatus,
+                status: nestedStatus.rawStatus,
+              }
+            : {}),
           delivery: {
             ...((pair.nested["delivery"] as any) || {}),
             ...((pair.top["delivery"] as any) || {}),

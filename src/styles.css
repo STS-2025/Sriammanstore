@@ -1251,6 +1251,36 @@ dialog.product-zoom-dialog::backdrop {
   animation: route-truck-drive 1.5s ease-in-out infinite;
 }
 
+/* Specific Order Details: milestone ring & receipt badge */
+.route-order-details-ring {
+  position: absolute;
+  width: 128px;
+  height: 128px;
+  border-radius: 9999px;
+  border: 2.5px dashed color-mix(in srgb, var(--route-accent, #0f766e) 42%, transparent);
+  animation: route-spin-slow 8s linear infinite;
+}
+.route-order-details-badge {
+  animation: route-orb-bob 1.5s ease-in-out infinite;
+}
+.route-order-details-steps {
+  position: absolute;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.route-order-details-steps span {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--route-accent, #0f766e);
+  animation: route-sparkle-pop 1.2s ease-in-out infinite;
+}
+.route-order-details-steps span:nth-child(2) { animation-delay: 0.2s; }
+.route-order-details-steps span:nth-child(3) { animation-delay: 0.4s; }
+.route-order-details-steps span:nth-child(4) { animation-delay: 0.6s; }
+
 /* Wishlist: heartbeat & floating hearts */
 .route-wishlist-pulse {
   animation: route-heartbeat 1.25s ease-in-out infinite;
@@ -1723,4 +1753,47 @@ input[type="search"]::-ms-reveal {
   display: none;
   width: 0;
   height: 0;
+}
+
+/* Live GPS location tracking animation */
+.gps-track-button-active {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(0, 107, 68, 0.5);
+  background: linear-gradient(
+    110deg,
+    rgba(0, 107, 68, 0.08) 25%,
+    rgba(16, 185, 129, 0.22) 50%,
+    rgba(0, 107, 68, 0.08) 75%
+  );
+  background-size: 220% 100%;
+  animation: route-shimmer-sweep 1.35s linear infinite;
+}
+
+.gps-radar-ring {
+  animation: route-radar-expand 1.25s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.gps-radar-ring-delayed {
+  animation: route-radar-expand 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.45s infinite;
+}
+
+.gps-live-scan-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(16, 185, 129, 0.15) 0%,
+    rgba(5, 150, 105, 0.9) 50%,
+    rgba(16, 185, 129, 0.15) 100%
+  );
+  background-size: 200% 100%;
+  animation: route-shimmer-sweep 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gps-track-button-active,
+  .gps-radar-ring,
+  .gps-radar-ring-delayed,
+  .gps-live-scan-bar {
+    animation: none;
+  }
 }

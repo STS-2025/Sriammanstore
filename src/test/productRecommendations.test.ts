@@ -109,6 +109,74 @@ describe("Product Recommendations Engine", () => {
       const limited = getSimilarProducts(groundnutOil, mockProducts, { limit: 1 });
       expect(limited).toHaveLength(1);
     });
+
+    it("never mixes staples/pulses into Home Care & Cleaning similar products even with shared tags or stale slugs", () => {
+      const comfort: Product = {
+        ...groundnutOil,
+        id: "prod-mwolhp43",
+        name: "Comfort Morning Fresh Fabric Conditioner",
+        category: "Home Care & Cleaning",
+        categorySlug: "staples-grains",
+        subCategory: "Fabric Care",
+        brand: "Comfort",
+        tags: ["Popular", "Best Seller", "Fresh"],
+        extraction: undefined,
+      };
+      const surfExcel: Product = {
+        ...groundnutOil,
+        id: "prod-homecare-2",
+        name: "Surf Excel Easy Wash Detergent",
+        category: "Home Care & Cleaning",
+        categorySlug: "home-care-cleaning",
+        subCategory: "Detergent",
+        brand: "Surf Excel",
+        tags: ["Popular", "Best Seller", "Fresh"],
+        extraction: undefined,
+      };
+      const otherFabricCare: Product = {
+        ...groundnutOil,
+        id: "prod-homecare-3",
+        name: "Comfort Pure Fabric Conditioner",
+        category: "Home Care & Cleaning",
+        categorySlug: "home-care-and-cleaning",
+        subCategory: "Fabric Care",
+        brand: "Comfort",
+        tags: ["Fresh"],
+        extraction: undefined,
+      };
+      const avaraiParuppu: Product = {
+        ...ponniRice,
+        id: "prod-avarai",
+        name: "AVARAI PARUPPU",
+        category: "Grains, Rice & Other Staples",
+        categorySlug: "staples-grains",
+        subCategory: "Pulses",
+        tags: ["Popular", "Best Seller", "Fresh", "Veg"],
+        extraction: undefined,
+      };
+      const choyaChunks: Product = {
+        ...ponniRice,
+        id: "prod-choya",
+        name: "CHOYA CHUNKS BIG",
+        category: "Grains, Rice & Other Staples",
+        categorySlug: "staples-grains",
+        subCategory: "Soya & Protein",
+        tags: ["Popular", "Best Seller", "Fresh", "Veg"],
+        extraction: undefined,
+      };
+
+      const similar = getSimilarProducts(comfort, [
+        comfort,
+        avaraiParuppu,
+        choyaChunks,
+        surfExcel,
+        otherFabricCare,
+      ]);
+
+      expect(similar.map((p) => p.id)).toEqual(["prod-homecare-3", "prod-homecare-2"]);
+      expect(similar.every((p) => p.category === "Home Care & Cleaning")).toBe(true);
+      expect(getComplementaryProducts(comfort, [avaraiParuppu, choyaChunks])).toHaveLength(0);
+    });
   });
 
   describe("2. Complementary Products (Complete Your Traditional Kitchen Basket)", () => {

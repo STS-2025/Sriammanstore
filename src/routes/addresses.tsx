@@ -123,6 +123,12 @@ export function AddressesPage() {
       lng: validPosition?.lng ?? 0,
     });
     setShowModal(true);
+    void settingsService
+      .getDeliveryConfiguration({ forceRefresh: true })
+      .then((freshConfig) => {
+        setDeliveryConfig(freshConfig);
+      })
+      .catch(() => {});
   };
 
   const handleOpenEditModal = (address: Address) => {
@@ -148,6 +154,12 @@ export function AddressesPage() {
       lng: address.lng || 0,
     });
     setShowModal(true);
+    void settingsService
+      .getDeliveryConfiguration({ forceRefresh: true })
+      .then((freshConfig) => {
+        setDeliveryConfig(freshConfig);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -200,7 +212,7 @@ export function AddressesPage() {
       setAddressesError(null);
       const [list, config] = await Promise.all([
         addressService.getAddresses(user.id),
-        settingsService.getDeliveryConfiguration(),
+        settingsService.getDeliveryConfiguration({ forceRefresh: true }),
       ]);
       setAddresses(list || []);
       setDeliveryConfig(config);

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createFileRoute, useSearch, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import {
   WishlistImageAnimationOverlay,
@@ -13,7 +14,8 @@ import { productService } from "../services/productService";
 import { applyCatalogUpdateToProductList } from "../services/catalogDataSource";
 import type { Product, ProductReview } from "../types";
 import { ProductCard } from "../components/product/ProductCard";
-import { resolveOptionDisplayDetails, sortProductOptions } from "../lib/productUtils";
+import { ProductShareDialog, ShareArrowIcon, buildProductShareUrl } from "../components/product/ProductShareDialog";
+import { buildCartKey, resolveOptionDisplayDetails, sortProductOptions } from "../lib/productUtils";
 import { getSimilarProducts, getComplementaryProducts } from "../lib/recommendationUtils";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
@@ -45,6 +47,7 @@ export const Route = createFileRoute("/product")({
       { name: "description", content: "Farm-fresh groceries and wood-pressed oils." },
     ],
   }),
+  pendingComponent: () => <StoreLoadingScreen routePath="/product" />,
   component: ProductDetailsPage,
 });
 
@@ -82,7 +85,7 @@ export function ProductDetailsPage() {
   }, [searchParams.ref]);
 
   const { user } = useAuth();
-  const { addToCart, cartCount } = useCart();
+  const { addToCart, cartCount, items: cartItems = [], getItemQuantity } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
 
@@ -109,6 +112,7 @@ export function ProductDetailsPage() {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
+  const [shareUrl, setShareUrl] = useState("");
   const inlineTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const imageSwipeRef = useRef(false);
   const [quantity, setQuantity] = useState(1);
@@ -255,9 +259,10 @@ export function ProductDetailsPage() {
   if (loading) {
     return (
       <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
+        <StoreLoadingScreen routePath="/product" />
         <StoreHeader />
         <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] items-center px-margin-desktop pb-16 pt-20">
-          <div className="animate-pulse flex flex-col md:flex-row gap-8">
+          <div className="animate-pulse flex w-full flex-col md:flex-row gap-8">
             <div className="md:w-1/2 aspect-square bg-surface-container-low rounded-3xl"></div>
             <div className="md:w-1/2 space-y-4">
               <div className="h-8 bg-surface-container-low rounded w-3/4"></div>
@@ -348,6 +353,43 @@ export function ProductDetailsPage() {
       ? Math.round(((currentOption.mrp - currentPrice) / currentOption.mrp) * 100)
       : 0;
 
+  const selectedOptionCartKey = buildCartKey(
+    product.id,
+    selectedOptIndex,
+    currentOption.unit,
+    currentOption.unitSize
+  );
+  const selectedVariantCartQty = (() => {
+    const directQty = getItemQuantity?.(selectedOptionCartKey) ?? 0;
+    if (directQty > 0) return directQty;
+
+    const matchingItem = cartItems.find((item) => {
+      if ((item.cartKey || item.id) === selectedOptionCartKey) return true;
+      const matchesSourceProduct =
+        Boolean(currentOption.sourceProductId) && item.productId === currentOption.sourceProductId;
+      if (item.productId !== product.id && !matchesSourceProduct) return false;
+      return (
+        item.optionIndex === selectedOptIndex ||
+        (item.unit === currentOption.unit &&
+          String(item.unitSize) === String(currentOption.unitSize))
+      );
+    });
+    return matchingItem?.quantity ?? 0;
+  })();
+
+  const totalProductCartQty = (() => {
+    const relatedProductIds = new Set<string>([product.id]);
+    for (const opt of product.options) {
+      if (opt.sourceProductId) relatedProductIds.add(opt.sourceProductId);
+    }
+    return cartItems.reduce((sum, item) => {
+      return relatedProductIds.has(item.productId) ? sum + item.quantity : sum;
+    }, 0);
+  })();
+
+  const productInCartCount =
+    selectedVariantCartQty > 0 ? selectedVariantCartQty : totalProductCartQty;
+
   const handleAddToCart = async () => {
     try {
       await addToCart(product, selectedOptIndex, quantity);
@@ -375,6 +417,16 @@ export function ProductDetailsPage() {
       toast.error(err.message || "Could not update wishlist");
       return false;
     }
+  };
+
+  const handleShareProduct = () => {
+    setShareUrl(
+      buildProductShareUrl({
+        productId: selectedOptionSnapshot?.sourceProductId || product.id,
+        origin: window.location.origin,
+        referralCode: user?.referralCode || user?.id,
+      })
+    );
   };
 
   const openImageZoom = () => {
@@ -452,14 +504,29 @@ export function ProductDetailsPage() {
             {/* Gallery Column (Top half of mobile viewport) */}
             <div className="relative lg:col-span-6 flex flex-col lg:flex-row items-stretch lg:items-start gap-2 sm:gap-3">
               <div className="order-1 lg:order-2 relative min-w-0 w-full lg:flex-1 bg-surface-container-lowest rounded-3xl shadow-sm overflow-hidden group border border-outline-variant/20">
-                <WishlistHeartButton
-                  active={wishlisted}
-                  onToggle={handleToggleWishlist}
-                  size="md"
-                  ariaLabel="Add to wishlist"
-                  activeAriaLabel="Remove from wishlist"
-                  className="absolute right-2 top-2 z-20 flex h-8 w-8 sm:h-11 sm:w-11 items-center justify-center rounded-full border border-outline-variant/20 bg-surface-container-lowest/95 text-on-surface shadow-md transition-colors hover:bg-surface-container-low sm:right-4 sm:top-4"
-                />
+                <div
+                  data-testid="product-hero-actions"
+                  className="absolute right-2 top-2 z-20 flex flex-col items-center gap-1.5 sm:right-4 sm:top-4 sm:gap-2"
+                >
+                  <WishlistHeartButton
+                    active={wishlisted}
+                    onToggle={handleToggleWishlist}
+                    size="md"
+                    ariaLabel="Add to wishlist"
+                    activeAriaLabel="Remove from wishlist"
+                    className="flex h-8 w-8 sm:h-11 sm:w-11 items-center justify-center rounded-full border border-outline-variant/20 bg-surface-container-lowest/95 text-on-surface shadow-md transition-colors hover:bg-surface-container-low"
+                  />
+                  <button
+                    type="button"
+                    data-testid="product-hero-share-btn"
+                    onClick={handleShareProduct}
+                    aria-label={`Share ${activeDetails.name}`}
+                    title="Share product"
+                    className="flex h-8 w-8 sm:h-11 sm:w-11 items-center justify-center rounded-full border border-outline-variant/20 bg-surface-container-lowest/95 text-on-surface-variant shadow-md transition-colors hover:bg-surface-container-low hover:text-primary cursor-pointer"
+                  >
+                    <ShareArrowIcon className="h-[22px] w-[22px] sm:h-5 sm:w-5" />
+                  </button>
+                </div>
 
                 {/* Main Large Image */}
                 <div
@@ -761,9 +828,9 @@ export function ProductDetailsPage() {
                           triggerQtyJustPopped();
                         }}
                         aria-label="Decrease quantity"
-                        className="w-9 h-9 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-9 h-9 rounded-xl bg-primary hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[18px]">remove</span>
+                        <span className="material-symbols-outlined text-white text-[18px]">remove</span>
                       </button>
                       <span
                         data-testid="product-quantity-value"
@@ -780,9 +847,9 @@ export function ProductDetailsPage() {
                           triggerQtyJustPopped();
                         }}
                         aria-label="Increase quantity"
-                        className="w-9 h-9 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-9 h-9 rounded-xl bg-primary hover:bg-surface-container text-on-surface font-extrabold text-lg flex items-center justify-center transition-colors cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[18px]">add</span>
+                        <span className="material-symbols-outlined text-white text-[18px]">add</span>
                       </button>
                     </div>
                   )}
@@ -792,7 +859,11 @@ export function ProductDetailsPage() {
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      aria-label={`Add to Cart • ₹${currentPrice * quantity}`}
+                      aria-label={
+                        productInCartCount > 0
+                          ? `Add to Cart • ₹${currentPrice * quantity} (${productInCartCount} in cart)`
+                          : `Add to Cart • ₹${currentPrice * quantity}`
+                      }
                       className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2.5 font-headline-sm text-xs font-bold shadow-md transition-all hover:shadow-lg active:scale-[0.98] cursor-pointer sm:rounded-2xl sm:px-4 sm:py-2.5 sm:text-sm sm:gap-2 ${
                         justAddedToCart
                           ? "action-pop-sparkle bg-emerald-600 text-white hover:bg-emerald-700"
@@ -807,6 +878,14 @@ export function ProductDetailsPage() {
                           ? "Added to Cart ✓"
                           : `Add to Cart • ₹${currentPrice * quantity}`}
                       </span>
+                      {!justAddedToCart && productInCartCount > 0 && (
+                        <span
+                          data-testid="product-in-cart-count"
+                          className="ml-0.5 inline-flex items-center rounded-xs bg-white/20 px-1.5 py-0.5 text-[14px] font-black leading-none text-white sm:px-2 sm:text-[11px]"
+                        >
+                          {productInCartCount} in cart
+                        </span>
+                      )}
                     </button>
                   ) : (
                     <button
@@ -1292,6 +1371,13 @@ export function ProductDetailsPage() {
           />
         </Suspense>
       )}
+
+      <ProductShareDialog
+        isOpen={Boolean(shareUrl)}
+        productName={activeDetails.name}
+        shareUrl={shareUrl}
+        onClose={() => setShareUrl("")}
+      />
 
       <StoreFooter />
       <BottomNav />

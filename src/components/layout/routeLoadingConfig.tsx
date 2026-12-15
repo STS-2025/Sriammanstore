@@ -11,6 +11,7 @@ import {
   KeyRound,
   MapPin,
   Package,
+  PackageCheck,
   Settings,
   ShieldCheck,
   ShoppingBasket,
@@ -39,8 +40,17 @@ function normalizeRoutePath(rawPath?: string | null): string {
   return pathOnly.toLowerCase();
 }
 
+function extractQueryOrderId(rawPath?: string | null): string | null {
+  if (!rawPath) return null;
+  const queryPart = rawPath.split("?")[1]?.split("#")[0];
+  if (!queryPart) return null;
+  const orderId = new URLSearchParams(queryPart).get("id")?.trim();
+  return orderId || null;
+}
+
 export function getRouteLoadingConfig(routePath?: string | null): RouteLoadingConfig {
   const path = normalizeRoutePath(routePath);
+  const queryOrderId = extractQueryOrderId(routePath);
 
   if (path === "/shop") {
     return {
@@ -120,6 +130,30 @@ export function getRouteLoadingConfig(routePath?: string | null): RouteLoadingCo
           </span>
           <div className="route-loader-badge">
             <ShieldCheck size={40} strokeWidth={1.9} />
+          </div>
+        </div>
+      ),
+    };
+  }
+
+  if (path === "/order-details" || (path === "/orders" && queryOrderId)) {
+    return {
+      key: "order-details",
+      label: queryOrderId ? `Loading order #${queryOrderId}…` : "Loading order details…",
+      footnote: "Preparing delivery timeline, items & invoice",
+      accentColor: "#0f766e",
+      accentSoft: "rgb(15 118 110 / 13%)",
+      renderScene: () => (
+        <div className="route-loader-stage route-anim-order-details" aria-hidden="true">
+          <span className="route-order-details-ring" />
+          <div className="route-loader-badge route-order-details-badge">
+            <PackageCheck size={38} strokeWidth={1.9} />
+          </div>
+          <div className="route-order-details-steps">
+            <span />
+            <span />
+            <span />
+            <span />
           </div>
         </div>
       ),

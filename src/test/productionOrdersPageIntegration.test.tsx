@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { authManager } from "../services/authAdapter";
 import { orderService } from "../services/orderService";
 import { productService } from "../services/productService";
@@ -518,7 +519,14 @@ describe("Production Orders Page Integration Suite", () => {
         makeOrder({ orderId: "ORD-OTHER", status: "delivered" }),
       ]);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
       await waitFor(() => expect(screen.getByTestId("order-details-view")).toBeTruthy());
       expect(screen.getByTestId("order-progress-timeline")).toBeTruthy();
       expect(screen.getByRole("img", { name: "Cold Pressed Groundnut Oil product image" }).getAttribute("src")).toBe("https://example.com/oil.jpg");
@@ -535,7 +543,14 @@ describe("Production Orders Page Integration Suite", () => {
       mockSearch.id = "ORD-NOT-MINE";
       vi.spyOn(orderService, "getOrders").mockResolvedValue([makeOrder({ orderId: "ORD-OWN" })]);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
       await waitFor(() => expect(screen.getByTestId("order-not-found")).toBeTruthy());
       expect(screen.queryByText("ORD-OWN")).toBeNull();
     });
@@ -574,6 +589,209 @@ describe("Production Orders Page Integration Suite", () => {
       expect(failed.at(-1)?.label).toBe("Failed");
     });
 
+    it("maps Admin lifecycle stages (Confirmed, Picked, Packed, Dispatched, Out for Delivery, Delivered) to the 6 user milestones without going back to pending", () => {
+      const stages = buildOrderTimeline(makeOrder({ status: "pending" })).map((s) => s.label);
+      expect(stages).toEqual([
+        "Order Placed",
+        "Order Confirmed",
+        "Processing",
+        "Dispatched",
+        "Out for Delivery",
+        "Delivered",
+      ]);
+
+      const confirmed = buildOrderTimeline(
+        makeOrder({
+          status: "pending",
+          rawStatus: "Confirmed",
+          rawOrder: { confirmedAt: "2026-12-12T08:07:00.000Z" },
+        }),
+      );
+      expect(confirmed[0]?.state).toBe("completed");
+      expect(confirmed[1]?.state).toBe("current");
+      expect(confirmed[1]?.timestamp).toBe("2026-12-12T08:07:00.000Z");
+
+      const picked = buildOrderTimeline(
+        makeOrder({
+          status: "processing",
+          rawStatus: "Picked",
+          rawOrder: {
+            confirmedAt: "2026-12-12T08:07:00.000Z",
+            pickedAt: "2026-12-12T08:08:00.000Z",
+          },
+        }),
+      );
+      expect(picked[1]?.state).toBe("completed");
+      expect(picked[2]?.state).toBe("current");
+      expect(picked[2]?.timestamp).toBe("2026-12-12T08:08:00.000Z");
+
+      const packed = buildOrderTimeline(
+        makeOrder({
+          status: "packed",
+          rawStatus: "Packed",
+          rawOrder: {
+            pickedAt: "2026-12-12T08:08:00.000Z",
+            packedAt: "2026-12-12T08:10:00.000Z",
+          },
+        }),
+      );
+      expect(packed[2]?.state).toBe("current");
+      expect(packed[2]?.timestamp).toBe("2026-12-12T08:10:00.000Z");
+
+      const outForDeliveryAfterAdminStages = buildOrderTimeline(
+        makeOrder({
+          status: "in transit",
+          rawStatus: "Out for Delivery",
+          rawOrder: {
+            confirmedAt: "2026-12-12T08:07:00.000Z",
+            pickedAt: "2026-12-12T08:08:00.000Z",
+            packedAt: "2026-12-12T08:10:00.000Z",
+            dispatchedAt: "2026-12-12T08:12:00.000Z",
+          },
+        }),
+      );
+      expect(outForDeliveryAfterAdminStages[0]?.state).toBe("completed");
+      expect(outForDeliveryAfterAdminStages[1]?.state).toBe("completed");
+      expect(outForDeliveryAfterAdminStages[2]?.state).toBe("completed");
+      expect(outForDeliveryAfterAdminStages[3]?.state).toBe("completed");
+      expect(outForDeliveryAfterAdminStages[4]?.state).toBe("current");
+      expect(outForDeliveryAfterAdminStages[5]?.state).toBe("pending");
+    });
+
+    it("displays user-facing Order Confirmed and Processing badges instead of Pending when status advances", async () => {
+      authManager.setMode("production");
+      mockAuthUser = ONCUS_USER;
+      vi.spyOn(orderService, "getOrders").mockResolvedValue([
+        makeOrder({ orderId: "ORD-CONF", status: "pending", rawStatus: "Confirmed" }),
+        makeOrder({ orderId: "ORD-PICK", status: "processing", rawStatus: "Picked" }),
+      ]);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
+      await waitFor(() => expect(screen.getByTestId("orders-list-view")).toBeTruthy());
+
+      expect(screen.getByText("Order Confirmed")).toBeTruthy();
+      expect(screen.getByText("Processing")).toBeTruthy();
+      expect(screen.queryByText(/^pending$/i)).toBeNull();
+    });
+
+    it("renders orders loading animation while orders list loads and order-details loading animation for a specific order ID", async () => {
+      authManager.setMode("production");
+      mockAuthUser = ONCUS_USER;
+      vi.spyOn(orderService, "getOrders").mockImplementation(() => new Promise(() => {}));
+
+      mockSearch.id = undefined;
+      const listClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container: listContainer, unmount: unmountList } = render(
+        <QueryClientProvider client={listClient}>
+          <OrdersPage />
+        </QueryClientProvider>,
+      );
+      expect(listContainer.querySelector('.store-loading-screen[data-route-theme="orders"]')).toBeTruthy();
+      expect(screen.getByTestId("orders-list-loading-skeleton")).toBeTruthy();
+      expect(screen.getByText("Tracking your orders…")).toBeTruthy();
+      unmountList();
+
+      mockSearch.id = "ORD-9365";
+      const detailsClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container: detailsContainer } = render(
+        <QueryClientProvider client={detailsClient}>
+          <OrdersPage />
+        </QueryClientProvider>,
+      );
+      expect(detailsContainer.querySelector('.store-loading-screen[data-route-theme="order-details"]')).toBeTruthy();
+      expect(screen.getByTestId("order-details-loading-skeleton")).toBeTruthy();
+      expect(screen.getByText("Loading order #ORD-9365…")).toBeTruthy();
+    });
+
+    it("renders the mobile order details layout cards, WhatsApp Help bar, and order actions while preserving StoreHeader", async () => {
+      authManager.setMode("production");
+      mockAuthUser = ONCUS_USER;
+      mockSearch.id = "ORD-2895";
+      vi.spyOn(orderService, "getOrders").mockResolvedValue([
+        makeOrder({
+          orderId: "ORD-2895",
+          status: "delivered",
+          payment: { method: "cod", status: "pending_cod" },
+          pricingSummary: {
+            subtotal: 570,
+            productSavings: 44,
+            deliveryFee: 0,
+            coinDiscount: 0,
+            couponDiscount: 0,
+            totalAmount: 570,
+          },
+          orderRating: {
+            rating: 4,
+            comment: "Ok",
+            submittedAt: "2026-12-15T07:26:00.000Z",
+            ratedProductIds: ["prod-001"],
+          },
+        }),
+      ]);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
+
+      await waitFor(() => expect(screen.getByTestId("order-details-view")).toBeTruthy());
+      expect(screen.getByTestId("store-header")).toBeTruthy();
+      expect(screen.getByTestId("order-details-summary-card")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /download invoice/i })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /need help\?/i })).toBeTruthy();
+      expect(screen.getByTestId("order-progress-timeline")).toBeTruthy();
+      expect(screen.getByTestId("order-items-card")).toBeTruthy();
+      expect(screen.getByTestId("order-delivery-info-card")).toBeTruthy();
+      expect(screen.getByTestId("order-payment-summary-card")).toBeTruthy();
+      expect(screen.getByText("Pending Collection")).toBeTruthy();
+      expect(screen.getByText("Saved")).toBeTruthy();
+      expect(screen.getByText("FREE")).toBeTruthy();
+      expect(screen.getByTestId("order-submitted-rating-card")).toBeTruthy();
+      const bottomActions = screen.getByTestId("mobile-order-bottom-actions");
+      expect(bottomActions).toBeTruthy();
+      expect(screen.getByText("WhatsApp Help")).toBeTruthy();
+      expect(screen.getByText("+91 63858 60638")).toBeTruthy();
+      expect(screen.getByTestId("mobile-reorder-items-button")).toBeTruthy();
+    });
+
+    it("places summary Reorder beside Need Help when Download Invoice is absent, and spans row when Download Invoice is shown", async () => {
+      authManager.setMode("production");
+      mockAuthUser = ONCUS_USER;
+      mockSearch.id = "ORD-9365";
+      vi.spyOn(orderService, "getOrders").mockResolvedValue([
+        makeOrder({
+          orderId: "ORD-9365",
+          status: "in transit",
+          rawStatus: "Out for Delivery",
+        }),
+      ]);
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
+
+      await waitFor(() => expect(screen.getByTestId("summary-reorder-button")).toBeTruthy());
+      expect(screen.queryByRole("button", { name: /download invoice/i })).toBeNull();
+      expect(screen.getByTestId("summary-reorder-button").className).toContain("col-span-1");
+      expect(screen.getByTestId("summary-reorder-button").className).not.toContain("col-span-2");
+    });
+
     it("renders order history card with correct order ID", async () => {
       authManager.setMode("production");
       mockAuthUser = ONCUS_USER;
@@ -604,7 +822,14 @@ describe("Production Orders Page Integration Suite", () => {
       vi.spyOn(orderService, "getOrders").mockResolvedValue([makeOrder({ orderId: "ORD-PRODUCTS", items })]);
       vi.spyOn(productService, "getProductById").mockResolvedValue({ imageUrl: "https://catalog.example/ghee.jpg" } as any);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
 
       await waitFor(() => expect(screen.getByTestId("order-history-card-ORD-PRODUCTS")).toBeTruthy());
       await waitFor(() => expect(screen.getByRole("img", { name: "Ghee" }).getAttribute("src")).toBe("https://catalog.example/ghee.jpg"));
@@ -627,7 +852,14 @@ describe("Production Orders Page Integration Suite", () => {
       })]);
       vi.spyOn(productService, "getProductById").mockResolvedValue(null);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
 
       const image = await screen.findByRole("img", { name: "Cold Pressed Groundnut Oil" });
       await waitFor(() => expect(image.getAttribute("src")).toBe("/placeholders/spices.svg"));
@@ -645,7 +877,14 @@ describe("Production Orders Page Integration Suite", () => {
         images: ["https://catalog.example/groundnut-oil.jpg"],
       } as any);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
       const image = await screen.findByRole("img", { name: "Cold Pressed Groundnut Oil" });
       expect(image.getAttribute("src")).toBe("https://invalid.example/missing.jpg");
 
@@ -666,7 +905,14 @@ describe("Production Orders Page Integration Suite", () => {
       vi.spyOn(orderService, "getOrders").mockResolvedValue([order]);
       const reorderSpy = vi.spyOn(orderService, "reorder").mockResolvedValue({ addedCount: 1, unavailableCount: 0 } as any);
 
-      await act(async () => render(<OrdersPage />));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () =>
+        render(
+          <QueryClientProvider client={queryClient}>
+            <OrdersPage />
+          </QueryClientProvider>,
+        ),
+      );
       await waitFor(() => expect(screen.getByTestId("order-history-card-ORD-REORDER")).toBeTruthy());
       fireEvent.click(screen.getAllByRole("button", { name: "Reorder" })[0]!);
 

@@ -147,36 +147,57 @@ export function validateDeliveryServiceability(
     };
   }
 
-  // Without coordinates, validate service area (district/state/pincode).
+  // Without coordinates, validate service area (district/state/pincode) against active store settings.
   const pincode = (address.pincode || "").trim();
   const city = (address.city || "").trim().toLowerCase();
   const district = (address.district || "").trim().toLowerCase();
+  const street = (address.street || "").trim().toLowerCase();
+  const landmark = (address.landmark || "").trim().toLowerCase();
   const state = (address.state || "").trim().toLowerCase();
 
-  // Known Erode pincode prefix is 638
-  const isErodePincode = pincode.startsWith("638");
-  const isErodeDistrict =
-    district.includes("erode") ||
-    city.includes("erode") ||
-    city.includes("gobichettipalayam") ||
-    city.includes("bhavani") ||
-    city.includes("perundurai") ||
-    city.includes("sathyamangalam") ||
-    city.includes("anthiyur");
+  const storePinMatch = storeAddress.match(/\b(\d{6})\b/);
+  const storePinPrefix = storePinMatch?.[1]?.slice(0, 3) ?? STORE_COORDINATES.serviceAreaPincodePrefix;
+  const targetDistrictLower = targetDistrict.trim().toLowerCase();
+  const targetStateLower = (options.serviceAreaState ?? STORE_COORDINATES.serviceAreaState)
+    .trim()
+    .toLowerCase();
 
-  // Check state if provided
-  if (state && !state.includes("tamil") && !state.includes("tn")) {
+  const storeAreaTokens = storeAddress
+    .toLowerCase()
+    .replace(/\b\d{6}\b/g, " ")
+    .split(/[^a-z]+/)
+    .filter((token) => token.length >= 4 && !["road", "street", "main", "nagar", "india", "tamil", "nadu"].includes(token));
+
+  const addressSearchText = [district, city, street, landmark].filter(Boolean).join(" ");
+  const matchesStorePin = Boolean(pincode && storePinPrefix && pincode.startsWith(storePinPrefix));
+  const matchesLegacyErodeTowns =
+    targetDistrictLower.includes("erode") &&
+    ["erode", "gobichettipalayam", "bhavani", "perundurai", "sathyamangalam", "anthiyur"].some(
+      (town) => addressSearchText.includes(town),
+    );
+  const matchesConfiguredDistrictOrStore =
+    (targetDistrictLower.length >= 3 && addressSearchText.includes(targetDistrictLower)) ||
+    storeAreaTokens.some((token) => addressSearchText.includes(token)) ||
+    matchesLegacyErodeTowns;
+
+  const isValidState =
+    !state ||
+    !targetStateLower ||
+    state.includes(targetStateLower) ||
+    (targetStateLower.includes("tamil") && (state.includes("tamil") || state === "tn"));
+
+  if (!isValidState) {
     return {
       eligible: false,
       distanceKm: 0,
       maxRadiusKm,
-      reason: `Deliveries are currently restricted to ${targetDistrict} district and up to ${maxRadiusKm} km from our store in Gobichettipalayam.`,
+      reason: `Deliveries are currently restricted to ${targetDistrict} district and up to ${maxRadiusKm} km from ${storeName} at ${storeAddress}.`,
       storeName,
       storeAddress,
     };
   }
 
-  if (isErodePincode || isErodeDistrict || (!pincode && !city && !district)) {
+  if (matchesStorePin || matchesConfiguredDistrictOrStore || (!pincode && !city && !district)) {
     return {
       eligible: true,
       distanceKm: 0,
@@ -190,7 +211,7 @@ export function validateDeliveryServiceability(
     eligible: false,
     distanceKm: 0,
     maxRadiusKm,
-    reason: `Deliveries are currently restricted to ${targetDistrict} district and up to ${maxRadiusKm} km from our store in Gobichettipalayam.`,
+    reason: `Deliveries are currently restricted to ${targetDistrict} district and up to ${maxRadiusKm} km from ${storeName} at ${storeAddress}.`,
     storeName,
     storeAddress,
   };
@@ -303,8 +324,12 @@ export function validateExpressDeliveryEligibility(
     .join(" ")
     .toLowerCase();
 
+  const storePinMatch = (options.storeAddress || "").match(/\b(\d{6})\b/);
+  const storeHubTown = (options.serviceAreaDistrict || "").trim().toLowerCase();
   const isLocalHubTown =
     LOCAL_EXPRESS_PINCODES.has(pincode) ||
+    (storePinMatch?.[1] !== undefined && pincode === storePinMatch[1]) ||
+    (storeHubTown.length >= 3 && normalizedText.includes(storeHubTown)) ||
     normalizedText.includes("gobichettipalayam") ||
     normalizedText.includes("kasipalayam") ||
     /\bgobi\b/.test(normalizedText);

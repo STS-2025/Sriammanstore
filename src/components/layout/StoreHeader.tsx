@@ -119,7 +119,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     mode:
       currentPath === "/"
         ? "scroll-up"
-        : currentPath === "/shop"
+        : currentPath === "/shop" || currentPath === "/product"
           ? "top-end"
           : "idle",
   });
@@ -482,8 +482,8 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       // address.street,
       // address.landmark,
       address.city,
-      "~"+((address.estimatedDistanceKm)?.toFixed()?.toString())+" km",
-      "~"+((address.estimatedTimeMinutes/60)?.toFixed(1)?.toString())+" hr"
+      address.estimatedDistanceKm ? ("~"+((address.estimatedDistanceKm)?.toFixed()?.toString())+" km") : "",
+      address.estimatedTimeMinutes ? ("~"+((address.estimatedTimeMinutes/60)?.toFixed(1)?.toString())+" hr") : ""
       // address.pincode,
     ]
       .map((part) => part?.trim())
@@ -651,7 +651,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             <button
               type="button"
               onClick={handleBack}
-              className="row-span-2 flex h-full w-8 shrink-0 self-stretch items-center justify-center rounded-xl border border-white/25 bg-white/12 text-white backdrop-blur-sm transition-colors hover:bg-white/22 focus:outline-none focus:ring-2 focus:ring-white/40 cursor-pointer sm:w-9 md:h-10 md:w-10 md:self-auto md:rounded-full"
+              className="row-span-2 flex h-full w-8 shrink-0 self-stretch items-center justify-center rounded border border-white/25 bg-white/12 text-white backdrop-blur-sm transition-colors hover:bg-white/22 focus:outline-none focus:ring-2 focus:ring-white/40 cursor-pointer sm:w-9 md:h-10 md:w-10 md:self-auto md:rounded-full"
               aria-label="Go back to previous page"
               title="Back"
             >
@@ -792,13 +792,13 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             data-testid="header-notifications-link"
             aria-label="Notifications"
             className={`relative flex items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all hover:bg-white/22 ${
-              isHomePage ? "min-h-11 min-w-11 h-11 w-11 p-2" : "h-10 w-10 p-1.75 sm:p-2"
+              isHomePage ? "min-h-11 min-w-11 h-11 w-11 p-2" : "h-9 w-9 p-1.75 sm:p-2"
             }`}
             title="Notifications & Store Alerts"
           >
             <span
               data-testid="header-notifications-icon"
-              className={`material-symbols-outlined ${isHomePage ? "text-[29px] md:text-[24px]" : "text-[23px]"}`}
+              className={`material-symbols-outlined ${isHomePage ? "text-[25px] md:text-[24px]" : "text-[23px]"}`}
             >
               notifications
             </span>
@@ -814,7 +814,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
             className="hidden md:flex items-center justify-center cursor-pointer group"
           >
-            <div className="w-10 h-10 rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm flex items-center justify-center group-hover:bg-white/22 transition-all">
+            <div className="w-9 h-9 rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm flex items-center justify-center group-hover:bg-white/22 transition-all">
               <span className="material-symbols-outlined text-[22px]">
                 {user?.name ? "account_circle" : "person"}
               </span>

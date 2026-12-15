@@ -76,6 +76,8 @@ export function normalizeLegacyAddressDocument(
   const rawTime = Number(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
   const estimatedDistanceKm = Number.isFinite(rawDist) && rawDist >= 0 ? rawDist : undefined;
   const estimatedTimeMinutes = Number.isFinite(rawTime) && rawTime >= 0 ? rawTime : undefined;
+  const inServiceArea =
+    typeof docData["inServiceArea"] === "boolean" ? docData["inServiceArea"] : undefined;
 
   return {
     id: resolvedId,
@@ -94,6 +96,7 @@ export function normalizeLegacyAddressDocument(
     ...extractOptionalAddressExtras(docData),
     ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
     ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
+    ...(inServiceArea !== undefined ? { inServiceArea } : {}),
   };
 }
 

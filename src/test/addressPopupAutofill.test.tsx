@@ -160,6 +160,52 @@ describe("extractAddressFormPatch", () => {
       pincode: "641653",
     });
   });
+
+  it("deduplicates overlapping road/area/segment substrings and strips leading door or plot tokens while keeping street ordinals", () => {
+    expect(
+      extractAddressFormPatch({
+        houseNo: "",
+        street: "Ayyappan Nagar 1st St, Ayyappan Nagar",
+        road: "Ayyappan Nagar 1st St",
+        area: "Ayyappan Nagar",
+        city: "Thoothukudi",
+        pincode: "628002",
+      }),
+    ).toEqual({
+      street: "Ayyappan Nagar 1st St",
+      city: "Thoothukudi",
+      pincode: "628002",
+    });
+
+    expect(
+      extractAddressFormPatch({
+        houseNo: "",
+        street: "4/10, Ayyappan Nagar 1st St, Kurinji Nagar, Thoothukudi, Tamil Nadu 628002, India",
+        city: "Thoothukudi",
+        state: "Tamil Nadu",
+        pincode: "628002",
+        formattedAddress: "4/10, Ayyappan Nagar 1st St, Kurinji Nagar, Thoothukudi, Tamil Nadu 628002, India",
+      }),
+    ).toEqual({
+      street: "Ayyappan Nagar 1st St, Kurinji Nagar",
+      city: "Thoothukudi",
+      state: "Tamil Nadu",
+      pincode: "628002",
+    });
+
+    expect(
+      extractAddressFormPatch({
+        houseNo: "",
+        street: "Plot No 12 1st W St, Kurinji Nagar",
+        city: "Thoothukudi",
+        pincode: "628002",
+      }),
+    ).toEqual({
+      street: "1st W St, Kurinji Nagar",
+      city: "Thoothukudi",
+      pincode: "628002",
+    });
+  });
 });
 
 describe("reverseGeocodeCoordinates caching & field extraction", () => {
@@ -330,6 +376,50 @@ describe("reverseGeocodeCoordinates caching & field extraction", () => {
     expect(osmResolved.street).toBe("Bazaar Street, Modachur");
     expect(extractAddressFormPatch(osmResolved).houseNo).toBeUndefined();
   });
+
+  it("keeps Google route strictly from the most specific result instead of pulling another route from broader results", async () => {
+    vi.stubEnv("VITE_GOOGLE_MAPS_API_KEY", "test-google-key");
+    vi.spyOn(googleMapsLoader, "loadGoogleMapsApi").mockResolvedValue({
+      maps: {
+        Geocoder: class {
+          geocode(_req: unknown, cb: (results: any[], status: string) => void) {
+            cb(
+              [
+                {
+                  types: ["premise"],
+                  formatted_address: "4/10, 1st W St, Kurinji Nagar, Thoothukudi, Tamil Nadu 628002, India",
+                  address_components: [
+                    { long_name: "4/10", types: ["premise"] },
+                    { long_name: "1st W St", types: ["route"] },
+                    { long_name: "Kurinji Nagar", types: ["neighborhood", "political"] },
+                  ],
+                },
+                {
+                  types: ["route"],
+                  formatted_address: "Ayyappan Nagar 1st St, Muthammal Colony, Thoothukudi, Tamil Nadu 628002, India",
+                  address_components: [
+                    { long_name: "Ayyappan Nagar 1st St", types: ["route"] },
+                    { long_name: "Muthammal Colony", types: ["sublocality_level_1", "sublocality", "political"] },
+                    { long_name: "Thoothukudi", types: ["locality", "political"] },
+                    { long_name: "Tamil Nadu", types: ["administrative_area_level_1", "political"] },
+                    { long_name: "628002", types: ["postal_code"] },
+                  ],
+                },
+              ],
+              "OK",
+            );
+          }
+        },
+      },
+    } as any);
+
+    const resolved = await reverseGeocodeCoordinates({ lat: 8.816127, lng: 78.129319 });
+    expect(resolved.road).toBe("1st W St");
+    expect(resolved.street).toBe("1st W St, Kurinji Nagar");
+    expect(resolved.city).toBe("Thoothukudi");
+    expect(resolved.state).toBe("Tamil Nadu");
+    expect(resolved.pincode).toBe("628002");
+  });
 });
 
 describe("Address popup form autofill on pin mark and live location", () => {
@@ -427,11 +517,11 @@ describe("Address popup form autofill on pin mark and live location", () => {
     fireEvent.click(trackBtn);
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("42B");
+      expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("");
       expect(screen.getByPlaceholderText("Type or choose a nearby area")).toHaveValue(
         "Kutchery Street, Anna Nagar",
       );
-      expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("Near Bus Stand");
+      expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("");
       expect(screen.getByLabelText("City")).toHaveValue("Gobichettipalayam");
       expect(screen.getByLabelText("Pincode")).toHaveValue("638452");
     });
@@ -497,11 +587,11 @@ describe("Address popup form autofill on pin mark and live location", () => {
     fireEvent.click(trackBtn);
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText("e.g. Plot 14, Door 2B")).toHaveValue("42B");
+      expect(screen.getByPlaceholderText("e.g. Plot 14, Door 2B")).toHaveValue("");
       expect(screen.getByPlaceholderText("Type or choose a nearby area")).toHaveValue(
         "Kutchery Street, Anna Nagar",
       );
-      expect(screen.getByPlaceholderText("e.g. Near Amman Kovil")).toHaveValue("Near Bus Stand");
+      expect(screen.getByPlaceholderText("e.g. Near Amman Kovil")).toHaveValue("");
       expect(screen.getByLabelText("City")).toHaveValue("Gobichettipalayam");
       expect(screen.getByLabelText("Pincode")).toHaveValue("638452");
     });
@@ -641,13 +731,17 @@ describe("Address popup form autofill on pin mark and live location", () => {
       expect(screen.queryByRole("dialog", { name: "Pin point address on map" })).toBeNull();
     });
 
-    expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("42B");
+    expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("");
     expect(screen.getByPlaceholderText("Type or choose a nearby area")).toHaveValue(
       "Kutchery Street, Anna Nagar",
     );
-    expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("Near Bus Stand");
+    expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("");
     expect(screen.getByPlaceholderText("Enter your City")).toHaveValue("Gobichettipalayam");
     expect(screen.getByPlaceholderText("Enter your Pincode")).toHaveValue("638452");
+
+    fireEvent.change(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street"), {
+      target: { value: "42B" },
+    });
 
     fireEvent.click(saveBtn);
 
@@ -656,7 +750,7 @@ describe("Address popup form autofill on pin mark and live location", () => {
         expect.objectContaining({
           houseNo: "42B",
           street: "Kutchery Street, Anna Nagar",
-          landmark: "Near Bus Stand",
+          landmark: "",
           city: "Gobichettipalayam",
           state: "Tamil Nadu",
           pincode: "638452",

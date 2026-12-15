@@ -329,6 +329,7 @@ export function CheckoutPage() {
     "";
 
   const selectedSlot = useMemo(() => {
+    const todayDateKey = `${currentTime.getFullYear()}-${String(currentTime.getMonth() + 1).padStart(2, "0")}-${String(currentTime.getDate()).padStart(2, "0")}`;
     if (deliverySpeed === "express") {
       return {
         id: "slot_exp",
@@ -336,6 +337,7 @@ export function CheckoutPage() {
         title: "Express 60-Min Instant Dispatch",
         subtitle: "Express delivery",
         charge: deliveryFee,
+        scheduledDate: todayDateKey,
       };
     }
     const standardSlot =
@@ -345,9 +347,10 @@ export function CheckoutPage() {
         type: "standard" as const,
         title: "Standard Morning (8:00 AM - 11:00 AM)",
         charge: 0,
+        scheduledDate: todayDateKey,
       };
     return { ...standardSlot, charge: 0 };
-  }, [deliverySlots, selectedSlotId, deliverySpeed, deliveryFee]);
+  }, [deliverySlots, selectedSlotId, deliverySpeed, deliveryFee, currentTime]);
 
   // Dynamic geofence and serviceability check using store configuration (50km)
   const geofenceStatus = useMemo(() => {

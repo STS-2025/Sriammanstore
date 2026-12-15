@@ -6,6 +6,7 @@ import {
 import {
   extractStreetSegmentsFromFormatted,
   isPlusCodeSegment,
+  mergeUniqueStreetParts,
 } from "../lib/addressFormUtils";
 
 export interface ReverseGeocodeCoordinates {
@@ -73,7 +74,7 @@ async function waitForRequestSlot(): Promise<void> {
 
 function getNominatimBaseUrl(): string {
   return (
-    import.meta.env.VITE_NOMINATIM_BASE_URL?.trim().replace(/\/$/, "") ||
+    import.meta.env["VITE_NOMINATIM_BASE_URL"]?.trim().replace(/\/$/, "") ||
     "https://nominatim.openstreetmap.org"
   );
 }
@@ -96,10 +97,10 @@ function extractGoogleAddressFields(
     component("administrative_area_level_1");
   const rawNeighborhood =
     component("neighborhood") ||
-    component("sublocality_level_1") ||
-    component("sublocality_level_2") ||
-    component("sublocality_level_3") ||
     component("sublocality_level_4") ||
+    component("sublocality_level_3") ||
+    component("sublocality_level_2") ||
+    component("sublocality_level_1") ||
     component("sublocality");
   const neighborhood =
     rawNeighborhood.trim().toLowerCase() === city.trim().toLowerCase()
@@ -119,7 +120,7 @@ function extractGoogleAddressFields(
   ).trim();
   const houseNo = isPlusCodeSegment(rawHouseNo) ? "" : rawHouseNo;
   const street =
-    [road, neighborhood].filter(Boolean).join(", ") ||
+    mergeUniqueStreetParts([road, neighborhood], [houseNo, city, state, postalCode]) ||
     extractStreetSegmentsFromFormatted(formattedAddress, [houseNo, city, state, postalCode]);
 
   return {
@@ -135,34 +136,97 @@ function extractGoogleAddressFields(
   };
 }
 
+const SPECIFIC_STREET_ONLY_TYPES = new Set([
+  "route",
+  "street_number",
+  "subpremise",
+  "premise",
+  "point_of_interest",
+  "establishment",
+]);
+
+type GoogleReverseResult = {
+  address_components?: GooglePlaceAddressComponent[];
+  formatted_address?: string;
+  types?: string[];
+  geometry?: { location_type?: string };
+};
+
+const LOCATION_TYPE_SCORE: Record<string, number> = {
+  ROOFTOP: 40,
+  RANGE_INTERPOLATED: 30,
+  GEOMETRIC_CENTER: 15,
+  APPROXIMATE: 0,
+};
+
+function scoreGoogleReverseResult(result: GoogleReverseResult, index: number): number {
+  const types = result.types ?? [];
+  const locationType = result.geometry?.location_type ?? "";
+  let score = LOCATION_TYPE_SCORE[locationType] ?? 0;
+
+  if (types.length === 1 && types[0] === "plus_code") score -= 100;
+  else if (types.includes("plus_code")) score -= 20;
+
+  if (types.includes("street_address")) score += 35;
+  else if (types.includes("premise")) score += 30;
+  else if (types.includes("subpremise")) score += 28;
+  else if (types.includes("point_of_interest") || types.includes("establishment")) score += 22;
+  else if (types.includes("route")) score += 18;
+  else if (types.includes("neighborhood") || types.includes("sublocality")) score += 8;
+
+  // Prefer earlier result when precision scores tie.
+  return score - index * 0.1;
+}
+
 function mergeGoogleReverseGeocodeResults(
-  results: Array<{
-    address_components?: GooglePlaceAddressComponent[];
-    formatted_address?: string;
-    types?: string[];
-  }>,
+  results: GoogleReverseResult[],
 ): {
   components: GooglePlaceAddressComponent[];
   formattedAddress: string;
 } {
+  const candidates = results.filter((r) => Boolean(r.address_components?.length));
+  // Rank by ROOFTOP / RANGE_INTERPOLATED precision and specific street_address/premise/route types.
+  const rankedCandidates = [...candidates].sort(
+    (a, b) =>
+      scoreGoogleReverseResult(b, results.indexOf(b)) -
+      scoreGoogleReverseResult(a, results.indexOf(a)),
+  );
+  const primaryResult = rankedCandidates[0] ?? results[0];
+
   const mergedComponents: GooglePlaceAddressComponent[] = [];
   const seenTypes = new Set<string>();
 
-  for (const result of results.slice(0, 5)) {
+  const addComponent = (item: GooglePlaceAddressComponent) => {
+    const value = (item.longText || item.long_name || "").trim();
+    if (!value || isPlusCodeSegment(value)) return;
+    if (item.types.includes("route") && value.toLowerCase() === "unnamed road") return;
+    const primaryType = item.types.find((t) => t !== "political");
+    if (primaryType && !seenTypes.has(primaryType)) {
+      seenTypes.add(primaryType);
+      mergedComponents.push(item);
+    }
+  };
+
+  // Take route/door/premise strictly from the most specific result so we never mix multiple streets.
+  for (const item of primaryResult?.address_components ?? []) {
+    addComponent(item);
+  }
+
+  // Only fill missing broader administrative hierarchy (area/city/state/PIN) from remaining results.
+  for (const result of rankedCandidates) {
+    if (result === primaryResult) continue;
     for (const item of result.address_components ?? []) {
-      const value = (item.longText || item.long_name || "").trim();
-      if (!value || isPlusCodeSegment(value)) continue;
-      if (item.types.includes("route") && value.toLowerCase() === "unnamed road") continue;
       const primaryType = item.types.find((t) => t !== "political");
-      if (primaryType && !seenTypes.has(primaryType)) {
-        seenTypes.add(primaryType);
-        mergedComponents.push(item);
-      }
+      if (!primaryType || SPECIFIC_STREET_ONLY_TYPES.has(primaryType)) continue;
+      addComponent(item);
     }
   }
 
   const preferredFormatted =
-    results.find(
+    (primaryResult &&
+      !(primaryResult.types?.length === 1 && primaryResult.types[0] === "plus_code") &&
+      primaryResult.formatted_address?.trim()) ||
+    rankedCandidates.find(
       (r) =>
         Boolean(r.formatted_address?.trim()) &&
         !r.types?.includes("plus_code"),
@@ -224,7 +288,7 @@ function extractOsmAddressFields(
     ""
   ).trim();
   const street =
-    [road, neighborhood].filter(Boolean).join(", ") ||
+    mergeUniqueStreetParts([road, neighborhood], [houseNo, city, state, postcode]) ||
     extractStreetSegmentsFromFormatted(displayName, [houseNo, city, state, postcode]);
 
   return {
@@ -249,12 +313,14 @@ export async function reverseGeocodeCoordinates(
   if (cached) return cached;
 
   const lookupPromise = (async (): Promise<ResolvedPostalAddress> => {
-    if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) {
+    if (import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim()) {
       try {
         const google = await loadGoogleMapsApi();
         const result = await new Promise<ResolvedPostalAddress>((resolve, reject) => {
           const geocoder = new google.maps.Geocoder();
-          geocoder.geocode({ location: coordinates }, (results, status) => {
+          geocoder.geocode(
+            { location: coordinates, language: "en", region: "IN" },
+            (results, status) => {
             const bestResult = results?.[0];
             if (status !== "OK" || !bestResult || !results?.length) {
               reject(new Error(`Google address lookup failed (${status}).`));
@@ -313,55 +379,80 @@ export async function forwardGeocodeAddress(
   const query = address.trim();
   if (!query) return null;
 
-  const cacheKey = query.toLowerCase();
-  const cached = forwardGeocodeCache.get(cacheKey);
-  if (cached) return cached;
+  const lookupSingleQuery = async (candidateQuery: string): Promise<ReverseGeocodeCoordinates | null> => {
+    const cleanQuery = candidateQuery.trim();
+    if (!cleanQuery) return null;
 
-  const request = (async (): Promise<ReverseGeocodeCoordinates | null> => {
-    if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) {
-      try {
-        const google = await loadGoogleMapsApi();
-        const result = await new Promise<ReverseGeocodeCoordinates | null>((resolve) => {
-          const geocoder = new google.maps.Geocoder();
-          geocoder.geocode({ address: query, region: "IN" }, (results, status) => {
-            const loc = status === "OK" ? results?.[0]?.geometry?.location : undefined;
-            if (!loc) {
-              resolve(null);
-              return;
-            }
-            resolve({ lat: loc.lat(), lng: loc.lng() });
+    const cacheKey = cleanQuery.toLowerCase();
+    const cached = forwardGeocodeCache.get(cacheKey);
+    if (cached) return cached;
+
+    const request = (async (): Promise<ReverseGeocodeCoordinates | null> => {
+      if (import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim()) {
+        try {
+          const google = await loadGoogleMapsApi();
+          const result = await new Promise<ReverseGeocodeCoordinates | null>((resolve) => {
+            const geocoder = new google.maps.Geocoder();
+            geocoder.geocode(
+              { address: cleanQuery, language: "en", region: "IN" },
+              (results, status) => {
+              const loc = status === "OK" ? results?.[0]?.geometry?.location : undefined;
+              if (!loc) {
+                resolve(null);
+                return;
+              }
+              resolve({ lat: loc.lat(), lng: loc.lng() });
+            });
           });
-        });
-        if (result) return result;
-      } catch {
-        // Fall through to Nominatim when Google forward geocoding is unavailable.
+          if (result) return result;
+        } catch {
+          // Fall through to Nominatim when Google forward geocoding is unavailable.
+        }
       }
+
+      await waitForRequestSlot();
+      const url = new URL(`${getNominatimBaseUrl()}/search`);
+      url.searchParams.set("format", "jsonv2");
+      url.searchParams.set("limit", "1");
+      url.searchParams.set("q", cleanQuery);
+
+      const response = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!response.ok) return null;
+
+      const results = (await response.json()) as Array<{ lat?: string; lon?: string }>;
+      const lat = Number(results[0]?.lat);
+      const lng = Number(results[0]?.lon);
+      return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    })();
+
+    forwardGeocodeCache.set(cacheKey, request);
+    try {
+      const result = await request;
+      if (!result) forwardGeocodeCache.delete(cacheKey);
+      return result;
+    } catch {
+      forwardGeocodeCache.delete(cacheKey);
+      return null;
     }
+  };
 
-    await waitForRequestSlot();
-    const url = new URL(`${getNominatimBaseUrl()}/search`);
-    url.searchParams.set("format", "jsonv2");
-    url.searchParams.set("limit", "1");
-    url.searchParams.set("q", query);
+  const direct = await lookupSingleQuery(query);
+  if (direct) return direct;
 
-    const response = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!response.ok) return null;
-
-    const results = (await response.json()) as Array<{ lat?: string; lon?: string }>;
-    const lat = Number(results[0]?.lat);
-    const lng = Number(results[0]?.lon);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-  })();
-
-  forwardGeocodeCache.set(cacheKey, request);
-  try {
-    const result = await request;
-    if (!result) forwardGeocodeCache.delete(cacheKey);
-    return result;
-  } catch {
-    forwardGeocodeCache.delete(cacheKey);
-    return null;
+  // Retry without leading house/door prefix or narrow down to locality + PIN
+  const parts = query.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    const withoutDoor = parts.slice(1).join(", ");
+    const relaxed = await lookupSingleQuery(withoutDoor);
+    if (relaxed) return relaxed;
   }
+  const pinMatch = query.match(/\b\d{6}\b/);
+  if (pinMatch) {
+    const byPin = await lookupSingleQuery(`${pinMatch[0]}, India`);
+    if (byPin) return byPin;
+  }
+
+  return null;
 }
 
 /** Geocodes a configured store address once and reuses the result for distance checks. */
@@ -387,7 +478,7 @@ export async function searchAddressSuggestions(params: {
   const cached = autocompleteCache.get(cacheKey);
   if (cached) return cached;
 
-  if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) {
+  if (import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim()) {
     try {
       const google = await loadGoogleMapsApi();
       const placesLibrary = (await google.maps.importLibrary("places")) as GooglePlacesLibrary;
@@ -582,9 +673,13 @@ export async function resolveAddressSuggestion(
   suggestion: AddressAutocompleteSuggestion,
 ): Promise<ResolvedPostalAddress & { lat?: number; lng?: number }> {
   if (suggestion.source === "osm" || !suggestion.placeId) {
+    const cleanStreet = mergeUniqueStreetParts(
+      [suggestion.street || suggestion.primaryText],
+      [suggestion.city, suggestion.state, suggestion.pincode],
+    );
     return {
       houseNo: "",
-      street: suggestion.street || suggestion.primaryText,
+      street: cleanStreet || suggestion.street || suggestion.primaryText,
       city: suggestion.city,
       ...(suggestion.state ? { state: suggestion.state } : {}),
       pincode: suggestion.pincode,

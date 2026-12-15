@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FormEvent, ReactNode } from "react";
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -7,6 +7,7 @@ import { BottomNav } from "../components/layout/BottomNav";
 import { OrderProductImage } from "../components/product/OrderProductImage";
 import { StoreFooter } from "../components/layout/StoreFooter";
 import { StoreHeader } from "../components/layout/StoreHeader";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useNotifications } from "../context/NotificationContext";
@@ -14,6 +15,14 @@ import { orderService } from "../services/orderService";
 import { supportService } from "../services/supportService";
 import type { Order, OrderStatus } from "../types";
 import { extractUniqueOrderProducts, getOrderRatingRecord } from "../utils/ratingUtils";
+import {
+  classifyOrderStatusText,
+  collectDocStatusCandidates,
+  extractLifecycleTimestamp,
+  highestMilestoneStageFromRaw,
+  ORDER_LIFECYCLE_STAGES,
+  readOrderStageTimestamp,
+} from "../utils/orderLifecycle";
 import { useTransientValue } from "../hooks/useTransientAction";
 
 const RATING_LABELS = ["Poor", "Fair", "Good", "Very Good", "Excellent"] as const;
@@ -28,15 +37,6 @@ interface TimelineEntry {
   timestamp?: string;
 }
 
-const ORDER_STAGES = [
-  { key: "placed", label: "Order Placed", fields: ["createdAt", "timestamp", "orderDate"] },
-  { key: "confirmed", label: "Order Confirmed", fields: ["confirmedAt", "orderConfirmedAt"] },
-  { key: "processing", label: "Picked / Packed", fields: ["processingAt", "packedAt", "preparedAt"] },
-  { key: "dispatched", label: "Dispatched", fields: ["dispatchedAt", "dispatchAt", "shippedAt"] },
-  { key: "out_for_delivery", label: "Out for Delivery", fields: ["outForDeliveryAt", "out_for_delivery_at"] },
-  { key: "delivered", label: "Delivered", fields: ["deliveredAt", "deliveryTime"] },
-] as const;
-
 const ACTIVE_STATUSES: OrderStatus[] = ["pending", "processing", "packed", "in transit"];
 
 export const Route = createFileRoute("/orders")({
@@ -50,6 +50,7 @@ export const Route = createFileRoute("/orders")({
       { name: "description", content: "View your orders, order details, and delivery progress." },
     ],
   }),
+  pendingComponent: () => <StoreLoadingScreen routePath="/orders" />,
   component: OrdersPage,
 });
 
@@ -70,67 +71,6 @@ function rawOrder(order: Order): Record<string, unknown> {
   return order.rawOrder && typeof order.rawOrder === "object" ? order.rawOrder : {};
 }
 
-function timestampValue(value: unknown): string | undefined {
-  let date: Date;
-  if (typeof value === "object" && value !== null) {
-    const timestamp = value as { seconds?: unknown; _seconds?: unknown; toDate?: () => Date };
-    if (typeof timestamp.toDate === "function") date = timestamp.toDate();
-    else {
-      const seconds = typeof timestamp.seconds === "number" ? timestamp.seconds : timestamp._seconds;
-      if (typeof seconds !== "number") return undefined;
-      date = new Date(seconds * 1000);
-    }
-  } else if (typeof value === "string" || typeof value === "number") {
-    date = new Date(value);
-  } else {
-    return undefined;
-  }
-  if (Number.isNaN(date.getTime())) return undefined;
-  const isoDate = date.toISOString();
-  return isoDate === "1970-01-01T00:00:00.000Z" ? undefined : isoDate;
-}
-
-function readStageTimestamp(order: Order, stageIndex: number): string | undefined {
-  const raw = rawOrder(order);
-  if (stageIndex === 0) {
-    const placedAt = timestampValue(order.createdAt) || timestampValue(raw["timestamp"] || raw["orderDate"] || raw["date"]);
-    if (placedAt) return placedAt;
-  }
-  if (stageIndex === 5) {
-    const deliveredAt = timestampValue(order.deliveredAt) || timestampValue(raw["deliveredAt"] || raw["deliveryTime"]);
-    if (deliveredAt) return deliveredAt;
-  }
-  for (const field of ORDER_STAGES[stageIndex]?.fields || []) {
-    const timestamp = timestampValue(raw[field]);
-    if (timestamp) return timestamp;
-  }
-
-  const history = raw["statusHistory"] || raw["timeline"];
-  if (Array.isArray(history)) {
-    for (const entry of history) {
-      if (!entry || typeof entry !== "object") continue;
-      const item = entry as Record<string, unknown>;
-      const status = String(item["status"] || item["stage"] || "").toLowerCase().replace(/[_-]+/g, " ");
-      const mappedIndex = status.includes("confirm")
-        ? 1
-        : status.includes("process") || status.includes("pack") || status.includes("prepar")
-          ? 2
-          : status.includes("dispatch") || status.includes("ship")
-            ? 3
-            : status.includes("out for delivery")
-              ? 4
-              : status.includes("deliver") || status === "completed"
-                ? 5
-                : -1;
-      if (mappedIndex === stageIndex) {
-        const found = timestampValue(item["timestamp"] || item["createdAt"] || item["date"] || item["at"]);
-        if (found) return found;
-      }
-    }
-  }
-  return undefined;
-}
-
 function isFailedOrder(order: Order): boolean {
   const status = `${order.rawStatus || ""} ${String(rawOrder(order)["status"] || "")}`.toLowerCase();
   return status.includes("fail") || status.includes("reject");
@@ -141,6 +81,41 @@ function isRefundedOrder(order: Order): boolean {
   return status.includes("refund");
 }
 
+function resolveReachedStageIndex(order: Order, includeHistory: boolean): number {
+  const raw = rawOrder(order);
+  const rawStatusText = String(order.rawStatus || raw["status"] || "");
+  const rawClassified = rawStatusText ? classifyOrderStatusText(rawStatusText) : null;
+
+  let currentIndex = 0;
+  if (order.status === "delivered") {
+    currentIndex = 5;
+  } else if (order.status === "in transit") {
+    currentIndex = rawClassified && rawClassified.stageIndex >= 3 ? rawClassified.stageIndex : 3;
+  } else if (order.status === "packed" || order.status === "processing") {
+    currentIndex = 2;
+  } else if (order.status === "pending") {
+    currentIndex = rawClassified && !rawClassified.isUnknown && rawClassified.stageIndex > 0 ? rawClassified.stageIndex : 0;
+  } else if (order.status === "returned" && !isRefundedOrder(order)) {
+    currentIndex = 5;
+  }
+
+  if (includeHistory) {
+    const rawCandidates = collectDocStatusCandidates(raw);
+    for (const candidate of rawCandidates) {
+      const classified = classifyOrderStatusText(candidate);
+      if (!classified.isUnknown && classified.stageIndex > currentIndex) {
+        currentIndex = classified.stageIndex;
+      }
+    }
+    const milestoneIndex = highestMilestoneStageFromRaw(raw);
+    if (milestoneIndex > currentIndex) {
+      currentIndex = milestoneIndex;
+    }
+  }
+
+  return currentIndex;
+}
+
 function getOrderStatusMessage(order: Order): string {
   if (isRefundedOrder(order)) {
     const paymentStatus = order.payment?.status?.trim();
@@ -149,72 +124,44 @@ function getOrderStatusMessage(order: Order): string {
       : "This order has been marked as refunded.";
   }
   if (isFailedOrder(order)) return "This order could not be completed.";
-  if (order.status === "pending") {
-    const status = `${order.rawStatus || ""} ${String(rawOrder(order)["status"] || "")}`.toLowerCase();
-    return status.includes("confirm") ? "Your order has been confirmed." : "Your order has been placed and is awaiting confirmation.";
-  }
-  if (order.status === "processing") return "Your order is being prepared.";
-  if (order.status === "packed") return "Your order has been packed and is awaiting dispatch.";
-  if (order.status === "in transit") {
-    const status = `${order.rawStatus || ""} ${String(rawOrder(order)["status"] || "")}`.toLowerCase();
-    if (status.includes("out for delivery")) return "Your order is on its way for delivery.";
-    if (status.includes("dispatch") || status.includes("ship")) return "Your order has been dispatched.";
-    return "Your order is in transit.";
-  }
-  if (order.status === "delivered") return "Your order was delivered successfully.";
   if (order.status === "cancelled") return "This order has been cancelled.";
   if (order.status === "returned") return "This order has been returned.";
-  return "Order status updated.";
+
+  const stageIndex = resolveReachedStageIndex(order, true);
+  if (stageIndex >= 5) return "Your order was delivered successfully.";
+  if (stageIndex === 4) return "Your order is out for delivery and on its way.";
+  if (stageIndex === 3) return "Your order has been dispatched.";
+  if (stageIndex === 2) {
+    const rawText = `${order.rawStatus || ""} ${String(rawOrder(order)["status"] || "")}`.toLowerCase();
+    return rawText.includes("pack")
+      ? "Your order has been packed and is awaiting dispatch."
+      : "Your order is being processed.";
+  }
+  if (stageIndex === 1) return "Your order has been confirmed.";
+  return "Your order has been placed and is awaiting confirmation.";
 }
 
 function getDisplayStatus(order: Order): string {
   if (isFailedOrder(order)) return "Failed";
   if (isRefundedOrder(order)) return "Refunded";
-  if (order.status === "in transit" && order.rawStatus?.toLowerCase().includes("out for delivery")) {
-    return "Out for Delivery";
-  }
-  return order.status.replace(/\b\w/g, (character) => character.toUpperCase());
+  if (order.status === "cancelled") return "Cancelled";
+  if (order.status === "returned") return "Returned";
+
+  const stageIndex = resolveReachedStageIndex(order, true);
+  return ORDER_LIFECYCLE_STAGES[stageIndex]?.label ?? "Order Placed";
 }
 
 export function buildOrderTimeline(order: Order): TimelineEntry[] {
-  const rawStatus = String(order.rawStatus || rawOrder(order)["status"] || "").toLowerCase().replace(/[_-]+/g, " ");
   const failed = isFailedOrder(order);
   const refunded = isRefundedOrder(order);
   const exceptional = failed || order.status === "cancelled" || order.status === "returned";
-  let currentIndex = 0;
+  const currentIndex = resolveReachedStageIndex(order, true);
 
-  if (order.status === "pending") currentIndex = rawStatus.includes("confirm") ? 1 : 0;
-  if (order.status === "processing") currentIndex = 2;
-  if (order.status === "packed") currentIndex = 2;
-  if (order.status === "in transit") currentIndex = rawStatus.includes("out for delivery") ? 4 : 3;
-  if (order.status === "delivered") currentIndex = 5;
-  if (order.status === "returned" && !refunded) currentIndex = 5;
-
-  const history = rawOrder(order)["statusHistory"] || rawOrder(order)["timeline"];
-  if (exceptional && Array.isArray(history)) {
-    for (const entry of history) {
-      if (!entry || typeof entry !== "object") continue;
-      const status = String((entry as Record<string, unknown>)["status"] || (entry as Record<string, unknown>)["stage"] || "").toLowerCase().replace(/[_-]+/g, " ");
-      const reached = status.includes("confirm")
-        ? 1
-        : status.includes("process") || status.includes("pack")
-          ? 2
-          : status.includes("dispatch") || status.includes("ship")
-            ? 3
-            : status.includes("out for delivery")
-              ? 4
-              : status.includes("deliver")
-                ? 5
-                : -1;
-      currentIndex = Math.max(currentIndex, reached);
-    }
-  }
-
-  const entries: TimelineEntry[] = ORDER_STAGES.map((stage, index) => {
+  const entries: TimelineEntry[] = ORDER_LIFECYCLE_STAGES.map((stage, index) => {
     let state: TimelineState;
     if (exceptional) {
       state = index === 0 || index <= currentIndex ? "completed" : "pending";
-    } else if (order.status === "delivered") {
+    } else if (order.status === "delivered" || currentIndex >= 5) {
       state = "completed";
     } else if (index < currentIndex) {
       state = "completed";
@@ -223,20 +170,21 @@ export function buildOrderTimeline(order: Order): TimelineEntry[] {
     } else {
       state = "pending";
     }
+    const timestamp = readOrderStageTimestamp(order, index);
     return {
       key: stage.key,
       label: stage.label,
       state,
-      ...(readStageTimestamp(order, index) ? { timestamp: readStageTimestamp(order, index)! } : {}),
+      ...(timestamp ? { timestamp } : {}),
     };
   });
 
   if (exceptional) {
     const terminalLabel = failed ? "Failed" : refunded ? "Refunded" : order.status === "returned" ? "Returned" : "Cancelled";
     const raw = rawOrder(order);
-    const terminalTimestamp = timestampValue(
+    const terminalTimestamp = extractLifecycleTimestamp(
       raw[failed ? "failedAt" : refunded ? "refundedAt" : order.status === "returned" ? "returnedAt" : "cancelledAt"]
-    ) || timestampValue(order.cancelledAt);
+    ) || extractLifecycleTimestamp(order.cancelledAt);
     entries.push({
       key: "terminal",
       label: terminalLabel,
@@ -248,9 +196,12 @@ export function buildOrderTimeline(order: Order): TimelineEntry[] {
 }
 
 function statusClasses(order: Order): string {
-  if (order.status === "delivered") return "bg-emerald-100 text-emerald-800";
-  if (order.status === "cancelled" || order.status === "returned") return "bg-rose-100 text-rose-800";
-  if (order.status === "in transit") return "bg-blue-100 text-blue-800";
+  if (isFailedOrder(order) || order.status === "cancelled" || order.status === "returned") {
+    return "bg-rose-100 text-rose-800";
+  }
+  const stageIndex = resolveReachedStageIndex(order, true);
+  if (stageIndex >= 5) return "bg-emerald-100 text-emerald-800";
+  if (stageIndex >= 3) return "bg-blue-100 text-blue-800";
   return "bg-amber-100 text-amber-900";
 }
 
@@ -292,8 +243,17 @@ export function OrdersPage() {
   const [isReordering, setIsReordering] = useState(false);
   const [reorderedOrderId, triggerReorderedOrder] = useTransientValue<string>(1200);
   const [justRatedOrderId, triggerJustRatedOrder] = useTransientValue<string>(1800);
+  const [justStatusUpdatedOrderId, triggerStatusUpdatedOrder] = useTransientValue<string>(2200);
+  const [liveSelectedOrder, setLiveSelectedOrder] = useState<{ orderId: string; order: Order } | null>(null);
+  const lastTrackedOrderStageRef = useRef<{
+    orderId: string;
+    status: OrderStatus;
+    rawStatus: string;
+    stageIndex: number;
+  } | null>(null);
 
   const loadOrders = useCallback(async () => {
+    setLiveSelectedOrder(null);
     await ordersQuery.refetch();
     if (user?.id) {
       await queryClient.invalidateQueries({ queryKey: ["account-summary", user.id] });
@@ -304,10 +264,89 @@ export function OrdersPage() {
   const deliveredOrdersCount = useMemo(() => orders.filter((order) => order.status === "delivered").length, [orders]);
   const cancelledOrdersCount = useMemo(() => orders.filter((order) => order.status === "cancelled" || order.status === "returned").length, [orders]);
   const selectedOrderId = search.id || "";
-  const selectedOrder = useMemo(
+  const queryMatchedOrder = useMemo(
     () => selectedOrderId ? orders.find((order) => order.orderId === selectedOrderId) || null : null,
     [orders, selectedOrderId]
   );
+  const selectedOrder = useMemo(() => {
+    if (!selectedOrderId) return null;
+    if (liveSelectedOrder?.orderId === selectedOrderId) {
+      return liveSelectedOrder.order;
+    }
+    return queryMatchedOrder;
+  }, [liveSelectedOrder, queryMatchedOrder, selectedOrderId]);
+
+  useEffect(() => {
+    if (!selectedOrder) {
+      lastTrackedOrderStageRef.current = null;
+      return;
+    }
+    const stageIndex = resolveReachedStageIndex(selectedOrder, true);
+    lastTrackedOrderStageRef.current = {
+      orderId: selectedOrder.orderId,
+      status: selectedOrder.status,
+      rawStatus: selectedOrder.rawStatus || "",
+      stageIndex,
+    };
+  }, [selectedOrder]);
+
+  useEffect(() => {
+    setLiveSelectedOrder((prev) => (prev?.orderId === selectedOrderId ? prev : null));
+    if (!user?.id || !selectedOrderId) return;
+
+    return orderService.subscribeToOrder(
+      selectedOrderId,
+      (updatedOrder) => {
+        if (!updatedOrder) return;
+
+        const prevTracked = lastTrackedOrderStageRef.current;
+        const nextStageIndex = resolveReachedStageIndex(updatedOrder, true);
+        const didProgressChange =
+          prevTracked !== null &&
+          prevTracked.orderId === updatedOrder.orderId &&
+          (prevTracked.status !== updatedOrder.status ||
+            prevTracked.rawStatus !== (updatedOrder.rawStatus || "") ||
+            prevTracked.stageIndex !== nextStageIndex);
+
+        setLiveSelectedOrder({ orderId: selectedOrderId, order: updatedOrder });
+        queryClient.setQueryData<Order[]>(
+          ["customer-orders", user.id, user.legacySassId],
+          (prev) => {
+            if (!prev) return [updatedOrder];
+            let found = false;
+            const next = prev.map((existing) => {
+              if (existing.orderId === updatedOrder.orderId || existing.id === updatedOrder.id) {
+                found = true;
+                return updatedOrder;
+              }
+              return existing;
+            });
+            return found ? next : [updatedOrder, ...next];
+          },
+        );
+
+        if (didProgressChange) {
+          triggerStatusUpdatedOrder(updatedOrder.orderId);
+          void refreshNotifications();
+          if (updatedOrder.status === "delivered" && prevTracked.status !== "delivered") {
+            void refreshUser();
+          }
+        }
+      },
+      {
+        userId: user.id,
+        ...(user.legacySassId ? { legacySassId: user.legacySassId } : {}),
+      },
+    );
+  }, [
+    user?.id,
+    user?.legacySassId,
+    selectedOrderId,
+    queryClient,
+    refreshNotifications,
+    refreshUser,
+    triggerStatusUpdatedOrder,
+  ]);
   const filteredOrders = useMemo(() => orders.filter((order) => {
     if (activeFilter === "active") return ACTIVE_STATUSES.includes(order.status);
     if (activeFilter === "delivered") return order.status === "delivered";
@@ -419,6 +458,20 @@ export function OrdersPage() {
         userId: user.id,
       });
 
+      setLiveSelectedOrder((prev) =>
+        prev &&
+        (prev.order.orderId === reviewOrder.orderId || prev.order.id === reviewOrder.id)
+          ? {
+              ...prev,
+              order: {
+                ...prev.order,
+                orderRating: result.orderRating,
+                rating: result.orderRating.rating,
+                ratedAt: result.orderRating.submittedAt,
+              },
+            }
+          : prev,
+      );
       queryClient.setQueryData<Order[]>(
         ["customer-orders", user.id, user.legacySassId],
         (prev) =>
@@ -451,12 +504,18 @@ export function OrdersPage() {
     }
   };
 
+  const loadingRoutePath = selectedOrderId
+    ? `/orders?id=${encodeURIComponent(selectedOrderId)}`
+    : "/orders";
+  const loadingVariant = selectedOrderId ? "details" : "list";
+
   if ((authLoading || isResolvingIdentity) && !user) {
     return (
       <PageShell>
+        <StoreLoadingScreen routePath={loadingRoutePath} label="Restoring your session…" />
         <main className="min-h-[calc(100vh-80px)] bg-surface pb-24 pt-20">
           <div className="mx-auto max-w-[1180px] px-4 py-6 sm:px-6 lg:px-8">
-            <LoadingState label="Restoring your session…" />
+            <LoadingState label="Restoring your session…" variant={loadingVariant} />
           </div>
         </main>
       </PageShell>
@@ -468,8 +527,9 @@ export function OrdersPage() {
 
   return (
     <PageShell>
+      {loading && <StoreLoadingScreen routePath={loadingRoutePath} />}
       <main className="min-h-[calc(100vh-80px)] bg-surface pb-24 pt-20">
-        <div className="mx-auto max-w-[1180px] px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[1180px] px-4 py-3 sm:px-6 lg:px-8">
           <nav aria-label="Breadcrumb" className="mb-5 hidden flex-wrap items-center gap-2 text-xs text-on-surface-variant md:flex">
             <Link to="/" className="hover:text-primary">Home</Link><span>/</span><Link to="/account" className="hover:text-primary">My Account</Link><span>/</span><span className="font-bold text-on-surface">My Orders</span>
           </nav>
@@ -477,7 +537,12 @@ export function OrdersPage() {
             <p role="status" className="mb-3 text-xs text-on-surface-variant">Refreshing your latest order details…</p>
           )}
 
-          {loading ? <LoadingState label="Loading your orders…" /> : ordersError ? (
+          {loading ? (
+            <LoadingState
+              label={selectedOrderId ? `Loading order #${selectedOrderId}…` : "Loading your orders…"}
+              variant={loadingVariant}
+            />
+          ) : ordersError ? (
             <div data-testid="orders-error-banner" role="alert" className="mx-auto max-w-xl rounded-3xl border border-red-200 bg-white p-8 text-center">
               <h1 className="text-xl font-black text-on-surface">Unable to load your orders</h1><p className="mt-2 text-sm text-on-surface-variant">{ordersError}</p>
               <button type="button" onClick={() => void loadOrders()} className="mt-5 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-white">Retry</button>
@@ -485,7 +550,7 @@ export function OrdersPage() {
           ) : selectedOrderId && !selectedOrder ? (
             <section data-testid="order-not-found" className="mx-auto max-w-xl rounded-3xl border border-outline-variant/20 bg-white p-8 text-center shadow-sm">
               <h1 className="text-2xl font-black text-on-surface">Order not found</h1><p className="mt-2 text-sm text-on-surface-variant">This order may not exist or may not belong to your account.</p>
-              <button type="button" onClick={backToOrders} className="mt-5 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-white">Back to Orders</button>
+              <button type="button" onClick={backToOrders} className="mt-5 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-white">Go to All Orders</button>
             </section>
           ) : selectedOrder ? (
             <OrderDetails
@@ -500,6 +565,7 @@ export function OrdersPage() {
               isReordering={isReordering}
               isJustReordered={reorderedOrderId === selectedOrder.orderId}
               isJustRated={justRatedOrderId === selectedOrder.orderId}
+              isJustStatusUpdated={justStatusUpdatedOrderId === selectedOrder.orderId}
             />
           ) : orders.length === 0 ? (
             <section data-testid="empty-orders-view" className="mx-auto max-w-xl rounded-3xl border border-outline-variant/20 bg-white p-10 text-center shadow-sm">
@@ -634,9 +700,49 @@ function PageShell({ children }: { children: ReactNode }) {
   return <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased"><StoreHeader />{children}<StoreFooter /><BottomNav /></div>;
 }
 
-function LoadingState({ label }: { label: string }) {
+function LoadingState({
+  label,
+  variant = "list",
+}: {
+  label: string;
+  variant?: "list" | "details";
+}) {
+  if (variant === "details") {
+    return (
+      <div data-testid="order-details-loading-skeleton" className="space-y-5 animate-pulse">
+        <div className="h-10 w-36 rounded-xl bg-surface-container-low" />
+        <div className="rounded-3xl border border-outline-variant/15 bg-white p-5 sm:p-6 space-y-3">
+          <div className="h-3 w-28 rounded bg-surface-container-low" />
+          <div className="h-7 w-48 rounded bg-surface-container-low" />
+          <div className="h-5 w-60 rounded bg-surface-container-low" />
+        </div>
+        <div className="grid gap-5 lg:grid-cols-5">
+          <div className="space-y-5 lg:col-span-3">
+            <div className="rounded-3xl border border-outline-variant/15 bg-white p-5 sm:p-6 space-y-4">
+              <div className="h-5 w-40 rounded bg-surface-container-low" />
+              {Array.from({ length: 6 }, (_, idx) => (
+                <div key={idx} className="flex items-center gap-3">
+                  <div className="h-6 w-6 rounded-full bg-surface-container-low" />
+                  <div className="h-4 w-44 rounded bg-surface-container-low" />
+                </div>
+              ))}
+            </div>
+            <div className="rounded-3xl border border-outline-variant/15 bg-white p-5 sm:p-6 space-y-3">
+              <div className="h-5 w-32 rounded bg-surface-container-low" />
+              <div className="h-16 w-full rounded-xl bg-surface-container-low" />
+            </div>
+          </div>
+          <div className="space-y-5 lg:col-span-2">
+            <div className="h-48 rounded-3xl border border-outline-variant/15 bg-white p-5 sm:p-6" />
+            <div className="h-44 rounded-3xl border border-outline-variant/15 bg-white p-5 sm:p-6" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div>
+    <div data-testid="orders-list-loading-skeleton">
       <div className="mb-5">
         <h1 className="text-2xl font-black text-on-surface">My Orders</h1>
         <p role="status" className="mt-1 text-xs text-on-surface-variant">{label}</p>
@@ -721,7 +827,37 @@ function OrderCard({ order, onOpen, onReorder, onRate, isReordering, isJustReord
   </article>;
 }
 
-function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, onReorder, onReview, isReordering, isJustReordered = false, isJustRated = false }: {
+function formatPaymentMethodDisplay(method: string): string {
+  const normalized = (method || "").trim().toLowerCase();
+  if (normalized === "cod") return "Cash on Delivery (COD)";
+  if (normalized === "online" || normalized === "upi") return "Online Payment";
+  return method ? method.toUpperCase() : "Cash on Delivery";
+}
+
+function formatPaymentStatusDisplay(status: string, method: string): {
+  label: string;
+  toneClass: string;
+} {
+  const normalized = (status || "").trim().toLowerCase();
+  if (normalized === "paid" || normalized === "captured" || normalized === "completed") {
+    return { label: "Paid", toneClass: "bg-emerald-100 text-emerald-800" };
+  }
+  if (normalized.includes("refund")) {
+    return { label: status, toneClass: "bg-sky-100 text-sky-800" };
+  }
+  if (normalized === "failed") {
+    return { label: "Failed", toneClass: "bg-rose-100 text-rose-800" };
+  }
+  if (normalized === "pending_cod" || normalized === "pending" || method.toLowerCase() === "cod") {
+    return { label: "Pending Collection", toneClass: "bg-amber-100 text-amber-900" };
+  }
+  return {
+    label: status ? status.replace(/[_-]+/g, " ") : "Pending",
+    toneClass: "bg-amber-100 text-amber-900",
+  };
+}
+
+function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, onReorder, onReview, isReordering, isJustReordered = false, isJustRated = false, isJustStatusUpdated = false }: {
   order: Order;
   onBack: () => void;
   onInvoice: () => void;
@@ -733,6 +869,7 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
   isReordering: boolean;
   isJustReordered?: boolean;
   isJustRated?: boolean;
+  isJustStatusUpdated?: boolean;
 }) {
   const itemCount = order.items.reduce((count, item) => count + item.quantity, 0);
   const address = [order.deliveryAddress.houseNo, order.deliveryAddress.street, order.deliveryAddress.landmark, order.deliveryAddress.city, order.deliveryAddress.pincode].filter(Boolean).join(", ");
@@ -741,125 +878,530 @@ function OrderDetails({ order, onBack, onInvoice, onHelp, onCancel, onReturn, on
   const timeline = buildOrderTimeline(order);
   const existingRating = getOrderRatingRecord(order);
   const uniqueProductCount = extractUniqueOrderProducts(order.items).length;
+  const displayStatus = getDisplayStatus(order);
+  const stageIndex = resolveReachedStageIndex(order, true);
+  const isLiveTracking =
+    !isFailedOrder(order) &&
+    order.status !== "delivered" &&
+    order.status !== "cancelled" &&
+    order.status !== "returned";
+  const paymentMethodText = formatPaymentMethodDisplay(order.payment.method);
+  const paymentStatusBadge = formatPaymentStatusDisplay(order.payment.status, order.payment.method);
+  const primaryTimestamp =
+    formatDate(order.deliveredAt || order.cancelledAt || order.createdAt, true) || "Date unavailable";
+  const placedTimestamp = formatDate(order.createdAt, true) || "date unavailable";
 
-  return <section data-testid="order-details-view" className="space-y-5">
-    <button type="button" onClick={onBack} className="inline-flex items-center gap-2 rounded-xl border border-outline-variant/25 bg-white px-4 py-2.5 text-sm font-bold text-on-surface hover:border-primary/50"><span className="material-symbols-outlined text-base">arrow_back</span>Back to Orders</button>
-    <header className="flex flex-col gap-4 rounded-3xl border border-outline-variant/20 bg-white p-5 shadow-sm sm:flex-row sm:items-start sm:justify-between sm:p-6">
-      <div><p className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Order Details</p><h1 className="mt-1 break-all text-2xl font-black text-on-surface">#{order.orderId}</h1><div className="mt-3 flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-black uppercase ${statusClasses(order)}`}>{getDisplayStatus(order)}</span><span className="text-xs text-on-surface-variant">Placed {formatDate(order.createdAt, true) || "date unavailable"}</span></div></div>
-      <div className="flex flex-wrap gap-2">{order.status === "delivered" && <button type="button" onClick={onInvoice} className="rounded-xl border border-outline-variant/25 px-3.5 py-2.5 text-xs font-bold hover:border-primary/50"><span className="material-symbols-outlined mr-1 align-middle text-base">print</span>Print Invoice</button>}<button type="button" onClick={onHelp} className="rounded-xl bg-primary px-3.5 py-2.5 text-xs font-bold text-white hover:bg-primary-container">Need Help?</button></div>
-    </header>
+  const heroBannerTone =
+    isFailedOrder(order) || order.status === "cancelled" || order.status === "returned"
+      ? "border-rose-200/80 bg-rose-50/70"
+      : stageIndex >= 5
+        ? "border-emerald-200/80 bg-emerald-50/75"
+        : stageIndex >= 3
+          ? "border-blue-200/80 bg-blue-50/70"
+          : "border-amber-200/80 bg-amber-50/70";
 
-    <div className="grid gap-5 lg:grid-cols-5">
-      <div className="space-y-5 lg:col-span-3">
-        <section data-testid="order-progress-timeline" className="rounded-3xl border border-outline-variant/20 bg-white p-5 sm:p-6">
-          <h2 className="text-lg font-extrabold text-on-surface">Order Progress</h2><p className="mt-1 text-xs text-on-surface-variant">Status milestones and dates available for this order.</p>
-          <ol className="mt-5 space-y-0">
-            {timeline.map((entry, index) => <li key={entry.key} className="relative flex gap-4 pb-6 last:pb-0">
-              {index < timeline.length - 1 && <span className={`absolute bottom-0 left-[11px] top-6 w-0.5 ${entry.state === "completed" ? "bg-emerald-300" : "bg-outline-variant/30"}`} />}
-              <span className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${entry.state === "completed" ? "bg-emerald-600 text-white" : entry.state === "current" ? "bg-primary text-white ring-4 ring-primary/10" : "border border-outline-variant/50 bg-white text-outline"}`}>{entry.state === "completed" ? "✓" : index + 1}</span>
-              <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><p className={`text-sm font-bold ${entry.state === "pending" ? "text-on-surface-variant" : "text-on-surface"}`}>{entry.label}</p>{entry.timestamp && <time dateTime={entry.timestamp} className="text-xs text-on-surface-variant">{formatDate(entry.timestamp, true)}</time>}</div>{entry.state === "current" && <p className="mt-1 text-xs font-semibold text-primary">Current status</p>}</div>
-            </li>)}
+  const statusPillIcon =
+    isFailedOrder(order) || order.status === "cancelled" || order.status === "returned"
+      ? "cancel"
+      : stageIndex >= 5
+        ? "check_circle"
+        : stageIndex >= 3
+          ? "local_shipping"
+          : "schedule";
+
+  return (
+    <section data-testid="order-details-view" className="space-y-3.5 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-outline-variant/25 bg-white px-3 py-2 text-xs font-bold text-on-surface hover:border-primary/50 sm:px-4 sm:py-2.5 sm:text-sm"
+        >
+          <span className="material-symbols-outlined text-base">arrow_back</span>
+          Go to All Orders
+        </button>
+        <h1 className="break-all text-base font-black text-on-surface sm:text-xl">
+          Order #{order.orderId}
+        </h1>
+      </div>
+
+      {/* Top Status & Quick Action Summary Card */}
+      <header
+        data-testid="order-details-summary-card"
+        className={`rounded-2xl border p-3.5 shadow-sm sm:rounded-3xl sm:p-5 ${heroBannerTone}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-black ${statusClasses(order)}`}
+          >
+            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+              {statusPillIcon}
+            </span>
+            {displayStatus}
+          </span>
+          <span className="text-xs font-bold text-on-surface">{primaryTimestamp}</span>
+        </div>
+
+        <p className="mt-2 text-xs text-on-surface-variant">
+          Placed on {placedTimestamp} ·{" "}
+          {order.payment.method.toLowerCase() === "cod" ? "Cash on Delivery" : "Online Payment"}
+        </p>
+
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          {(() => {
+            const hasDownloadInvoice = order.status === "delivered";
+            const visibleCount =
+              2 + (hasDownloadInvoice ? 1 : 0) + (canCancel ? 1 : 0) + (canReturn ? 1 : 0);
+            const spanReorderRow = visibleCount % 2 === 1;
+
+            return (
+              <>
+                {hasDownloadInvoice && (
+                  <button
+                    type="button"
+                    onClick={onInvoice}
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-outline-variant/30 bg-white px-2.5 py-2 text-xs font-bold text-on-surface transition-colors hover:border-primary/50"
+                  >
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                      receipt_long
+                    </span>
+                    <span>Download Invoice</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onHelp}
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-outline-variant/30 bg-white px-2.5 py-2 text-xs font-bold text-on-surface transition-colors hover:border-primary/50"
+                >
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    chat_bubble_outline
+                  </span>
+                  <span>Need Help?</span>
+                </button>
+                {canCancel && (
+                  <button
+                    data-testid="cancel-order-button"
+                    type="button"
+                    onClick={onCancel}
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-2.5 py-2 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-50"
+                  >
+                    Cancel Order
+                  </button>
+                )}
+                {canReturn && (
+                  <button
+                    type="button"
+                    onClick={onReturn}
+                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-white px-2.5 py-2 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-50"
+                  >
+                    Request Return
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="summary-reorder-button"
+                  disabled={isReordering}
+                  onClick={onReorder}
+                  className={`${
+                    spanReorderRow ? "col-span-2 sm:col-span-1" : "col-span-1"
+                  } inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors disabled:opacity-60 ${
+                    isJustReordered
+                      ? "action-pop-sparkle border-emerald-400 bg-emerald-100 text-emerald-800"
+                      : "border-primary bg-white text-primary hover:bg-primary/5"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    autorenew
+                  </span>
+                  <span>
+                    {isReordering ? "Adding items…" : isJustReordered ? "Added to Cart ✓" : "Reorder"}
+                  </span>
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      </header>
+
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-5 lg:items-start lg:gap-5">
+        {/* 1. Order Status Timeline */}
+        <section
+          data-testid="order-progress-timeline"
+          className={`order-1 rounded-2xl border bg-white p-4 shadow-xs transition-all duration-300 sm:rounded-3xl sm:p-6 lg:order-none lg:col-span-3 ${
+            isJustStatusUpdated
+              ? "border-emerald-400 ring-2 ring-emerald-400/35"
+              : "border-outline-variant/20"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-extrabold text-on-surface sm:text-lg">
+                Order Status Timeline
+              </h2>
+              {/* {isLiveTracking && (
+                <span
+                  data-testid="order-live-indicator"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+                  title="Order progress updates automatically when status changes"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
+                  Live
+                </span>
+              )} */}
+            </div>
+            <span className="text-[11px] font-bold text-primary transition-colors duration-300 sm:text-xs">{displayStatus}</span>
+          </div>
+          <ol className="mt-3.5 space-y-0 sm:mt-5">
+            {timeline.map((entry, index) => (
+              <li
+                key={entry.key}
+                className="relative flex items-start gap-3 pb-3.5 last:pb-0 sm:gap-4 sm:pb-5"
+              >
+                {index < timeline.length - 1 && (
+                  <span
+                    className={`absolute bottom-0 left-[9px] top-5 w-0.5 transition-colors duration-300 sm:left-[11px] sm:top-6 ${
+                      entry.state === "completed" ? "bg-emerald-400" : "bg-outline-variant/30"
+                    }`}
+                  />
+                )}
+                <span
+                  className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black transition-all duration-300 sm:h-6 sm:w-6 sm:text-xs ${
+                    entry.state === "completed"
+                      ? "bg-emerald-600 text-white"
+                      : entry.state === "current"
+                        ? "bg-primary text-white ring-4 ring-primary/15"
+                        : "border border-outline-variant/50 bg-white text-outline"
+                  }`}
+                >
+                  {entry.state === "completed" ? "✓" : index + 1}
+                </span>
+                <div className="min-w-0 flex-1 pt-0.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p
+                      className={`text-xs font-bold sm:text-sm ${
+                        entry.state === "pending" ? "text-on-surface-variant" : "text-on-surface"
+                      }`}
+                    >
+                      {entry.label}
+                    </p>
+                    {entry.timestamp && (
+                      <time
+                        dateTime={entry.timestamp}
+                        className="shrink-0 text-[11px] text-on-surface-variant sm:text-xs"
+                      >
+                        {formatDate(entry.timestamp, true)}
+                      </time>
+                    )}
+                  </div>
+                  {entry.state === "current" && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-primary">Current status</p>
+                  )}
+                </div>
+              </li>
+            ))}
           </ol>
         </section>
 
+        {/* 2. Items in this Order */}
+        <section
+          data-testid="order-items-card"
+          className="order-2 rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-xs sm:rounded-3xl sm:p-6 lg:order-none lg:col-span-3"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-on-surface sm:text-lg">
+              Items in this Order ({itemCount} item{itemCount === 1 ? "" : "s"})
+            </h2>
+            <span className="shrink-0 text-sm font-black text-on-surface sm:text-base">
+              {money(order.pricingSummary.totalAmount)}
+            </span>
+          </div>
+          <ul className="mt-3 divide-y divide-outline-variant/15 sm:mt-4">
+            {order.items.map((item, index) => (
+              <li
+                key={`${item.productId}-${item.unitSize}-${index}`}
+                className="flex items-center gap-3 py-3 first:pt-1 last:pb-0 sm:items-start sm:py-4"
+              >
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1 sm:h-16 sm:w-16">
+                  <OrderProductImage
+                    item={item}
+                    alt={`${item.name} product image`}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-xs font-bold leading-snug text-on-surface sm:text-sm">
+                    {item.name}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-on-surface-variant sm:text-xs">
+                    {[item.unitSize, item.unit].filter(Boolean).join(" ") || "Standard"} · Qty{" "}
+                    {item.quantity} · {money(item.price)} each
+                  </p>
+                </div>
+                <p className="shrink-0 whitespace-nowrap text-xs font-extrabold text-on-surface sm:text-sm">
+                  {money(item.price * item.quantity)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {/* 3 & 4. Delivery Information, Payment Summary, and Desktop Actions */}
+        <aside className="order-3 space-y-3.5 sm:space-y-5 lg:order-none lg:col-span-2 lg:col-start-4 lg:row-start-1 lg:row-span-3">
+          <section
+            data-testid="order-delivery-info-card"
+            className="rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-xs sm:rounded-3xl sm:p-6"
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">
+                location_on
+              </span>
+              <h2 className="text-sm font-extrabold text-on-surface sm:text-base">
+                Delivery Information
+              </h2>
+            </div>
+            <dl className="mt-3 space-y-2.5 text-xs sm:mt-4 sm:space-y-3 sm:text-sm">
+              <InfoRow label="Delivery Slot" value={order.delivery.slot || order.delivery.type} />
+              <InfoRow
+                label="Customer"
+                value={[order.customerName, order.phone].filter(Boolean).join(" · ")}
+              />
+              <InfoRow label="Delivery Address" value={address || "Address unavailable"} />
+            </dl>
+            {typeof order.deliveryAddress.lat === "number" &&
+              typeof order.deliveryAddress.lng === "number" && (
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                >
+                  <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                    location_on
+                  </span>
+                  Open delivery point on map
+                </a>
+              )}
+          </section>
+
+          <section
+            data-testid="order-payment-summary-card"
+            className="rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-xs sm:rounded-3xl sm:p-6"
+          >
+            <div className="flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">
+                receipt_long
+              </span>
+              <h2 className="text-sm font-extrabold text-on-surface sm:text-base">
+                Payment Summary
+              </h2>
+            </div>
+            <div className="mt-3 space-y-2 text-xs sm:mt-4 sm:space-y-2.5 sm:text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-on-surface-variant">Payment Method</span>
+                <span className="inline-flex flex-wrap items-center justify-end gap-1.5 font-semibold text-on-surface">
+                  <span>{paymentMethodText}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${paymentStatusBadge.toneClass}`}
+                  >
+                    {paymentStatusBadge.label}
+                  </span>
+                </span>
+              </div>
+              <InfoRow label="Items Subtotal" value={money(order.pricingSummary.subtotal)} />
+              {order.pricingSummary.productSavings > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-on-surface-variant">Product Savings</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                    <span>−{money(order.pricingSummary.productSavings)}</span>
+                    <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      Saved
+                    </span>
+                  </span>
+                </div>
+              )}
+              {order.pricingSummary.couponDiscount > 0 && (
+                <InfoRow
+                  label="Coupon Discount"
+                  value={`−${money(order.pricingSummary.couponDiscount)}`}
+                />
+              )}
+              {order.pricingSummary.coinDiscount > 0 && (
+                <InfoRow
+                  label="Coin Discount"
+                  value={`−${money(order.pricingSummary.coinDiscount)}`}
+                />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-on-surface-variant">Delivery Charge</span>
+                <span
+                  className={`font-bold ${
+                    order.pricingSummary.deliveryFee === 0 ? "text-emerald-700" : "text-on-surface"
+                  }`}
+                >
+                  {order.pricingSummary.deliveryFee === 0
+                    ? "FREE"
+                    : money(order.pricingSummary.deliveryFee)}
+                </span>
+              </div>
+              <div className="border-t border-outline-variant/20 pt-2.5 sm:pt-3">
+                <InfoRow label="Order Total" value={money(order.pricingSummary.totalAmount)} strong />
+              </div>
+            </div>
+          </section>
+
+          <section className="hidden rounded-3xl border border-outline-variant/20 bg-white p-6 shadow-xs lg:block">
+            <h2 className="text-base font-extrabold text-on-surface">Order Actions</h2>
+            <div className="mt-4 flex flex-col gap-2">
+              {order.status === "delivered" && !existingRating && (
+                <button
+                  data-testid="rate-order-action-button"
+                  type="button"
+                  onClick={onReview}
+                  className="rounded-xl border border-outline-variant/25 px-4 py-2.5 text-left text-sm font-bold text-on-surface hover:border-primary/50"
+                >
+                  Rate Order
+                </button>
+              )}
+              {order.status === "delivered" && existingRating && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-900">
+                  Rated ★ {existingRating.rating}/5
+                </div>
+              )}
+              <button
+                data-testid="reorder-button"
+                type="button"
+                disabled={isReordering}
+                onClick={onReorder}
+                className="rounded-xl bg-primary px-4 py-2.5 text-left text-sm font-bold text-white hover:bg-primary-container disabled:opacity-60"
+              >
+                {isReordering ? "Adding items…" : "Reorder"}
+              </button>
+            </div>
+          </section>
+        </aside>
+
+        {/* 5. Order Rating (after Payment Summary on mobile, left column on desktop) */}
         {order.status === "delivered" && (
-          existingRating ? (
-            <section data-testid="order-submitted-rating-card" className={`rounded-3xl border border-amber-200/80 bg-amber-50/70 p-5 sm:p-6 ${isJustRated ? "action-card-flash ring-2 ring-amber-300/60" : ""}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-extrabold text-on-surface">Your Order Rating</h2>
-                  {isJustRated && (
-                    <span className="action-badge-stamp rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
-                      Rated ✓
+          <div className="order-4 lg:order-none lg:col-span-3">
+            {existingRating ? (
+              <section
+                data-testid="order-submitted-rating-card"
+                className={`rounded-2xl border border-outline-variant/20 bg-white p-4 shadow-xs sm:rounded-3xl sm:border-amber-200/80 sm:bg-amber-50/70 sm:p-6 ${
+                  isJustRated ? "action-card-flash ring-2 ring-amber-300/60" : ""
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[18px] text-amber-500" aria-hidden="true">
+                      star_outline
+                    </span>
+                    <h2 className="text-sm font-extrabold text-on-surface sm:text-base">
+                      Your Order Rating
+                    </h2>
+                    {isJustRated && (
+                      <span className="action-badge-stamp rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
+                        Rated ✓
+                      </span>
+                    )}
+                  </div>
+                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900 sm:text-xs">
+                    ★ {existingRating.rating} / 5
+                  </span>
+                </div>
+                <div
+                  className="mt-2 flex flex-wrap items-center gap-1.5 text-amber-500"
+                  aria-label={`Rated ${existingRating.rating} out of 5 stars`}
+                >
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <span
+                      key={star}
+                      style={
+                        star <= existingRating.rating && isJustRated
+                          ? { animationDelay: `${(star - 1) * 70}ms` }
+                          : undefined
+                      }
+                      className={
+                        star <= existingRating.rating
+                          ? `text-base sm:text-lg text-amber-500 ${isJustRated ? "action-star-wave" : ""}`
+                          : "text-base sm:text-lg text-slate-300"
+                      }
+                    >
+                      ★
+                    </span>
+                  ))}
+                  {existingRating.comment && (
+                    <span className="ml-1 text-xs font-semibold text-on-surface sm:text-sm">
+                      — {existingRating.comment}
                     </span>
                   )}
                 </div>
-                <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">★ {existingRating.rating} / 5</span>
-              </div>
-              <div className="mt-2 flex items-center gap-1 text-amber-500" aria-label={`Rated ${existingRating.rating} out of 5 stars`}>
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <span
-                    key={star}
-                    style={
-                      star <= existingRating.rating && isJustRated
-                        ? { animationDelay: `${(star - 1) * 70}ms` }
-                        : undefined
-                    }
-                    className={`${
-                      star <= existingRating.rating
-                        ? `text-lg text-amber-500 ${isJustRated ? "action-star-wave" : ""}`
-                        : "text-lg text-slate-300"
-                    }`}
-                  >
-                    ★
-                  </span>
-                ))}
-              </div>
-              {existingRating.comment && (
-                <p className="mt-2 text-sm text-on-surface leading-relaxed">“{existingRating.comment}”</p>
-              )}
-              <p className="mt-2 text-xs text-on-surface-variant">
-                Applied to {existingRating.ratedProductIds.length || uniqueProductCount} product{(existingRating.ratedProductIds.length || uniqueProductCount) === 1 ? "" : "s"} in this order
-                {formatDate(existingRating.submittedAt, true) ? ` · ${formatDate(existingRating.submittedAt, true)}` : ""}
-              </p>
-            </section>
-          ) : (
-            <section className="flex flex-col gap-3 rounded-3xl border border-primary/20 bg-primary/5 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-extrabold text-on-surface">Rate your delivered order</h2>
-                <p className="mt-0.5 text-xs text-on-surface-variant">
-                  Your star rating will apply to all {uniqueProductCount} product{uniqueProductCount === 1 ? "" : "s"} in this order.
+                <p className="mt-1.5 text-[11px] text-on-surface-variant sm:text-xs">
+                  {formatDate(existingRating.submittedAt, true)
+                    ? `Feedback submitted on ${formatDate(existingRating.submittedAt, true)} · `
+                    : ""}
+                  Applied to {existingRating.ratedProductIds.length || uniqueProductCount} product
+                  {(existingRating.ratedProductIds.length || uniqueProductCount) === 1 ? "" : "s"}
                 </p>
-              </div>
-              <button
-                type="button"
-                data-testid="rate-delivered-order-cta"
-                onClick={onReview}
-                className="shrink-0 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white hover:bg-primary-container"
-              >
-                ★ Rate Order
-              </button>
-            </section>
-          )
+              </section>
+            ) : (
+              <section className="flex flex-col gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between sm:rounded-3xl sm:p-5">
+                <div>
+                  <h2 className="text-sm font-extrabold text-on-surface sm:text-base">
+                    Rate your delivered order
+                  </h2>
+                  <p className="mt-0.5 text-xs text-on-surface-variant">
+                    Your star rating will apply to all {uniqueProductCount} product
+                    {uniqueProductCount === 1 ? "" : "s"} in this order.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="rate-delivered-order-cta"
+                  onClick={onReview}
+                  className="shrink-0 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white hover:bg-primary-container"
+                >
+                  ★ Rate Order
+                </button>
+              </section>
+            )}
+          </div>
         )}
 
-        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6">
-          <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-lg font-extrabold text-on-surface">Items ({itemCount})</h2><span className="text-sm font-bold text-on-surface">{money(order.pricingSummary.totalAmount)} total</span></div>
-          <ul className="mt-4 divide-y divide-outline-variant/15">
-            {order.items.map((item, index) => <li key={`${item.productId}-${item.unitSize}-${index}`} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
-              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-outline-variant/15 bg-white p-1">
-                <OrderProductImage item={item} alt={`${item.name} product image`} className="h-full w-full object-contain" />
-              </div>
-              <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold leading-snug text-on-surface">{item.name}</p><p className="mt-0.5 text-xs text-on-surface-variant">{[item.unitSize, item.unit].filter(Boolean).join(" ")} · Qty {item.quantity}</p><p className="mt-1 text-xs text-on-surface-variant">{money(item.price)} each</p></div>
-              <p className="shrink-0 whitespace-nowrap text-sm font-extrabold text-on-surface">{money(item.price * item.quantity)}</p>
-            </li>)}
-          </ul>
-        </section>
+        {/* 6. Mobile Bottom Dual Action Bar */}
+        <div
+          data-testid="mobile-order-bottom-actions"
+          className="order-5 grid grid-cols-2 gap-2.5 rounded-2xl border border-outline-variant/20 bg-white p-2.5 shadow-sm lg:hidden"
+        >
+          <a
+            href="https://api.whatsapp.com/send?phone=916385860638"
+            target="_blank"
+            rel="noreferrer"
+            className="flex min-h-11 items-center gap-2 rounded-xl border border-outline-variant/30 bg-white px-3 py-2 text-left transition-colors hover:border-emerald-400"
+          >
+            <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-[#25D366]" fill="currentColor" aria-hidden="true">
+              <path d="M12.04 2a9.94 9.94 0 0 0-8.52 15.06L2.2 22l5.08-1.29A10 10 0 1 0 12.04 2Zm0 18.18a8.1 8.1 0 0 1-4.13-1.13l-.3-.18-3.02.77.8-2.94-.2-.31a8.17 8.17 0 1 1 6.85 3.79Zm4.48-6.12c-.25-.12-1.48-.73-1.71-.81-.23-.08-.4-.12-.57.12-.17.25-.65.81-.8.98-.14.16-.29.18-.54.06-.25-.12-1.05-.39-2-1.23-.74-.66-1.24-1.48-1.38-1.73-.15-.25-.02-.39.1-.51.1-.1.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.43-.06-.12-.57-1.37-.78-1.88-.2-.49-.41-.42-.57-.43h-.49c-.17 0-.43.06-.66.31-.23.25-.87.85-.87 2.08s.89 2.41 1.01 2.58c.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.53.59.19 1.12.16 1.55.1.47-.07 1.48-.61 1.69-1.2.21-.59.21-1.1.15-1.2-.06-.1-.23-.16-.48-.29Z" />
+            </svg>
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-[11px] font-bold text-on-surface">WhatsApp Help</p>
+              <p className="truncate text-[10px] text-on-surface-variant">+91 63858 60638</p>
+            </div>
+          </a>
+          <button
+            type="button"
+            data-testid="mobile-reorder-items-button"
+            disabled={isReordering}
+            onClick={onReorder}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-primary-container disabled:opacity-60"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              autorenew
+            </span>
+            <span>{isReordering ? "Adding items…" : "Reorder Items"}</span>
+          </button>
+        </div>
       </div>
-
-      <aside className="space-y-5 lg:col-span-2">
-        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Information</h2>
-          <dl className="mt-4 space-y-3 text-sm"><InfoRow label="Payment method" value={order.payment.method.toUpperCase()} /><InfoRow label="Payment status" value={order.payment.status} /><InfoRow label="Delivery" value={order.delivery.slot || order.delivery.type} /><InfoRow label="Customer" value={order.customerName} /><InfoRow label="Contact" value={order.phone || "Not provided"} /></dl>
-          <div className="mt-4 border-t border-outline-variant/15 pt-4"><p className="text-xs font-bold uppercase tracking-wide text-on-surface-variant">Delivery Address</p><p className="mt-1 break-words text-sm leading-relaxed text-on-surface">{address || "Address unavailable"}</p>{typeof order.deliveryAddress.lat === "number" && typeof order.deliveryAddress.lng === "number" && <a href={`https://www.google.com/maps/search/?api=1&query=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"><span className="material-symbols-outlined text-sm">location_on</span>Open pinned delivery point</a>}</div>
-        </section>
-        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Payment Summary</h2><div className="mt-4 space-y-2.5 text-sm">
-          <InfoRow label="Items subtotal" value={money(order.pricingSummary.subtotal)} />
-          {order.pricingSummary.productSavings > 0 && <InfoRow label="Product savings" value={`−${money(order.pricingSummary.productSavings)}`} />}
-          {order.pricingSummary.couponDiscount > 0 && <InfoRow label="Coupon discount" value={`−${money(order.pricingSummary.couponDiscount)}`} />}
-          {order.pricingSummary.coinDiscount > 0 && <InfoRow label="Coin discount" value={`−${money(order.pricingSummary.coinDiscount)}`} />}
-          <InfoRow label="Delivery charge" value={order.pricingSummary.deliveryFee === 0 ? "Free" : money(order.pricingSummary.deliveryFee)} />
-          <div className="border-t border-outline-variant/20 pt-3"><InfoRow label="Order total" value={money(order.pricingSummary.totalAmount)} strong /></div>
-        </div></section>
-        <section className="rounded-2xl border border-outline-variant/20 bg-white p-4 sm:rounded-3xl sm:p-6"><h2 className="text-base font-extrabold text-on-surface">Order Actions</h2><div className="mt-4 flex flex-col gap-2">
-          {canCancel && <button data-testid="cancel-order-button" type="button" onClick={onCancel} className="rounded-xl border border-rose-200 px-4 py-2.5 text-left text-sm font-bold text-rose-700 hover:bg-rose-50">Cancel Order</button>}
-          {canReturn && <button type="button" onClick={onReturn} className="rounded-xl border border-amber-200 px-4 py-2.5 text-left text-sm font-bold text-amber-800 hover:bg-amber-50">Request Return</button>}
-          {order.status === "delivered" && !existingRating && <button data-testid="rate-order-action-button" type="button" onClick={onReview} className="rounded-xl border border-outline-variant/25 px-4 py-2.5 text-left text-sm font-bold text-on-surface hover:border-primary/50">Rate Order</button>}
-          {order.status === "delivered" && existingRating && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-900">Rated ★ {existingRating.rating}/5</div>}
-          <button data-testid="reorder-button" type="button" disabled={isReordering} onClick={onReorder} className="rounded-xl bg-primary px-4 py-2.5 text-left text-sm font-bold text-white hover:bg-primary-container disabled:opacity-60">{isReordering ? "Adding items…" : "Reorder"}</button>
-        </div></section>
-      </aside>
-    </div>
-  </section>;
+    </section>
+  );
 }
 
 function InfoRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {

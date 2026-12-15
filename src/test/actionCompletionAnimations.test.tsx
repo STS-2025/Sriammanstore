@@ -138,6 +138,8 @@ const mockCartState = {
   addToCart: vi.fn(async () => undefined),
   refreshCart: vi.fn(async () => undefined),
   cartCount: 1,
+  items: [] as any[],
+  getItemQuantity: vi.fn((_cartKey: string) => 0),
 };
 
 vi.mock("../context/CartContext", () => ({
@@ -160,6 +162,8 @@ describe("Completed User Action Animations", () => {
     mockCartState.appliedCoupon = null;
     mockCartState.couponDiscount = 0;
     mockCartState.redeemCoins = false;
+    mockCartState.items = [];
+    mockCartState.getItemQuantity = vi.fn(() => 0);
     mockNotificationsList = [];
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -290,6 +294,73 @@ describe("Completed User Action Animations", () => {
     });
 
     rafSpy.mockRestore();
+  });
+
+  it("shows the in-cart count for the product inside the Add to Cart button on ProductDetailsPage", async () => {
+    const multiVariantProduct: Product = {
+      id: "prod-1",
+      name: "Cold Pressed Oil",
+      tamilName: "எண்ணெய்",
+      category: "Oils",
+      categorySlug: "oils",
+      brand: "Sri Amman",
+      description: "Pure oil",
+      rating: 4.8,
+      reviewCount: 4,
+      imageUrl: "https://example.com/oil.jpg",
+      images: ["https://example.com/oil.jpg"],
+      tags: ["Pure"],
+      isActive: true,
+      isNew: false,
+      isBestSeller: true,
+      options: [
+        { unitSize: "1", unit: "L", offerPrice: 240, mrp: 280, stock: 12 },
+        { unitSize: "2", unit: "L", offerPrice: 460, mrp: 540, stock: 8 },
+      ],
+    };
+
+    mockCartState.items = [
+      {
+        id: "prod-1__opt0__1L",
+        cartKey: "prod-1__opt0__1L",
+        productId: "prod-1",
+        optionIndex: 0,
+        unit: "L",
+        unitSize: "1",
+        quantity: 2,
+      },
+      {
+        id: "prod-1__opt1__2L",
+        cartKey: "prod-1__opt1__2L",
+        productId: "prod-1",
+        optionIndex: 1,
+        unit: "L",
+        unitSize: "2",
+        quantity: 3,
+      },
+    ];
+    mockCartState.getItemQuantity = vi.fn((key: string) => {
+      if (key === "prod-1__opt0__1L") return 2;
+      if (key === "prod-1__opt1__2L") return 3;
+      return 0;
+    });
+
+    vi.spyOn(productService, "getCachedProductByIdSnapshot").mockReturnValue(multiVariantProduct);
+    vi.spyOn(productService, "getCachedProductsSnapshot").mockReturnValue([multiVariantProduct]);
+    vi.spyOn(productService, "getProductById").mockResolvedValue(multiVariantProduct);
+    vi.spyOn(productService, "getProducts").mockResolvedValue([multiVariantProduct]);
+
+    renderWithQuery(<ProductDetailsPage />);
+
+    const addBtn = await screen.findByRole("button", { name: /add to cart/i });
+    const badge = screen.getByTestId("product-in-cart-count");
+    expect(badge).toHaveTextContent("2 in cart");
+    expect(addBtn).toContainElement(badge);
+
+    fireEvent.click(screen.getByRole("button", { name: /2\s*L/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("product-in-cart-count")).toHaveTextContent("3 in cart");
+    });
   });
 
   it("shows confetti copy state on RewardsPage referral code button", async () => {

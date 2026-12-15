@@ -622,6 +622,8 @@ export class LegacyCartAddressAdapter {
       const isDefault = Boolean(primaryAddressId && docId === primaryAddressId);
       const estimatedDistanceKm = parseOptionalMetric(docData["estimatedDistanceKm"] ?? docData["distanceKm"]);
       const estimatedTimeMinutes = parseOptionalMetric(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
+      const inServiceArea =
+        typeof docData["inServiceArea"] === "boolean" ? docData["inServiceArea"] : undefined;
 
       return {
         id: docId,
@@ -640,6 +642,7 @@ export class LegacyCartAddressAdapter {
         ...extractOptionalAddressExtras(docData),
         ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
         ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
+        ...(inServiceArea !== undefined ? { inServiceArea } : {}),
       };
     });
   }
@@ -669,6 +672,8 @@ export class LegacyCartAddressAdapter {
     const isDefault = Boolean(primaryAddressId && cleanAddressId === primaryAddressId);
     const estimatedDistanceKm = parseOptionalMetric(docData["estimatedDistanceKm"] ?? docData["distanceKm"]);
     const estimatedTimeMinutes = parseOptionalMetric(docData["estimatedTimeMinutes"] ?? docData["durationMinutes"]);
+    const inServiceArea =
+      typeof docData["inServiceArea"] === "boolean" ? docData["inServiceArea"] : undefined;
 
     return {
       id: cleanAddressId,
@@ -687,6 +692,7 @@ export class LegacyCartAddressAdapter {
       ...extractOptionalAddressExtras(docData),
       ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
       ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
+      ...(inServiceArea !== undefined ? { inServiceArea } : {}),
     };
   }
 
@@ -774,6 +780,9 @@ export class LegacyCartAddressAdapter {
       ...(deliveryEstimates.estimatedTimeMinutes !== undefined
         ? { estimatedTimeMinutes: deliveryEstimates.estimatedTimeMinutes }
         : {}),
+      ...(typeof addressData["inServiceArea"] === "boolean"
+        ? { inServiceArea: addressData["inServiceArea"] }
+        : {}),
       createdAt: new Date().toISOString(),
       lastUsed: new Date().toISOString(),
     };
@@ -811,6 +820,9 @@ export class LegacyCartAddressAdapter {
         : {}),
       ...(deliveryEstimates.estimatedTimeMinutes !== undefined
         ? { estimatedTimeMinutes: deliveryEstimates.estimatedTimeMinutes }
+        : {}),
+      ...(typeof addressData["inServiceArea"] === "boolean"
+        ? { inServiceArea: addressData["inServiceArea"] }
         : {}),
     };
   }
@@ -909,6 +921,9 @@ export class LegacyCartAddressAdapter {
     if (patch["deliveryInstructions"] !== undefined) {
       cleanPatch["deliveryInstructions"] = String(patch["deliveryInstructions"] ?? "").trim();
     }
+    if (typeof patch["inServiceArea"] === "boolean") {
+      cleanPatch["inServiceArea"] = patch["inServiceArea"];
+    }
 
     if (patch["lat"] !== undefined || patch["latitude"] !== undefined) {
       const latVal = parseSafeCoordinate(patch["lat"] ?? patch["latitude"]);
@@ -990,6 +1005,14 @@ export class LegacyCartAddressAdapter {
     const estimatedTimeMinutes = parseOptionalMetric(
       updated["estimatedTimeMinutes"] ?? updated["durationMinutes"] ?? existing["estimatedTimeMinutes"],
     );
+    const resolvedInServiceArea =
+      typeof updated["inServiceArea"] === "boolean"
+        ? updated["inServiceArea"]
+        : typeof cleanPatch["inServiceArea"] === "boolean"
+          ? (cleanPatch["inServiceArea"] as boolean)
+          : typeof existing["inServiceArea"] === "boolean"
+            ? existing["inServiceArea"]
+            : undefined;
 
     return {
       id: cleanAddressId,
@@ -1012,6 +1035,7 @@ export class LegacyCartAddressAdapter {
       }),
       ...(estimatedDistanceKm !== undefined ? { estimatedDistanceKm } : {}),
       ...(estimatedTimeMinutes !== undefined ? { estimatedTimeMinutes } : {}),
+      ...(resolvedInServiceArea !== undefined ? { inServiceArea: resolvedInServiceArea } : {}),
     };
   }
 

@@ -157,6 +157,9 @@ describe("Milestone: Read-Only Legacy Order Integration", () => {
       expect(normalizeLegacyOrderStatus("Processing").status).toBe("processing");
       expect(normalizeLegacyOrderStatus("packing").status).toBe("processing");
       expect(normalizeLegacyOrderStatus("in_progress").status).toBe("processing");
+      expect(normalizeLegacyOrderStatus("Picked").status).toBe("processing");
+      expect(normalizeLegacyOrderStatus("picking").status).toBe("processing");
+      expect(normalizeLegacyOrderStatus("Order Picked").status).toBe("processing");
 
       // Packed variants
       expect(normalizeLegacyOrderStatus("Packed").status).toBe("packed");
@@ -207,6 +210,47 @@ describe("Milestone: Read-Only Legacy Order Integration", () => {
       const res = normalizeLegacyOrderStatus(docWithMultiStatus);
       expect(res.status).toBe("in transit");
       expect(res.rawStatus).toBe("out_for_delivery");
+    });
+
+    it("never regresses to pending when a progressed stage like Picked/Confirmed/Dispatched exists alongside stale pending fields", () => {
+      const pickedOrder = normalizeLegacyOrderStatus({
+        deliveryStatus: "pending",
+        dispatchStatus: "pending",
+        status: "Picked",
+      });
+      expect(pickedOrder.status).toBe("processing");
+      expect(pickedOrder.rawStatus).toBe("Picked");
+      expect(pickedOrder.isUnknown).toBe(false);
+
+      const confirmedOrder = normalizeLegacyOrderStatus({
+        operationalStatus: "pending",
+        stage: "Confirmed",
+      });
+      expect(confirmedOrder.status).toBe("pending");
+      expect(confirmedOrder.rawStatus).toBe("Confirmed");
+
+      const dispatchedTopVsNestedPicked = reconcileCustomerOrders({
+        nestedOrders: [
+          {
+            id: "ORD-9365",
+            orderId: "ORD-9365",
+            userId: "SASS0000104",
+            status: "Packed",
+            packedAt: "2026-12-12T08:10:00.000Z",
+            createdAt: "2026-12-12T08:06:00.000Z",
+          },
+        ],
+        topLevelOrders: [
+          {
+            id: "ORD-9365",
+            orderId: "ORD-9365",
+            userId: "SASS0000104",
+            deliveryStatus: "pending",
+          },
+        ],
+        userId: "SASS0000104",
+      });
+      expect(dispatchedTopVsNestedPicked[0]?.status).toBe("packed");
     });
 
     it("parses diverse date formats safely with fallback", () => {

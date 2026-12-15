@@ -62,6 +62,7 @@ export function estimateFallbackTravelMinutes(distanceKm: number): number {
 async function computeAddressDeliveryEstimates(
   lat: unknown,
   lng: unknown,
+  configOverride?: StoreDeliverySettings,
 ): Promise<{ estimatedDistanceKm: number; estimatedTimeMinutes: number } | null> {
   const numLat = typeof lat === "number" ? lat : Number(lat);
   const numLng = typeof lng === "number" ? lng : Number(lng);
@@ -69,9 +70,11 @@ async function computeAddressDeliveryEstimates(
     return null;
   }
 
-  const config = await settingsService
-    .getDeliveryConfiguration()
-    .catch(() => DEFAULT_DELIVERY_SETTINGS);
+  const config =
+    configOverride ??
+    (await settingsService
+      .getDeliveryConfiguration()
+      .catch(() => DEFAULT_DELIVERY_SETTINGS));
   const store = config?.storeCoordinates ?? DEFAULT_DELIVERY_SETTINGS.storeCoordinates;
   const directDistanceKm = calculateDistanceKm(numLat, numLng, store.lat, store.lng);
   const route = await getDrivingRoute(store, { lat: numLat, lng: numLng }).catch(() => null);
@@ -161,6 +164,14 @@ export const addressService = {
       throw new Error("Cannot save an address without a valid customer userId");
     }
     const { resolvedUserId } = resolveAddressLookupIds(cleanUserId);
+    const deliveryConfig = await settingsService
+      .getDeliveryConfiguration({ forceRefresh: true })
+      .catch(() => DEFAULT_DELIVERY_SETTINGS);
+
+    const existingAddresses = await this.getAddresses(cleanUserId).catch(
+      () => cachedAddressesByUser.get(resolvedUserId) ?? []
+    );
+
     const hasExplicitEstimates =
       typeof address.estimatedDistanceKm === "number" &&
       Number.isFinite(address.estimatedDistanceKm) &&
@@ -168,55 +179,189 @@ export const addressService = {
       Number.isFinite(address.estimatedTimeMinutes);
     const computedEstimates = hasExplicitEstimates
       ? null
-      : await computeAddressDeliveryEstimates(address.lat, address.lng);
-    const newId = `addr_${Date.now()}`;
-    const newAddress: Address = {
+      : await computeAddressDeliveryEstimates(address.lat, address.lng, deliveryConfig);
+
+    const candidateAddress: Omit<Address, "id"> = {
       ...address,
       ...(computedEstimates ?? {}),
       userId: cleanUserId,
+    };
+    const newServiceability = this.validateDeliveryServiceability(
+      candidateAddress,
+      deliveryConfig
+    );
+
+    const newId = `addr_${Date.now()}`;
+    const newAddress: Address = {
+      ...candidateAddress,
+      inServiceArea:
+        typeof address.inServiceArea === "boolean"
+          ? address.inServiceArea
+          : newServiceability.eligible,
       id: newId,
     };
     if (newAddress.isDefault) {
-      await this.clearOtherDefaults(cleanUserId);
+      await this.clearOtherDefaults(cleanUserId, undefined, existingAddresses);
     }
     const saved = await apiClient.post<Address>("/addresses", newAddress);
-    const prev = cachedAddressesByUser.get(resolvedUserId);
-    if (prev) {
-      const updated = [
-        saved,
-        ...(saved.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev),
-      ];
-      notifyAddressesUpdated(resolvedUserId, updated);
+    let finalSaved: Address = {
+      ...saved,
+      inServiceArea:
+        typeof saved.inServiceArea === "boolean"
+          ? saved.inServiceArea
+          : newServiceability.eligible,
+    };
+
+    const otherAddresses = existingAddresses.filter((other) => other.id !== saved.id);
+    if (otherAddresses.length > 0) {
+      const evaluatedOthers = await Promise.all(
+        otherAddresses.map(async (other) => {
+          const serviceability = this.validateDeliveryServiceability(other, deliveryConfig);
+          const refreshedEstimates = await computeAddressDeliveryEstimates(
+            other.lat,
+            other.lng,
+            deliveryConfig
+          );
+          return { other, serviceability, refreshedEstimates };
+        })
+      );
+
+      // Re-evaluate default choice if an existing default became outside the service area
+      let promotedAddressId: string | null = finalSaved.isDefault ? finalSaved.id : null;
+      if (!promotedAddressId) {
+        const outOfServiceDefault = evaluatedOthers.find(
+          ({ other, serviceability }) => other.isDefault && !serviceability.eligible
+        );
+        if (outOfServiceDefault) {
+          if (newServiceability.eligible) {
+            promotedAddressId = finalSaved.id;
+          } else {
+            const firstEligibleOther = evaluatedOthers.find(
+              ({ serviceability }) => serviceability.eligible
+            );
+            if (firstEligibleOther) {
+              promotedAddressId = firstEligibleOther.other.id;
+            }
+          }
+        }
+      }
+
+      if (promotedAddressId === finalSaved.id && !finalSaved.isDefault) {
+        const promotedPatch = await apiClient
+          .patch<Address>(
+            `/addresses/${encodeURIComponent(finalSaved.id)}?userId=${encodeURIComponent(cleanUserId)}`,
+            { isDefault: true, userId: cleanUserId }
+          )
+          .catch(() => null);
+        finalSaved = promotedPatch
+          ? { ...finalSaved, ...promotedPatch, isDefault: true }
+          : { ...finalSaved, isDefault: true };
+      }
+
+      const revalidatedOthers = await Promise.all(
+        evaluatedOthers.map(async ({ other, serviceability, refreshedEstimates }) => {
+          const targetDefault =
+            promotedAddressId !== null ? other.id === promotedAddressId : other.isDefault;
+          const nextDistance = refreshedEstimates?.estimatedDistanceKm ?? other.estimatedDistanceKm;
+          const nextTime = refreshedEstimates?.estimatedTimeMinutes ?? other.estimatedTimeMinutes;
+
+          const patch: Partial<Address> & { userId: string } = { userId: cleanUserId };
+          let hasChanges = false;
+
+          if (other.inServiceArea !== serviceability.eligible) {
+            patch.inServiceArea = serviceability.eligible;
+            hasChanges = true;
+          }
+          if (
+            refreshedEstimates &&
+            (other.estimatedDistanceKm !== refreshedEstimates.estimatedDistanceKm ||
+              other.estimatedTimeMinutes !== refreshedEstimates.estimatedTimeMinutes)
+          ) {
+            patch.estimatedDistanceKm = refreshedEstimates.estimatedDistanceKm;
+            patch.estimatedTimeMinutes = refreshedEstimates.estimatedTimeMinutes;
+            hasChanges = true;
+          }
+          if (other.isDefault !== targetDefault) {
+            patch.isDefault = targetDefault;
+            hasChanges = true;
+          }
+
+          if (!hasChanges) {
+            return other;
+          }
+
+          const updatedOther = await apiClient
+            .patch<Address>(
+              `/addresses/${encodeURIComponent(other.id)}?userId=${encodeURIComponent(cleanUserId)}`,
+              patch
+            )
+            .catch(() => null);
+
+          if (updatedOther) {
+            return updatedOther;
+          }
+          return {
+            ...other,
+            inServiceArea: serviceability.eligible,
+            isDefault: targetDefault,
+            ...(nextDistance !== undefined ? { estimatedDistanceKm: nextDistance } : {}),
+            ...(nextTime !== undefined ? { estimatedTimeMinutes: nextTime } : {}),
+          };
+        })
+      );
+
+      notifyAddressesUpdated(resolvedUserId, [finalSaved, ...revalidatedOthers]);
+    } else {
+      notifyAddressesUpdated(resolvedUserId, [finalSaved]);
     }
-    return saved;
+
+    return finalSaved;
   },
 
   async updateAddress(id: string, data: Partial<Address>): Promise<Address> {
     if (data.isDefault && data.userId) {
       await this.clearOtherDefaults(data.userId, id);
     }
+    const deliveryConfig = await settingsService
+      .getDeliveryConfiguration({ forceRefresh: true })
+      .catch(() => DEFAULT_DELIVERY_SETTINGS);
     const hasExplicitEstimates =
       typeof data.estimatedDistanceKm === "number" &&
       Number.isFinite(data.estimatedDistanceKm) &&
       typeof data.estimatedTimeMinutes === "number" &&
       Number.isFinite(data.estimatedTimeMinutes);
-    let payload: Partial<Address> = data;
+    const resolvedUserIdForLookup = data.userId
+      ? resolveAddressLookupIds(data.userId).resolvedUserId
+      : "";
+    const cachedMatch = resolvedUserIdForLookup
+      ? cachedAddressesByUser.get(resolvedUserIdForLookup)?.find((a) => a.id === id)
+      : undefined;
+
+    let payload: Partial<Address> = { ...data };
     if (!hasExplicitEstimates) {
-      const resolvedUserId = data.userId
-        ? resolveAddressLookupIds(data.userId).resolvedUserId
-        : "";
-      const cachedMatch = resolvedUserId
-        ? cachedAddressesByUser.get(resolvedUserId)?.find((a) => a.id === id)
-        : undefined;
       const effectiveLat = data.lat !== undefined ? data.lat : cachedMatch?.lat;
       const effectiveLng = data.lng !== undefined ? data.lng : cachedMatch?.lng;
-      const computedEstimates = await computeAddressDeliveryEstimates(effectiveLat, effectiveLng);
+      const computedEstimates = await computeAddressDeliveryEstimates(
+        effectiveLat,
+        effectiveLng,
+        deliveryConfig
+      );
       if (computedEstimates) {
         payload = {
-          ...data,
+          ...payload,
           ...computedEstimates,
         };
       }
+    }
+    if (payload.inServiceArea === undefined) {
+      const mergedForValidation = {
+        ...cachedMatch,
+        ...payload,
+      };
+      payload.inServiceArea = this.validateDeliveryServiceability(
+        mergedForValidation,
+        deliveryConfig
+      ).eligible;
     }
     const query = payload.userId ? `?userId=${encodeURIComponent(payload.userId)}` : "";
     const updated = await apiClient.patch<Address>(
@@ -279,8 +424,12 @@ export const addressService = {
     }
   },
 
-  async clearOtherDefaults(userId: string, currentId?: string): Promise<void> {
-    const addresses = await this.getAddresses(userId);
+  async clearOtherDefaults(
+    userId: string,
+    currentId?: string,
+    prefetchedAddresses?: Address[],
+  ): Promise<void> {
+    const addresses = prefetchedAddresses ?? (await this.getAddresses(userId));
     const defaults = addresses.filter((a) => a.isDefault && a.id !== currentId);
     await Promise.all(
       defaults.map((a) =>

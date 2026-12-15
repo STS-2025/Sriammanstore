@@ -145,11 +145,16 @@ export interface GoogleMapsApi {
           placeId?: string;
           address?: string;
           region?: string;
+          language?: string;
         },
         callback: (
           results: Array<
             GoogleGeocoderResult & {
-              geometry?: { location?: GoogleLatLng | null };
+              types?: string[];
+              geometry?: {
+                location?: GoogleLatLng | null;
+                location_type?: string;
+              };
             }
           > | null,
           status: string,
@@ -176,7 +181,7 @@ let googleMapsPromise: Promise<GoogleMapsApi> | null = null;
 
 /** Loads the Google Maps JavaScript API once per page when a browser key is configured. */
 export function loadGoogleMapsApi(): Promise<GoogleMapsApi> {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim();
+  const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim();
   if (!apiKey) return Promise.reject(new Error("Google Maps API key is not configured."));
   if (window.google?.maps) return Promise.resolve(window.google);
   if (googleMapsPromise) return googleMapsPromise;

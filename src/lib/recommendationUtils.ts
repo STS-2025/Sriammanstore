@@ -107,6 +107,86 @@ export const SPECIFIC_PRODUCT_COMPLEMENTS: Record<string, string[]> = {
   ],
 };
 
+const GENERIC_NON_SIMILARITY_TAGS = new Set([
+  "veg",
+  "non-veg",
+  "non veg",
+  "popular",
+  "featured",
+  "new",
+  "bestseller",
+  "best seller",
+  "offer",
+  "sale",
+  "flash deal",
+  "daily need",
+  "daily needs",
+  "grocery",
+  "fresh",
+]);
+
+function normalizeSlugToken(value?: string): string {
+  const clean = (value || "").trim().toLowerCase();
+  if (!clean || clean === "uncategorized" || clean === "grocery" || clean === "general") {
+    return "";
+  }
+  return clean;
+}
+
+function normalizeCategoryName(value?: string): string {
+  const clean = (value || "").trim().toLowerCase();
+  if (!clean || clean === "uncategorized" || clean === "grocery" || clean === "general") {
+    return "";
+  }
+  return clean;
+}
+
+function isSameProductCategory(target: Product, candidate: Product): boolean {
+  const targetName = normalizeCategoryName(target.category);
+  const candidateName = normalizeCategoryName(candidate.category);
+  if (targetName && candidateName) {
+    return targetName === candidateName;
+  }
+
+  const targetSlug = normalizeSlugToken(target.categorySlug);
+  const candidateSlug = normalizeSlugToken(candidate.categorySlug);
+  if (targetSlug && candidateSlug) {
+    return (
+      targetSlug === candidateSlug ||
+      targetSlug.replace(/-and-/g, "-") === candidateSlug.replace(/-and-/g, "-")
+    );
+  }
+
+  return false;
+}
+
+function resolveEffectiveComplementaryCategoryKey(product: Product): string {
+  const explicitSlug = (product.categorySlug || "").trim().toLowerCase();
+  if (explicitSlug && explicitSlug !== "staples-grains" && explicitSlug in COMPLEMENTARY_CATEGORY_MAP) {
+    return explicitSlug;
+  }
+
+  const normalizedName = (product.category || "").trim().toLowerCase();
+  if (!normalizedName) {
+    return explicitSlug;
+  }
+
+  if (
+    explicitSlug === "staples-grains" &&
+    normalizedName !== "grocery" &&
+    normalizedName !== "staples" &&
+    !normalizedName.includes("staple") &&
+    !normalizedName.includes("grain") &&
+    !normalizedName.includes("rice") &&
+    !normalizedName.includes("dal") &&
+    !normalizedName.includes("pulse")
+  ) {
+    return normalizedName.replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+
+  return explicitSlug;
+}
+
 /**
  * Helper to check if a product has at least one option with available stock.
  */
@@ -123,27 +203,55 @@ export function calculateSimilarityScore(
   target: Product,
   candidate: Product
 ): number {
-  if (candidate.id === target.id || candidate.isActive === false) {
+  const targetMemberIds = new Set(
+    target.options
+      .map((opt) => opt.sourceProductId)
+      .filter((id): id is string => Boolean(id))
+  );
+  if (
+    candidate.id === target.id ||
+    targetMemberIds.has(candidate.id) ||
+    candidate.isActive === false
+  ) {
+    return 0;
+  }
+
+  const targetHasCategory = Boolean(
+    normalizeCategoryName(target.category) || normalizeSlugToken(target.categorySlug)
+  );
+  const sameCategory = isSameProductCategory(target, candidate);
+  if (targetHasCategory && !sameCategory) {
     return 0;
   }
 
   let score = 0;
 
   // 1. Category match (strongest similarity indicator)
-  if (candidate.categorySlug === target.categorySlug) {
+  if (sameCategory) {
     score += 50;
   }
 
-  // 2. Shared tags match
+  // 2. Subcategory match (e.g. Liquid Detergent / Sambar Powder within same category)
+  const targetSubCategory = (target.subCategory || "").trim().toLowerCase();
+  const candidateSubCategory = (candidate.subCategory || "").trim().toLowerCase();
+  if (targetSubCategory && candidateSubCategory && targetSubCategory === candidateSubCategory) {
+    score += 30;
+  }
+
+  // 3. Shared meaningful tags match (ignore generic store-wide merchandising labels)
   if (target.tags && candidate.tags) {
-    const targetTagSet = new Set(target.tags.map((t) => t.toLowerCase().trim()));
+    const targetTagSet = new Set(
+      target.tags
+        .map((t) => t.toLowerCase().trim())
+        .filter((t) => t.length > 0 && !GENERIC_NON_SIMILARITY_TAGS.has(t))
+    );
     const matchingTags = candidate.tags.filter((t) =>
       targetTagSet.has(t.toLowerCase().trim())
     );
     score += matchingTags.length * 15;
   }
 
-  // 3. Extraction method keyword similarity
+  // 4. Extraction method keyword similarity
   if (target.extraction && candidate.extraction) {
     const targetExtWords = target.extraction.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
     const candidateExtWords = new Set(candidate.extraction.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
@@ -156,18 +264,17 @@ export function calculateSimilarityScore(
     score += Math.min(sharedExtCount * 5, 15);
   }
 
-  // 4. Brand continuity
+  // 5. Brand continuity
   if (target.brand && candidate.brand && target.brand === candidate.brand) {
     score += 5;
   }
 
-  // If there's neither category match nor shared tags/extraction, consider unrelated
-  // We do not recommend unrelated items merely to fill a row.
-  if (candidate.categorySlug !== target.categorySlug && score < 20) {
+  // If target had no category metadata, still avoid recommending unrelated items
+  if (!sameCategory && score < 30) {
     return 0;
   }
 
-  // 5. In-stock boost (prefer in-stock products, but preserve valid catalog candidates)
+  // 6. In-stock boost (prefer in-stock products, but preserve valid catalog candidates)
   if (hasAvailableStock(candidate)) {
     score += 10;
   } else {
@@ -240,9 +347,11 @@ export function calculateComplementaryScore(
   }
 
   // 2. Category-level affinity pairing
-  const complementaryCategories = COMPLEMENTARY_CATEGORY_MAP[target.categorySlug];
+  const effectiveCategoryKey = resolveEffectiveComplementaryCategoryKey(target);
+  const complementaryCategories = COMPLEMENTARY_CATEGORY_MAP[effectiveCategoryKey];
   if (complementaryCategories) {
-    const catIndex = complementaryCategories.indexOf(candidate.categorySlug);
+    const candidateCategoryKey = resolveEffectiveComplementaryCategoryKey(candidate);
+    const catIndex = complementaryCategories.indexOf(candidateCategoryKey);
     if (catIndex !== -1) {
       score += (complementaryCategories.length - catIndex) * 15 + 20;
     }
