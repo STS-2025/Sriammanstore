@@ -4,6 +4,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
 import type { NotificationItem, NotificationCategory } from "../types";
@@ -552,37 +553,11 @@ export function NotificationsPage() {
   };
 
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-[#f8faf8] font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[900px] px-4 pb-16 pt-20">
-          <div className="py-6 space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <h1 className="font-headline-lg text-2xl font-black text-on-surface">
-                Notifications
-              </h1>
-              <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#005f3f]/30 border-t-[#005f3f]" />
-                <span>Loading notifications...</span>
-              </div>
-            </div>
-            <div className="space-y-3 animate-pulse">
-              {Array.from({ length: 4 }, (_, index) => (
-                <div key={index} className="h-20 rounded-2xl border border-outline-variant/15 bg-white p-4 flex items-center gap-3">
-                  <div className="h-11 w-11 shrink-0 rounded-xl bg-surface-container-low" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-4 w-1/3 rounded bg-surface-container-low" />
-                    <div className="h-3 w-3/4 rounded bg-surface-container-low" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <StoreLoadingScreen routePath="/notifications" label="Restoring your session…" />;
+  }
+
+  if (user && isLoading) {
+    return <StoreLoadingScreen routePath="/notifications" />;
   }
 
   if (!user && !isLoading && !authLoading && !isResolvingIdentity) {

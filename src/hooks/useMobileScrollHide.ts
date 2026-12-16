@@ -3,9 +3,9 @@ import { useEffect, useSyncExternalStore } from "react";
 /** Delay in milliseconds before hidden mobile navigation bars reappear after scrolling stops. */
 export const MOBILE_SCROLL_SHOW_DELAY_MS = 1000;
 const TOP_VISIBLE_THRESHOLD_PX = 16;
-const HIDE_START_THRESHOLD_PX = 24;
+const HIDE_START_THRESHOLD_PX = 48;
 const SCROLLED_PAST_TOP_THRESHOLD_PX = 40;
-const MIN_VERTICAL_DELTA_PX = 4;
+const MIN_VERTICAL_DELTA_PX = 8;
 
 type StoreListener = () => void;
 

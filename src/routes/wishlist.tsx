@@ -4,7 +4,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
-import { OrderProductImage } from "../components/product/OrderProductImage";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
+import { ProductCard } from "../components/product/ProductCard";
 import { ProductNameSlider } from "../components/product/ProductNameSlider";
 import { WishlistHeartButton } from "../components/product/WishlistHeartButton";
 import {
@@ -15,13 +16,12 @@ import { useTransientValue } from "../hooks/useTransientAction";
 import { ScrollableListContainer } from "../components/ui/ScrollableListContainer";
 import { SmartImage } from "../components/ui/SmartImage";
 import { productService } from "../services/productService";
-import type { Wishlist, WishlistProduct, Product } from "../types";
+import type { Wishlist, Product } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { calculateComplementaryScore, hasAvailableStock } from "../lib/recommendationUtils";
 import { toast } from "sonner";
-import { authManager } from "../services/authAdapter";
 
 export const Route = createFileRoute("/wishlist")({
   head: () => ({
@@ -265,20 +265,6 @@ export function WishlistPage() {
   }, [allProducts, wishlistItems]);
 
   // Handlers
-  const handleAddToCart = async (item: (typeof enrichedItems)[0]) => {
-    const prod = item.catalogProd || allProducts.find((p) => p.id === item.productId);
-    if (!prod) {
-      toast.error("Product details currently unavailable");
-      return;
-    }
-    try {
-      await addToCart(prod, item.optionIndex, 1);
-      toast.success(`Added ${item.name} to cart`);
-    } catch (err: any) {
-      toast.error(err.message || "Could not add to cart");
-    }
-  };
-
   const handleMoveAllInStockToCart = async () => {
     if (inStockCount === 0) {
       toast.error("No in-stock items available to move");
@@ -362,53 +348,21 @@ export function WishlistPage() {
     }
   };
 
-  const handleRemoveItem = async (id: string, name: string): Promise<boolean> => {
-    try {
-      await removeWishlistItem(id, activeWishlistId);
-      toast.info(`Removed ${name} from saved staples`);
-      return false;
-    } catch (err: any) {
-      toast.error(err.message || "Failed to remove item");
-      return false;
-    }
-  };
-
   // Loading & Session Restoration View
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] px-margin-desktop pb-16 pt-24">
-          <div className="mb-6">
-            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
-              Wishlist &amp; Curated Collections
-            </h1>
-            <p className="mt-1 text-xs text-on-surface-variant">Loading your wishlist…</p>
-          </div>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 animate-pulse">
-            {Array.from({ length: 4 }, (_, idx) => (
-              <div
-                key={idx}
-                className="h-64 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 space-y-3"
-              >
-                <div className="aspect-square rounded-2xl bg-surface-container-low" />
-                <div className="h-3.5 w-3/4 rounded bg-surface-container-low" />
-              </div>
-            ))}
-          </div>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <StoreLoadingScreen routePath="/wishlist" label="Restoring your wishlist…" />;
+  }
+
+  if (user && (isLoading || loadingCatalog)) {
+    return <StoreLoadingScreen routePath="/wishlist" />;
   }
 
   // Unauthenticated Empty State
   if (!user) {
     return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
+      <div className="flex min-h-dvh flex-col bg-surface font-body-md text-on-surface antialiased">
         <StoreHeader />
-        <main className="w-full pt-20 max-w-[1000px] mx-auto px-margin-desktop py-16 text-center">
+        <main className="mx-auto w-full max-w-[1000px] flex-1 px-margin-desktop pt-20 py-16 text-center">
           <div className="w-20 h-20 rounded-full bg-surface-container flex items-center justify-center text-4xl mx-auto mb-4">
             ❤️
           </div>
@@ -435,11 +389,11 @@ export function WishlistPage() {
   const activeCollectionObj = wishlists.find((w) => w.id === activeWishlistId);
 
   return (
-    <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
+    <div className="flex min-h-dvh flex-col bg-surface font-body-md text-on-surface antialiased">
       <StoreHeader />
 
-      <main className="w-full pt-16 md:pt-20 bg-surface min-h-[calc(100vh-80px)]">
-        <div className="max-w-[1320px] mx-auto px-margin-desktop py-8 md:py-space-xl">
+      <main className="w-full flex-1 bg-surface pt-16 md:pt-20">
+        <div className="max-w-[1320px] mx-auto px-margin-desktop py-8 pt-6 md:py-space-xl">
           {/* Breadcrumb Navigation */}
           <nav className="hidden md:flex items-center gap-2 text-xs text-on-surface-variant mb-4">
             <Link to="/" className="hover:text-primary transition-colors flex items-center gap-1">
@@ -455,9 +409,9 @@ export function WishlistPage() {
           </nav>
 
           {/* Heading & VIP Callout Bar */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 mb-2">
             <div>
-              <div className="flex items-center gap-2 mb-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
               </div>
               <h1 className="font-headline-lg text-2xl md:text-3xl font-extrabold text-on-surface tracking-tight">
                 My Wishlist
@@ -483,14 +437,14 @@ export function WishlistPage() {
           </div>
 
           {/* Folder picker and sort control */}
-          <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-outline-variant/15">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
             <div className="relative min-w-0 flex-1 sm:flex-none sm:w-72">
               <button
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={isFolderMenuOpen}
                 onClick={() => setIsFolderMenuOpen((open) => !open)}
-                className="w-full flex items-center gap-2 rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2.5 text-left text-xs font-bold shadow-xs"
+                className="w-full h-9 flex items-center gap-2 rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-3 py-2.5 text-left text-xs font-bold shadow-xs"
               >
                 <span className="material-symbols-outlined text-[17px] text-primary">folder_open</span>
                 <span className="min-w-0 flex-1 truncate">{activeCollectionObj?.title || "Choose a collection"}</span>
@@ -545,7 +499,7 @@ export function WishlistPage() {
             <p className="mb-4 hidden text-xs text-on-surface-variant sm:block">{activeCollectionObj.description}</p>
           )}
           {/* Search, Sort & Batch Action Control Bar */}
-          <div className="flex flex-row items-center gap-2 sm:justify-between sm:gap-3 mb-5">
+          <div className="flex flex-row items-center gap-2 sm:justify-between sm:gap-3 mb-2">
             {/* Search Input */}
             <div className="relative min-w-0 flex-1 sm:max-w-md">
               <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-outline text-[16px] sm:left-3.5 sm:text-[18px]">
@@ -556,7 +510,7 @@ export function WishlistPage() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search your favourites..."
-                className="w-full bg-surface-container-lowest border border-outline-variant/30 rounded-2xl pl-8 pr-7 py-2 text-[10px] text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs sm:py-2.5 sm:pl-10 sm:pr-9 sm:text-xs"
+                className="w-full h-11 bg-surface-container-lowest border border-outline-variant/30 rounded-2xl pl-8 pr-7 py-2 text-[14px] text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary shadow-xs sm:py-2.5 sm:pl-10 sm:pr-9 sm:text-xs"
               />
               {searchQuery && (
                 <button
@@ -647,184 +601,148 @@ export function WishlistPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-space-md mb-16">
-              {sortedItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-2xl p-1.5 sm:rounded-3xl sm:p-4 border border-outline-variant/15 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group relative"
-                >
-                  <div>
-                    {/* Card Top: Image + Badges + Heart Button */}
-                    <div className="relative aspect-square rounded-2xl overflow-hidden mb-2 sm:mb-3 flex items-center justify-center border border-outline-variant/10">
-                      <OrderProductImage
-                        item={{
-                          productId: item.productId,
-                          name: item.name,
+              {sortedItems.map((item) => {
+                const sourceProduct = item.catalogProd;
+                const cardProduct: Product = sourceProduct
+                  ? {
+                      ...sourceProduct,
+                      isActive: sourceProduct.isActive && item.isActive !== false,
+                      imageUrl: item.image || sourceProduct.imageUrl,
+                      options: sourceProduct.options.map((option, index) =>
+                        index === item.optionIndex
+                          ? {
+                              ...option,
+                              unit: item.unit,
+                              unitSize: item.unitSize,
+                              offerPrice: item.price,
+                              mrp: item.mrp,
+                              ...(item.specialPrice !== undefined
+                                ? { specialPrice: item.specialPrice }
+                                : {}),
+                              stock: item.isActive === false ? 0 : item.stock,
+                              ...(item.image ? { imageUrl: item.image } : {}),
+                            }
+                          : item.isActive === false
+                            ? { ...option, stock: 0 }
+                            : option,
+                      ),
+                    }
+                  : {
+                      id: item.productId,
+                      name: item.name,
+                      category: item.tag || "Staple",
+                      categorySlug: "",
+                      brand: item.brandName || "",
+                      rating: 0,
+                      reviewCount: 0,
+                      description: "",
+                      imageUrl: item.image,
+                      images: item.image ? [item.image] : [],
+                      options: [
+                        {
                           unit: item.unit,
                           unitSize: item.unitSize,
-                          price: item.price,
-                          quantity: 1,
-                          image: item.catalogProd?.imageUrl || item.image,
-                          ...(item.catalogProd?.images ? { imageCandidates: item.catalogProd.images } : {}),
-                        }}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 drop-shadow-sm select-none sm:max-h-full sm:max-w-full sm:object-contain"
-                      />
+                          mrp: item.mrp,
+                          offerPrice: item.price,
+                          ...(item.specialPrice !== undefined
+                            ? { specialPrice: item.specialPrice }
+                            : {}),
+                          stock: item.isActive === false ? 0 : item.stock,
+                        },
+                      ],
+                      tags: item.tag ? [item.tag] : [],
+                      isActive: item.isActive !== false,
+                    };
 
-                      {/* Top Left Badges */}
-                      <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
-                        {item.discountPercent > 0 && (
-                          <span className="hidden sm:inline-flex bg-rose-600 text-white font-extrabold text-[10px] px-2 py-0.5 rounded-md shadow-xs">
-                            {item.discountPercent}% OFF
-                          </span>
-                        )}
-                        <span className="hidden sm:flex bg-[#005f3f] text-white font-bold text-[10px] px-2 py-0.5 rounded-md shadow-xs items-center gap-0.5">
-                          <span>⚡</span>
-                          <span>60M</span>
-                        </span>
-                        {item.tag && item.tag !== "STAPLE" && (
-                          <span className="hidden sm:inline-flex bg-surface-container-lowest/90 text-on-surface font-extrabold text-[9px] uppercase px-2 py-0.5 rounded-md shadow-xs tracking-wider">
-                            {item.tag}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Top Right Heart Wishlist Button */}
-                      <WishlistHeartButton
-                        active
-                        onToggle={() => handleRemoveItem(item.id, item.name)}
-                        className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-surface-container-lowest/95 text-rose-600 shadow-md hover:scale-110 transition-transform"
-                        size="sm"
-                      />
-                    </div>
-
-                    {/* Product Metadata */}
-                    <div className="mb-2">
-                      <span className="hidden sm:block text-[10px] uppercase font-bold text-primary tracking-wider mb-1">
-                        {item.tag}
-                      </span>
-                      <h4 className="overflow-hidden font-headline-sm text-xs sm:text-sm font-bold text-on-surface leading-snug mb-1">
-                        <ProductNameSlider name={item.name} />
-                      </h4>
-                      {(item.catalogProd?.brand || item.brandName) && (
-                        <span className="hidden sm:block text-xs text-on-surface-variant mb-1">
-                          {item.catalogProd?.brand || item.brandName}
-                        </span>
-                      )}
-                      <span className="text-[10px] text-on-surface-variant block sm:text-xs">
-                        Pack: {item.unitSize} {item.unit}
-                      </span>
-                    </div>
-
-                    {/* Price & Savings Display */}
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 mb-2">
-                      <span className="font-headline-sm text-sm font-extrabold text-primary sm:text-base">
-                        ₹{item.price}
-                      </span>
-                      {item.mrp > item.price && (
-                        <span className="text-xs text-outline line-through">₹{item.mrp}</span>
-                      )}
-                      {item.savings > 0 && (
-                        <span className="hidden sm:inline-flex text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                          Save ₹{item.savings}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Stock State Badge */}
-                    <div className="flex items-center gap-1.5 text-[9px] mb-2 sm:mb-3 sm:text-[11px]">
-                      {item.inStock ? (
-                        <>
-                          <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                          <span className="text-emerald-800 font-semibold">In Stock<span className="hidden sm:inline"> • Rapid Dispatch</span></span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                          <span className="text-rose-600 font-semibold">Temporarily Out of Stock</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Card Bottom: Add to Cart + Move to Collection Popup */}
-                  <div className="space-y-1.5 pt-2 border-t border-outline-variant/10 sm:space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => handleAddToCart(item)}
-                      disabled={!item.inStock}
-                      className={`w-full py-1.5 sm:py-2.5 rounded-xl font-headline-sm text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        item.inStock
-                          ? "bg-primary-fixed hover:bg-primary-fixed-dim text-on-primary-fixed shadow-xs"
-                          : "bg-surface-container text-outline cursor-not-allowed"
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[16px]">
-                        {item.inStock ? "add_shopping_cart" : "block"}
-                      </span>
-                      <span>{item.inStock ? "+ Add to Cart" : "Out of Stock"}</span>
-                    </button>
-
-                    {/* Move to another collection shortcut */}
-                    {wishlists.length > 0 && (
-                      <div className="relative">
-                        {movingItemId === item.id ? (
-                          typeof document !== "undefined" ? (
-                            createPortal(
-                              <div
-                                className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4"
-                                onClick={() => setMovingItemId(null)}
-                              >
+                return (
+                  <ProductCard
+                    key={item.id}
+                    product={cardProduct}
+                    initialOptionIndex={sourceProduct ? item.optionIndex : 0}
+                    shareOnLeft
+                    onWishlistToggle={async () => {
+                      await removeWishlistItem(item.productId, activeWishlistId);
+                      toast.info(`Removed ${item.name} from saved staples`);
+                      return false;
+                    }}
+                    className="min-w-0"
+                    footerSlot={
+                      wishlists.length > 0 ? (
+                        <div className="border-t border-outline-variant/10 pt-1.5">
+                          {movingItemId === item.id ? (
+                            typeof document !== "undefined" ? (
+                              createPortal(
                                 <div
-                                  role="dialog"
-                                  aria-modal="true"
-                                  aria-label={`Move ${item.name} to a collection`}
-                                  onClick={(event) => event.stopPropagation()}
-                                  className="w-full max-w-sm rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-2xl"
+                                  className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4"
+                                  onClick={() => setMovingItemId(null)}
                                 >
-                                  <div className="mb-3 flex items-center justify-between">
-                                    <h3 className="text-sm font-bold text-on-surface">Move to Collection</h3>
-                                    <button type="button" aria-label="Close" onClick={() => setMovingItemId(null)} className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container">
-                                      <span className="material-symbols-outlined text-[18px]">close</span>
+                                  <div
+                                    role="dialog"
+                                    aria-modal="true"
+                                    aria-label={`Move ${item.name} to a collection`}
+                                    onClick={(event) => event.stopPropagation()}
+                                    className="w-full max-w-sm rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-2xl"
+                                  >
+                                    <div className="mb-3 flex items-center justify-between">
+                                      <h3 className="text-sm font-bold text-on-surface">
+                                        Change Collection
+                                      </h3>
+                                      <button
+                                        type="button"
+                                        aria-label="Close"
+                                        onClick={() => setMovingItemId(null)}
+                                        className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container"
+                                      >
+                                        <span className="material-symbols-outlined text-[18px]">
+                                          close
+                                        </span>
+                                      </button>
+                                    </div>
+                                    <ScrollableListContainer
+                                      containOverscroll
+                                      className="flex max-h-64 flex-col gap-1"
+                                    >
+                                      {wishlists.map((wishlist) => (
+                                        <button
+                                          key={wishlist.id}
+                                          type="button"
+                                          onClick={() => handleMoveProduct(item.id, wishlist.id)}
+                                          className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-on-surface hover:bg-surface-container-low"
+                                        >
+                                          <span className="material-symbols-outlined text-[17px] text-primary">
+                                            folder
+                                          </span>
+                                          <span className="truncate">{wishlist.title}</span>
+                                        </button>
+                                      ))}
+                                    </ScrollableListContainer>
+                                    <button
+                                      type="button"
+                                      onClick={() => setMovingItemId(null)}
+                                      className="mt-3 w-full rounded-xl bg-surface-container px-3 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest"
+                                    >
+                                      Cancel
                                     </button>
                                   </div>
-                                  <ScrollableListContainer containOverscroll className="flex max-h-64 flex-col gap-1">
-                                    {wishlists.map((wl) => (
-                                      <button
-                                        key={wl.id}
-                                        type="button"
-                                        onClick={() => handleMoveProduct(item.id, wl.id)}
-                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-on-surface hover:bg-surface-container-low"
-                                      >
-                                        <span className="material-symbols-outlined text-[17px] text-primary">folder</span>
-                                        <span className="truncate">{wl.title}</span>
-                                      </button>
-                                    ))}
-                                  </ScrollableListContainer>
-                                  <button
-                                    type="button"
-                                    onClick={() => setMovingItemId(null)}
-                                    className="mt-3 w-full rounded-xl bg-surface-container px-3 py-2.5 text-xs font-bold text-on-surface-variant hover:bg-surface-container-highest"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>,
-                              document.body
-                            )
-                          ) : null
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setMovingItemId(item.id)}
-                            className="w-full text-center text-[10px] font-bold text-on-surface-variant hover:text-primary transition-colors py-1 cursor-pointer"
-                          >
-                            Move to Collection ▾
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+                                </div>,
+                                document.body,
+                              )
+                            ) : null
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setMovingItemId(item.id)}
+                              className="w-full cursor-pointer py-1 text-center text-[10px] font-bold text-on-surface-variant transition-colors hover:text-primary"
+                            >
+                              Change Collection
+                            </button>
+                          )}
+                        </div>
+                      ) : null
+                    }
+                  />
+                );
+              })}
             </div>
           )}
 

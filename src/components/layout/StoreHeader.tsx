@@ -482,8 +482,8 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       // address.street,
       // address.landmark,
       address.city,
-      address.estimatedDistanceKm ? ("~"+((address.estimatedDistanceKm)?.toFixed()?.toString())+" km") : "",
-      address.estimatedTimeMinutes ? ("~"+((address.estimatedTimeMinutes/60)?.toFixed(1)?.toString())+" hr") : ""
+      address.estimatedDistanceKm ? (((address.estimatedDistanceKm)?.toFixed()?.toString())+" km") : "",
+      address.estimatedTimeMinutes ? (((address.estimatedTimeMinutes/60)?.toFixed(1)?.toString())+" hr") : ""
       // address.pincode,
     ]
       .map((part) => part?.trim())
@@ -602,7 +602,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
   return (
     <header
-      className={`fixed top-0 left-0 w-full z-50 emerald-editorial-header text-white transition-all duration-300 ${
+      className={`fixed top-0 left-0 w-full z-50 emerald-editorial-header text-white transition-[transform,opacity] duration-300 ease-out ${
         isMobileScrollHidden
           ? "-translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
           : "translate-y-0 opacity-100"
@@ -641,7 +641,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         data-testid="mobile-store-header-bar"
         className={`relative z-10 w-full px-1.5 pt-1.5 pb-1.5 md:px-5 md:py-0 ${
           isMobileSearchOnlyMode ? "hidden md:flex" : "grid"
-        } grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 sm:gap-x-2 md:flex md:flex-row md:items-center md:justify-between md:gap-4 transition-all duration-300 ${
+        } grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 sm:gap-x-2 md:flex md:flex-row md:items-center md:justify-between md:gap-4 transition-[min-height] duration-300 ease-out ${
           isHeaderCompact ? "min-h-[78px] md:h-16" : "min-h-[80px] md:h-20"
         }`}
       >
@@ -734,8 +734,8 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
               className="inline-flex max-w-full items-center rounded-full border border-white/15 bg-black/15 px-1 py-0.5 text-left font-body-sm text-[11px] sm:text-[11.5px] font-medium leading-tight text-white/95 backdrop-blur-sm transition-colors hover:border-white/25 hover:bg-black/25 cursor-pointer"
             >
               <MapPin
-                className={`h-3.5 w-3.5 shrink-0 text-emerald-200 ${pinBounceActive ? "action-pin-bounce" : ""}`}
-              />
+                className={`h-2.5 w-2.5 shrink-0 text-emerald-200 ${pinBounceActive ? "action-pin-bounce" : ""}`}
+              /> 
               <span className="min-w-0 truncate whitespace-nowrap">
                 <span className="text-yellow-200 font-normal">Deliver to: </span>
                 <span className="font-bold text-white">{getFullAddressLine(defaultAddress)}</span>
@@ -792,7 +792,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             data-testid="header-notifications-link"
             aria-label="Notifications"
             className={`relative flex items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all hover:bg-white/22 ${
-              isHomePage ? "min-h-11 min-w-11 h-11 w-11 p-2" : "h-9 w-9 p-1.75 sm:p-2"
+              isHomePage ? "min-h-11 min-w-11 h-9 w-9 p-2" : "h-9 w-9 p-1.75 sm:p-2"
             }`}
             title="Notifications & Store Alerts"
           >
@@ -814,7 +814,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
             className="hidden md:flex items-center justify-center cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm flex items-center justify-center group-hover:bg-white/22 transition-all">
+            <div className="w-11 h-11 rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm flex items-center justify-center group-hover:bg-white/22 transition-all">
               <span className="material-symbols-outlined text-[22px]">
                 {user?.name ? "account_circle" : "person"}
               </span>
@@ -826,7 +826,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             data-testid="header-mobile-account-link"
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
             className={`md:hidden flex items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all hover:bg-white/22 ${
-              isHomePage ? "min-h-11 min-w-11 h-11 w-11 p-2" : "h-10 w-10 p-2"
+              isHomePage ? "min-h-11 min-w-11 h-9 w-9 p-2" : "h-9 w-9 p-2"
             }`}
           >
             <span

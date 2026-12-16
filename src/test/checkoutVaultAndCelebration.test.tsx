@@ -179,7 +179,7 @@ describe("Default coupons, Cart cleanup, Vault Coins on delivery, and Order Plac
     expect(screen.queryByTestId("payment-apply-coupon-card")).toBeNull();
     expect(screen.queryByTestId("payment-smart-coins-card")).toBeNull();
     expect(screen.queryByTestId("order-bill-summary")).toBeNull();
-    expect(screen.getByRole("button", { name: /Proceed to Checkout/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Proceed to Checkout/i }).length).toBeGreaterThan(0);
   });
 
   it("falls back to default promo coupons when no Firestore promo codes exist", async () => {
@@ -310,7 +310,9 @@ describe("Default coupons, Cart cleanup, Vault Coins on delivery, and Order Plac
       options: [{ unit: "kg", unitSize: "1", mrp: 400, offerPrice: 350, stock: 25 }],
       isActive: true,
     } as any);
-    vi.spyOn(orderService, "createOrder").mockResolvedValue({
+    vi.spyOn(orderService, "createOrder").mockImplementation(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      return {
       id: "ORD-CEL-101",
       orderId: "ORD-CEL-101",
       userId: mockUser.id,
@@ -334,6 +336,7 @@ describe("Default coupons, Cart cleanup, Vault Coins on delivery, and Order Plac
         couponDiscount: 0,
         totalAmount: 350,
       },
+      } as Order;
     });
 
     const queryClient = new QueryClient({
@@ -366,15 +369,14 @@ describe("Default coupons, Cart cleanup, Vault Coins on delivery, and Order Plac
 
     await screen.findByText(/14\/2, Kasipalayam/i);
     fireEvent.click(screen.getByText(/14\/2, Kasipalayam/i));
-    fireEvent.change(screen.getByLabelText("Recipient 10-digit mobile number"), {
-      target: { value: "9876543210" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "SwitchToCheckout" }));
 
     const placeOrderBtn = await screen.findByRole("button", { name: /Place Order/i });
     fireEvent.click(screen.getByText(/Cash on Delivery/i));
     fireEvent.click(placeOrderBtn);
 
+    expect(await screen.findByTestId("order-progress-overlay")).toBeInTheDocument();
+    await waitFor(() => expect(orderService.createOrder).toHaveBeenCalled());
     const celebration = await screen.findByTestId("order-placed-celebration");
     expect(celebration).toBeInTheDocument();
     expect(container.querySelectorAll(".order-confetti-piece").length).toBeGreaterThanOrEqual(12);

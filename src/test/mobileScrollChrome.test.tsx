@@ -141,6 +141,37 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(nav.className).toContain("translate-y-0");
   });
 
+  it("ignores short scroll movement and waits for a deliberate downward scroll before hiding", () => {
+    mockPathname = "/orders";
+    window.history.replaceState({}, "", "/orders");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 32, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("translate-y-0");
+    expect(nav.className).toContain("translate-y-0");
+
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 64, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+  });
+
   it("reacts to scrollable product list containers and ignores horizontal carousels", () => {
     mockPathname = "/shop";
     window.history.replaceState({}, "", "/shop");

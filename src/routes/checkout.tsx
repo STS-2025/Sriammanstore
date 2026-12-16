@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate, useSearch, Link } from "@tanstack/react-r
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { CheckoutProgressBar } from "../components/checkout/CheckoutProgressBar";
 import { OrderBillSummary } from "../components/checkout/OrderBillSummary";
 import { SmartImage } from "../components/ui/SmartImage";
@@ -161,6 +162,7 @@ export function CheckoutPage() {
     selectedSlotId,
     paymentMethod,
     selectedUpiId,
+    isLoading: cartLoading,
     isGuestCartSyncing,
     guestCartSyncError,
     syncGuestCart,
@@ -219,7 +221,45 @@ export function CheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   const [placedOrderEarnedCoins, setPlacedOrderEarnedCoins] = useState(0);
+  const [orderAnimationStage, setOrderAnimationStage] = useState<"idle" | "processing" | "complete" | "celebration">("idle");
   const [copiedUpiId, triggerCopiedUpiId] = useTransientFlag(1500);
+
+  useEffect(() => {
+    if (
+      authLoading ||
+      isResolvingIdentity ||
+      cartLoading ||
+      loading ||
+      isGuestCartSyncing ||
+      guestCartSyncError ||
+      items.length > 0 ||
+      placedOrderId
+    ) {
+      return;
+    }
+
+    navigate({ to: "/cart", replace: true });
+  }, [
+    authLoading,
+    isResolvingIdentity,
+    cartLoading,
+    loading,
+    isGuestCartSyncing,
+    guestCartSyncError,
+    items.length,
+    placedOrderId,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (placedOrderId && orderAnimationStage === "idle") {
+      setOrderAnimationStage("complete");
+      return;
+    }
+    if (orderAnimationStage !== "complete") return;
+    const timer = window.setTimeout(() => setOrderAnimationStage("celebration"), 1100);
+    return () => window.clearTimeout(timer);
+  }, [orderAnimationStage, placedOrderId]);
 
   // Confirmation and payment form state
   const [includeGstin, setIncludeGstin] = useState(false);
@@ -591,6 +631,7 @@ export function CheckoutPage() {
           : Math.floor(Math.max(0, cartSubtotal));
       setPlacedOrderEarnedCoins(earnedForOrder);
       setPlacedOrderId(order.orderId);
+      setOrderAnimationStage("complete");
       setVerifiedOrderDeliveryPhone(null);
       setContextRecipientPhone?.("");
       setContextRecipientName?.("");
@@ -604,6 +645,7 @@ export function CheckoutPage() {
     };
 
     setIsSubmitting(true);
+    setOrderAnimationStage("processing");
     try {
       const latestItems = await revalidateCartItems();
       const unavailableItems = latestItems.filter(
@@ -618,6 +660,7 @@ export function CheckoutPage() {
         item.price !== items[index]?.price || item.mrp !== items[index]?.mrp
       );
       if (pricesChanged) {
+        setOrderAnimationStage("idle");
         toast.info("Product prices changed. Your cart has been updated; review the new total and place your order again.");
         return;
       }
@@ -659,6 +702,7 @@ export function CheckoutPage() {
           description: `Order Payment (${items.length} items)`,
           handler: async (response) => {
             setIsSubmitting(true);
+            setOrderAnimationStage("processing");
             try {
               const verification = await verifyRazorpayPayment({
                 razorpay_payment_id: response.razorpay_payment_id,
@@ -675,6 +719,9 @@ export function CheckoutPage() {
                 paidAt: new Date().toISOString(),
               });
             } catch (err: unknown) {
+              setOrderAnimationStage((stage) =>
+                stage === "complete" || stage === "celebration" ? stage : "idle",
+              );
               toast.error(formatCheckoutError(err));
             } finally {
               setIsSubmitting(false);
@@ -689,6 +736,7 @@ export function CheckoutPage() {
           modal: {
             ondismiss: () => {
               setIsSubmitting(false);
+              setOrderAnimationStage("idle");
               toast.info("Payment cancelled.");
             },
           },
@@ -699,11 +747,17 @@ export function CheckoutPage() {
             response?.error?.description || "Payment failed. Please try again.",
           );
           setIsSubmitting(false);
+          setOrderAnimationStage("idle");
         });
+        // Let Razorpay own the screen while the customer completes payment.
+        setOrderAnimationStage("idle");
         rzp.open();
         return;
       }
     } catch (err: unknown) {
+      setOrderAnimationStage((stage) =>
+        stage === "complete" || stage === "celebration" ? stage : "idle",
+      );
       const userMessage = formatCheckoutError(err);
       toast.error(userMessage);
     } finally {
@@ -712,39 +766,8 @@ export function CheckoutPage() {
   };
 
   const renderCheckoutLoadingShell = (statusLabel: string) => (
-    <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-      <StoreHeader />
-      <main
-        data-testid="checkout-loading-skeleton"
-        className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1320px] px-margin-desktop pb-16 pt-20"
-      >
-        <div className="py-space-md sm:py-space-xl space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="font-headline-lg text-2xl sm:text-3xl font-extrabold text-on-surface">
-              Checkout
-            </h1>
-            <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
-              <span
-                aria-hidden="true"
-                className="h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary"
-              />
-              <span>{statusLabel}</span>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-pulse">
-            <div className="lg:col-span-8 space-y-4">
-              <div className="h-14 rounded-2xl bg-surface-container-low" />
-              <div className="h-40 rounded-3xl bg-surface-container-low" />
-              <div className="h-36 rounded-3xl bg-surface-container-low" />
-            </div>
-            <div className="lg:col-span-4">
-              <div className="h-72 rounded-3xl bg-surface-container-low" />
-            </div>
-          </div>
-        </div>
-      </main>
-      <StoreFooter />
-      <BottomNav />
+    <div data-testid="checkout-loading-skeleton">
+      <StoreLoadingScreen routePath="/checkout" label={statusLabel} />
     </div>
   );
 
@@ -756,8 +779,24 @@ export function CheckoutPage() {
     return renderCheckoutLoadingShell("Syncing your saved cart with your account…");
   }
 
+  if (cartLoading) {
+    return renderCheckoutLoadingShell("Preparing your cart…");
+  }
+
   if (user && !guestCartSyncError && loading && !placedOrderId) {
     return renderCheckoutLoadingShell("Preparing checkout…");
+  }
+
+  if (
+    items.length === 0 &&
+    !cartLoading &&
+    !loading &&
+    !isGuestCartSyncing &&
+    !guestCartSyncError &&
+    !placedOrderId &&
+    !identityNotice
+  ) {
+    return renderCheckoutLoadingShell("Your cart is empty. Returning to your cart…");
   }
 
   if (user && guestCartSyncError) {
@@ -851,31 +890,6 @@ export function CheckoutPage() {
     );
   }
 
-  if (items.length === 0 && !loading && !placedOrderId) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="w-full pt-20 max-w-[1320px] mx-auto px-margin-desktop py-16 text-center">
-          <div className="w-16 h-16 rounded-full bg-surface-container flex items-center justify-center text-3xl mx-auto mb-4">
-            🛒
-          </div>
-          <h2 className="text-xl font-bold mb-2">No Items in Cart to Checkout</h2>
-          <p className="text-xs text-on-surface-variant mb-6">
-            Please add items to your cart before proceeding to checkout.
-          </p>
-          <Link
-            to="/shop"
-            className="bg-primary text-white px-6 py-2.5 rounded-xl font-headline-sm text-xs font-bold shadow-md"
-          >
-            Go to Shop Catalog
-          </Link>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
-  }
-
   return (
     <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
       <StoreHeader />
@@ -957,11 +971,11 @@ export function CheckoutPage() {
                     className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 mb-2 sm:p-6 shadow-sm"
                   >
                     <div className="flex items-center justify-between gap-3 mb-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1">
                         <span className="material-symbols-outlined text-primary text-[22px]">location_on</span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
-                          Delivery Address &amp; Slot
-                        </h2>
+                        <h3 className="font-headline-sm text-base font-extrabold text-on-surface">
+                          Confirm Delivery Details
+                        </h3>
                       </div>
                       <button
                         type="button"
@@ -974,14 +988,14 @@ export function CheckoutPage() {
                     {selectedAddress ? (
                       <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3 sm:p-4">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-headline-sm text-sm font-bold text-on-surface">
+                          <span className="font-headline-sm text-[14px] font-bold text-on-surface">
                             {contextRecipientName?.trim() || selectedAddress.name}
                           </span>
                           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
                             {formatAddressTagLabel(selectedAddress)}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
+                        <p className="mt-1 text-[14px] leading-relaxed text-on-surface-variant">
                           {formatAddressLines(selectedAddress)}
                         </p>
                         {selectedAddress.deliveryInstructions && (
@@ -990,7 +1004,7 @@ export function CheckoutPage() {
                           </p>
                         )}
                         {activeOrderPhone && (
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[14px] text-on-surface-variant">
                             <span>{activeOrderPhone}</span>
                             {matchesOrderVerifiedPhone && !matchesAccountPhone && (
                               <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1030,9 +1044,9 @@ export function CheckoutPage() {
                         </button>
                       </div>
                     )}
-                    <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3">
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-outline-variant/15 bg-surface-container-low/40 p-3 pl-1">
                       <div className="min-w-0">
-                        <p className="font-headline-sm text-xs font-bold text-on-surface">{selectedSlot.title}</p>
+                        <p className="font-headline-sm text-[12px] font-bold text-on-surface">{selectedSlot.title}</p>
                         <p className="mt-0.5 text-[11px] text-on-surface-variant">
                           {deliverySpeed === "express" ? "Express delivery" : "Standard delivery"} ·{" "}
                           {deliveryFee > 0 ? `Delivery fee ₹${deliveryFee}` : "Free delivery"}
@@ -1504,13 +1518,69 @@ export function CheckoutPage() {
           </div>
         </div>
 
-        {placedOrderId && (
+        {orderAnimationStage === "processing" && !placedOrderId && (
+          <div
+            data-testid="order-progress-overlay"
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/55 p-5 backdrop-blur-md"
+            role="status"
+            aria-live="polite"
+            aria-label="Placing your order"
+          >
+            <section className="order-progress-card relative w-full max-w-sm overflow-hidden rounded-[2rem] border border-white/60 bg-white p-8 text-center shadow-2xl">
+              <div aria-hidden="true" className="order-progress-orbit order-progress-orbit-one" />
+              <div aria-hidden="true" className="order-progress-orbit order-progress-orbit-two" />
+              <div className="order-progress-icon-wrap mx-auto mb-5 flex h-24 w-24 items-center justify-center rounded-full bg-emerald-50 text-emerald-800">
+                <svg className="order-progress-spinner" viewBox="0 0 64 64" aria-hidden="true">
+                  <circle className="order-progress-spinner-track" cx="32" cy="32" r="27" />
+                  <circle className="order-progress-spinner-value" cx="32" cy="32" r="27" />
+                </svg>
+                <span className="material-symbols-outlined text-[34px]">shopping_bag</span>
+              </div>
+              <p className="text-[11px] font-black uppercase tracking-[0.22em] text-emerald-700">Almost there</p>
+              <h2 className="mt-2 text-xl font-extrabold text-slate-900">Placing your order</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600">Confirming your items and preparing your delivery details.</p>
+              <div aria-hidden="true" className="order-progress-steps mt-6 flex items-center justify-center gap-2">
+                <span /><span /><span />
+              </div>
+              <p className="sr-only">Please wait while we securely place your order.</p>
+            </section>
+          </div>
+        )}
+
+        {orderAnimationStage === "complete" && placedOrderId && (
+          <div
+            data-testid="order-complete-overlay"
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-emerald-950/75 p-5 backdrop-blur-md"
+            role="status"
+            aria-live="polite"
+            aria-label="Order placed successfully"
+          >
+            <div className="order-complete-burst relative flex h-40 w-40 items-center justify-center rounded-full bg-white shadow-[0_0_0_16px_rgba(255,255,255,0.12),0_24px_70px_rgba(0,0,0,0.28)]">
+              <svg className="order-complete-ring absolute inset-0 h-full w-full" viewBox="0 0 160 160" aria-hidden="true">
+                <circle cx="80" cy="80" r="72" />
+              </svg>
+              <svg className="order-complete-tick relative z-10 h-20 w-20" viewBox="0 0 80 80" fill="none" aria-hidden="true">
+                <path d="M17 41.5 33 57l31-34" />
+              </svg>
+              <span className="order-complete-spark order-complete-spark-one" aria-hidden="true">✦</span>
+              <span className="order-complete-spark order-complete-spark-two" aria-hidden="true">✦</span>
+            </div>
+            <p className="absolute mt-64 text-center text-lg font-extrabold text-white">Order confirmed!</p>
+          </div>
+        )}
+
+        {placedOrderId && (orderAnimationStage === "celebration" || orderAnimationStage === "idle") && (
           <div
             data-testid="order-placed-celebration"
-            className="fixed inset-0 z-[110] flex items-center justify-center overflow-hidden bg-slate-950/60 p-4 backdrop-blur-sm"
+            className="order-placed-celebration fixed inset-0 z-[120] flex min-h-[100svh] w-screen items-center justify-center overflow-hidden px-5 py-10"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="order-success-title"
           >
-            {/* Colour Paper Spread / Confetti Burst Animation */}
-            <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+            <div aria-hidden="true" className="order-celebration-glow order-celebration-glow-one" />
+            <div aria-hidden="true" className="order-celebration-glow order-celebration-glow-two" />
+            <div aria-hidden="true" className="order-celebration-halo" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
               {[
                 { color: "#f59e0b", tx: "-180px", ty: "-220px", rot: "210deg", delay: "0s", w: "10px", h: "16px" },
                 { color: "#10b981", tx: "170px", ty: "-240px", rot: "-190deg", delay: "0.05s", w: "12px", h: "8px" },
@@ -1550,36 +1620,37 @@ export function CheckoutPage() {
               ))}
             </div>
 
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="order-success-title"
-              className="relative w-full max-w-sm overflow-hidden rounded-3xl bg-white p-7 text-center shadow-2xl animate-in fade-in zoom-in-90 duration-300"
-            >
-              <div className="mx-auto mb-4 flex h-20 w-20 animate-bounce items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                <span className="material-symbols-outlined text-[48px]">check_circle</span>
+            <section className="order-celebration-content relative z-10 mx-auto flex w-full max-w-2xl flex-col items-center text-center">
+              <div className="order-celebration-check mb-8 flex h-36 w-36 items-center justify-center rounded-full">
+                <svg className="order-celebration-check-ring absolute inset-0 h-full w-full" viewBox="0 0 144 144" aria-hidden="true">
+                  <circle cx="72" cy="72" r="64" />
+                </svg>
+                <svg className="order-celebration-checkmark relative z-10 h-20 w-20" viewBox="0 0 80 80" fill="none" aria-hidden="true">
+                  <path d="M17 41.5 33 57l31-34" />
+                </svg>
               </div>
-              <h2 id="order-success-title" className="font-headline-sm text-xl font-extrabold text-on-surface">
+              <p className="order-celebration-eyebrow">Sriman Smart Store</p>
+              <h2 id="order-success-title" className="mt-3 text-3xl font-black tracking-tight text-white sm:text-5xl">
                 Order placed successfully!
               </h2>
-              <p className="mt-2 text-sm text-on-surface-variant">
-                Your order <span className="font-bold text-primary">#{placedOrderId}</span> is confirmed.
+              <p className="mt-4 text-base text-emerald-50/85 sm:text-lg">
+                Your order <span className="font-bold text-white">#{placedOrderId}</span> is confirmed and on its way to our team.
               </p>
 
               {placedOrderEarnedCoins > 0 && (
                 <div
                   data-testid="order-earned-coins-banner"
-                  className="mt-4 rounded-2xl border border-amber-300/70 bg-gradient-to-br from-amber-50 to-yellow-50 p-3.5 text-center shadow-xs"
+                  className="order-celebration-coins mt-7 w-full max-w-md rounded-2xl p-4 text-center"
                 >
-                  <div className="flex items-center justify-center gap-1.5 text-amber-900">
-                    <span className="material-symbols-outlined text-[18px] text-amber-600">
+                  <div className="flex items-center justify-center gap-1.5 text-amber-100">
+                    <span className="material-symbols-outlined text-[20px] text-amber-300">
                       monetization_on
                     </span>
-                    <span className="font-headline-sm text-sm font-black">
+                    <span className="font-headline-sm text-sm font-black sm:text-base">
                       You have earned {placedOrderEarnedCoins.toLocaleString("en-IN")} Smart Coins!
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] font-medium text-amber-800/90">
+                  <p className="mt-1 text-xs font-medium text-amber-100/70">
                     Added to your Vault · becomes redeemable once your order is delivered.
                   </p>
                 </div>
@@ -1588,10 +1659,12 @@ export function CheckoutPage() {
               <button
                 type="button"
                 onClick={() => navigate({ to: "/orders", search: { placed: placedOrderId } as any })}
-                className="mt-6 w-full rounded-2xl bg-primary px-5 py-3 text-sm font-bold text-white shadow-md transition hover:bg-primary-container cursor-pointer"
+                className="order-celebration-cta mt-9 inline-flex min-h-14 min-w-60 items-center justify-center gap-2 rounded-full px-8 py-4 text-base font-extrabold transition hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white cursor-pointer"
               >
                 View my order
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_forward</span>
               </button>
+              <p className="mt-5 text-xs font-medium tracking-wide text-emerald-100/60">Thank you for shopping with us</p>
             </section>
           </div>
         )}

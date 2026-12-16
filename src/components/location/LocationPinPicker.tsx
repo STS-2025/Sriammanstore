@@ -34,7 +34,9 @@ interface LocationPinPickerProps {
   onAddressResolved?: (address: ResolvedPostalAddress) => void;
   onResolvingChange?: (resolving: boolean) => void;
   accuracyMeters?: number | null;
+  allowPinMovement?: boolean;
   mapClassName?: string;
+  showAddressPreview?: boolean;
 }
 
 const DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -46,7 +48,9 @@ export function LocationPinPicker({
   onAddressResolved,
   onResolvingChange,
   accuracyMeters,
+  allowPinMovement = true,
   mapClassName,
+  showAddressPreview = true,
 }: LocationPinPickerProps) {
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Leaflet.Map | null>(null);
@@ -152,25 +156,25 @@ export function LocationPinPicker({
               googleMarkerRef.current = new google.maps.Marker({
                 map,
                 position: nextPosition,
-                draggable: true,
+                draggable: allowPinMovement,
                 title: "Delivery location",
               });
-              googleListeners.push(
-                googleMarkerRef.current.addListener("dragend", (event) => {
+              if (allowPinMovement) {
+                googleListeners.push(googleMarkerRef.current.addListener("dragend", (event) => {
                   const point = event?.latLng;
-                if (point) {
-                  const coordinates = { lat: point.lat(), lng: point.lng() };
-                  onChangeRef.current(coordinates);
-                  findNearbyPlaces(coordinates, "google");
-                }
-                }),
-              );
+                  if (point) {
+                    const coordinates = { lat: point.lat(), lng: point.lng() };
+                    onChangeRef.current(coordinates);
+                    findNearbyPlaces(coordinates, "google");
+                  }
+                }));
+              }
             }
           };
           placePinRef.current = placePin;
 
           if (positionRef.current) placePin(positionRef.current);
-          googleListeners.push(
+          if (allowPinMovement) googleListeners.push(
             google.maps.event.addListener(map, "click", (event) => {
               const point = event?.latLng;
               if (!point) return;
@@ -218,22 +222,24 @@ export function LocationPinPicker({
         } else {
           markerRef.current = L.marker([position.lat, position.lng], {
             icon: markerIcon,
-            draggable: true,
+            draggable: allowPinMovement,
           }).addTo(map);
-          markerRef.current.on("dragend", () => {
-            const coordinates = markerRef.current?.getLatLng();
-            if (coordinates) {
-              const selectedCoordinates = { lat: coordinates.lat, lng: coordinates.lng };
-              onChangeRef.current(selectedCoordinates);
-              findNearbyPlaces(selectedCoordinates, googleMapFailed ? "osm-fallback" : "osm");
-            }
-          });
+          if (allowPinMovement) {
+            markerRef.current.on("dragend", () => {
+              const coordinates = markerRef.current?.getLatLng();
+              if (coordinates) {
+                const selectedCoordinates = { lat: coordinates.lat, lng: coordinates.lng };
+                onChangeRef.current(selectedCoordinates);
+                findNearbyPlaces(selectedCoordinates, googleMapFailed ? "osm-fallback" : "osm");
+              }
+            });
+          }
         }
       };
       placePinRef.current = placePin;
 
       if (positionRef.current) placePin(positionRef.current);
-      map.on("click", (event: Leaflet.LeafletMouseEvent) => {
+      if (allowPinMovement) map.on("click", (event: Leaflet.LeafletMouseEvent) => {
         const coordinates = { lat: event.latlng.lat, lng: event.latlng.lng };
         placePin(coordinates);
         onChangeRef.current(coordinates);
@@ -264,7 +270,7 @@ export function LocationPinPicker({
       markerRef.current = null;
       placePinRef.current = null;
     };
-  }, [findNearbyPlaces]);
+  }, [allowPinMovement, findNearbyPlaces]);
 
   useEffect(() => {
     if (positionLat === undefined || positionLng === undefined || !mapProvider) {
@@ -378,7 +384,7 @@ export function LocationPinPicker({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+      {allowPinMovement && <div className="flex items-center justify-between gap-2">
         <div>
           {/* <p className="text-xs font-bold text-on-surface">Pin your delivery location</p> */}
           <p className="text-[12px] text-on-surface">
@@ -408,8 +414,8 @@ export function LocationPinPicker({
           )}
           {isLocating ? "Locating…" : "Use current location"}
         </button>
-      </div>
-      <AddressAutocompleteInput
+      </div>}
+      {allowPinMovement && <AddressAutocompleteInput
         id="map-pin-search-input"
         mode="street"
         ariaLabel="Search street, area, or nearby landmark on map"
@@ -424,7 +430,7 @@ export function LocationPinPicker({
         }
         placeholder="Search street, area, or nearby landmark..."
         className="w-full rounded-xl border border-outline-variant/25 bg-surface-container-low px-3 py-2 text-xs text-on-surface"
-      />
+      />}
       <div
         ref={mapElementRef}
         role="application"
@@ -456,7 +462,7 @@ export function LocationPinPicker({
             " This fix may be approximate; drag the pin or search your street above."}
         </p>
       )}
-      {position && (
+      {showAddressPreview && position && (
         <div className="rounded-lg border border-outline-variant/30 bg-surface-container-low p-2.5">
           <p className="mb-1 font-bold text-[14px]">Pinned address</p>
           {isResolvingPreview && !addressPreview ? (

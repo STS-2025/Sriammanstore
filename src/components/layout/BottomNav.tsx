@@ -25,7 +25,7 @@ export function BottomNav() {
   const isMobileScrolledPastTop = useMobileScrolledPastTop();
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: currentPath,
-    enabled: shouldEnableMobileScrollHide(currentPath),
+    enabled: shouldEnableMobileScrollHide(currentPath) && currentPath !== "/shop",
     mode: currentPath === "/shop" ? "scroll-up" : undefined,
   });
   const isOverlaySuppressed = currentPath.includes("/cart") || currentPath.includes("/checkout");

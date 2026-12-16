@@ -14,6 +14,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useIsKeepAliveHosted } from "../context/KeepAliveRoutesContext";
 import { VoiceSearchButton } from "../components/search/VoiceSearchButton";
 import { SearchLeadingAction } from "../components/search/SearchLeadingAction";
+import { useMobileScrolledPastTop } from "../hooks/useMobileScrollHide";
 import {
   consumeProductReturnTarget,
   peekProductReturnTarget,
@@ -69,6 +70,7 @@ function resolveInitialHomeCache() {
 
 export function HomePage({ isActive = true }: HostedRouteProps = {}) {
   const { language, t } = useLanguage();
+  const isMobileScrolledPastTop = useMobileScrolledPastTop();
   const navigate = useNavigate();
   const initialCache = useMemo(() => resolveInitialHomeCache(), []);
   const initialReturnTarget = useMemo(() => peekProductReturnTarget(), []);
@@ -321,6 +323,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
       <StoreHeader isHomePage />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
+          {!isMobileScrolledPastTop && (
           <div className="emerald-editorial-hero-band relative z-30 px-3.5 pb-3 pt-2.5 lg:hidden">
             <div ref={homeSearchContainerRef} className="relative">
               <form
@@ -438,6 +441,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
             )}
             </div>
           </div>
+          )}
           <OffersScroller announcements={announcements} />
           <PromotionalBannerCarousel banners={banners} loading={bannersLoading} />
           <div className="mx-auto mt-3 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">

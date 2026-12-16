@@ -308,6 +308,12 @@ export function getRouteLoadingConfig(routePath?: string | null): RouteLoadingCo
       renderScene: () => (
         <div className="route-loader-stage route-anim-vip" aria-hidden="true">
           <span className="route-vip-rays" />
+          <span className="route-vip-coin route-vip-coin-one">
+            <Coins size={16} strokeWidth={2} />
+          </span>
+          <span className="route-vip-coin route-vip-coin-two">
+            <Coins size={13} strokeWidth={2} />
+          </span>
           <div className="route-loader-badge route-vip-float">
             <Crown size={40} strokeWidth={1.9} />
           </div>

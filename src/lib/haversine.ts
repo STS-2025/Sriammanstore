@@ -269,7 +269,7 @@ export function validateExpressDeliveryEligibility(
       eligible: false,
       distanceKm: 0,
       expressRadiusKm,
-      reason: "Select a delivery address above to check Express 60-Min availability",
+      reason: "Express delivery may not be available due to address and the ordering time..",
     };
   }
 

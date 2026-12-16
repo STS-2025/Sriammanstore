@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import type { Product } from "../../types";
@@ -29,6 +29,10 @@ interface ProductCardProps {
   compactAddToCart?: boolean;
   savingsBelowPrice?: boolean;
   priority?: "high" | "low";
+  initialOptionIndex?: number;
+  footerSlot?: ReactNode;
+  onWishlistToggle?: () => Promise<boolean | undefined>;
+  shareOnLeft?: boolean;
 }
 
 const DEFAULT_PRODUCT_RATING = 4.5;
@@ -82,6 +86,10 @@ export function ProductCard({
   product,
   className = "",
   readOnly = false,
+  initialOptionIndex = 0,
+  footerSlot,
+  onWishlistToggle,
+  shareOnLeft = false,
 }: ProductCardProps) {
   const variantDialogTitleId = useId();
   const ratingStarClipId = useId();
@@ -91,7 +99,9 @@ export function ProductCard({
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
 
-  const [optIndex, setOptIndex] = useState(0);
+  const [optIndex, setOptIndex] = useState(() =>
+    Math.min(Math.max(initialOptionIndex, 0), Math.max(product.options.length - 1, 0)),
+  );
   const [imageError, setImageError] = useState(false);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [showShareDialog, setShowShareDialog] = useState(false);
@@ -219,6 +229,14 @@ export function ProductCard({
   };
 
   const handleToggleWishlist = async () => {
+    if (onWishlistToggle) {
+      try {
+        return await onWishlistToggle();
+      } catch (err: any) {
+        toast.error(err.message || "Could not update your wishlist");
+        return false;
+      }
+    }
     if (isAuthLoading) return false;
     if (!user) {
       setShowLoginPrompt(true);
@@ -295,12 +313,24 @@ export function ProductCard({
     >
       {!readOnly && (
         <div className="pointer-events-none absolute inset-x-1 top-1 z-20 flex items-center justify-between">
+          {shareOnLeft && (
+            <button
+              type="button"
+              onClick={handleShare}
+              aria-label={`Share ${product.name}`}
+              title="Share product"
+              className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full bg-surface-container-lowest/90 text-on-surface-variant shadow-sm transition-colors hover:text-primary"
+            >
+              <ShareArrowIcon className="h-[19px] w-[19px]" />
+            </button>
+          )}
           <WishlistHeartButton
             active={wishlisted}
             onToggle={handleToggleWishlist}
             className={`pointer-events-auto h-8 w-8 rounded-full bg-surface-container-lowest/90 text-on-surface-variant shadow-sm ${wishlisted ? "text-rose-600" : "hover:text-rose-600"}`}
             size="sm"
           />
+          {!shareOnLeft && (
           <button
             type="button"
             onClick={handleShare}
@@ -310,6 +340,7 @@ export function ProductCard({
           >
             <ShareArrowIcon className="h-[19px] w-[19px]" />
           </button>
+          )}
         </div>
       )}
       <div>
@@ -649,6 +680,8 @@ export function ProductCard({
           </div>
         )}
       </div>
+
+      {footerSlot}
 
       {showLoginPrompt &&
         typeof document !== "undefined" &&

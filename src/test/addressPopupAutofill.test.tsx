@@ -422,7 +422,7 @@ describe("reverseGeocodeCoordinates caching & field extraction", () => {
   });
 });
 
-describe("Address popup form autofill on pin mark and live location", () => {
+describe("Address location selection and address details", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv("VITE_GOOGLE_MAPS_API_KEY", "");
@@ -455,7 +455,7 @@ describe("Address popup form autofill on pin mark and live location", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders form-first layout without map showcase and auto-fills fields via Track Live Location in AddressesPage", async () => {
+  it("opens a full-page tracked map, then saves only the house number and account phone with the tracked coordinates", async () => {
     const mockGeolocation = {
       getCurrentPosition: vi.fn((success) =>
         success({ coords: { latitude: 11.4547, longitude: 77.4383, accuracy: 20 } } as any),
@@ -477,6 +477,10 @@ describe("Address popup form autofill on pin mark and live location", () => {
         area: "Anna Nagar",
         formattedAddress: "42B, Kutchery Street, Anna Nagar, Gobichettipalayam 638452",
       });
+    const addSpy = vi.spyOn(addressService, "addAddress").mockImplementation(async (address) => ({
+      ...address,
+      id: "addr_tracked_1",
+    }));
 
     render(
       <LanguageProvider>
@@ -487,48 +491,49 @@ describe("Address popup form autofill on pin mark and live location", () => {
     const addBtn = await screen.findByRole("button", { name: /Add New Address/i });
     fireEvent.click(addBtn);
 
-    const tagGroup = await screen.findByRole("group", { name: "Address tag" });
-    expect(reverseGeocodeSpy).not.toHaveBeenCalled();
-    const titleEl = screen.getByRole("heading", { name: "Add New Delivery Location" });
+    expect(await screen.findByRole("dialog", { name: "Add a delivery location" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Track current location/i })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Pin on map/i })).toBeDefined();
+    expect(screen.queryByLabelText("Recipient Name")).toBeNull();
 
-    // Only name, phone number, and state are prefilled on Add New Address
-    expect(screen.getByLabelText("Recipient Name")).toHaveValue(mockUser.name);
-    expect(screen.getByLabelText("Contact Phone")).toHaveValue("9876543210");
-    expect(screen.getByLabelText("State")).toHaveValue(DEFAULT_DELIVERY_SETTINGS.serviceAreaState);
-    expect(screen.getByLabelText("City")).toHaveValue("");
-    expect(screen.getByLabelText(/House \/ Flat \/ Door No/i)).toHaveValue("");
-    expect(screen.getByLabelText("Street / Area")).toHaveValue("");
-    expect(screen.getByLabelText("Pincode")).toHaveValue("");
-    const houseInput = screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street");
-    const trackBtn = screen.getByRole("button", { name: /Track Live Location/i });
-    const saveBtn = screen.getByRole("button", { name: "Save Location" });
+    fireEvent.click(screen.getByRole("button", { name: /Track current location/i }));
+    expect(await screen.findByRole("dialog", { name: "Choose your location" })).toBeDefined();
+    expect(await screen.findByTestId("mock-pin-picker")).toBeDefined();
+    await waitFor(() => expect(reverseGeocodeSpy).toHaveBeenCalledWith({ lat: 11.4547, lng: 77.4383 }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept this location" }));
 
-    // Tags above form inputs, and Track Live Location above Save Location
-    expect(titleEl.compareDocumentPosition(tagGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(tagGroup.compareDocumentPosition(houseInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(houseInput.compareDocumentPosition(trackBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(trackBtn.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    // Map showcase and pinned-address description card are absent
-    expect(screen.queryByRole("application")).toBeNull();
-    expect(screen.queryByTestId("mock-pin-picker")).toBeNull();
-    expect(screen.queryByText(/Pinned address/i)).toBeNull();
-
-    fireEvent.click(trackBtn);
+    expect(await screen.findByRole("dialog", { name: "Add address details" })).toBeDefined();
+    expect(screen.getByLabelText("House / door number")).toHaveValue("42B");
+    expect(screen.getByLabelText("Full address")).toHaveValue(
+      "42B, Kutchery Street, Anna Nagar, Gobichettipalayam 638452",
+    );
+    expect(screen.getByLabelText(/Phone number/i)).toHaveValue("9876543210");
+    expect(screen.getByLabelText(/Landmark \/ Nearby Places/i)).toHaveValue("Near Bus Stand");
+    expect(screen.getByLabelText(/Apartment \/ Building No/i)).toHaveValue("");
+    expect(screen.getByLabelText(/Floor No/i)).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("House / door number"), { target: { value: "14/2" } });
+    fireEvent.change(screen.getByLabelText(/Landmark \/ Nearby Places/i), {
+      target: { value: "Near City Library" },
+    });
+    fireEvent.change(screen.getByLabelText(/Apartment \/ Building No/i), {
+      target: { value: "Amman Apartments, Block B" },
+    });
+    fireEvent.change(screen.getByLabelText(/Floor No/i), { target: { value: "2nd Floor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("");
-      expect(screen.getByPlaceholderText("Type or choose a nearby area")).toHaveValue(
-        "Kutchery Street, Anna Nagar",
-      );
-      expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("");
-      expect(screen.getByLabelText("City")).toHaveValue("Gobichettipalayam");
-      expect(screen.getByLabelText("Pincode")).toHaveValue("638452");
+      expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({
+        houseNo: "14/2",
+        buildingFloor: "Amman Apartments, Block B, 2nd Floor",
+        street: "Kutchery Street, Anna Nagar",
+        landmark: "Near City Library",
+        city: "Gobichettipalayam",
+        pincode: "638452",
+        phone: "+919876543210",
+        lat: 11.4547,
+        lng: 77.4383,
+      }));
     });
-
-    // Still no map / pinned address preview shown after live tracking
-    expect(screen.queryByText(/Pinned address/i)).toBeNull();
-    expect(screen.queryByText(/Pin:/i)).toBeNull();
   });
 
   it("renders form-first layout without map showcase and auto-fills fields via Track Live Location in CartPage", async () => {
@@ -681,7 +686,7 @@ describe("Address popup form autofill on pin mark and live location", () => {
     });
   });
 
-  it("opens portrait map popup to the right of Track Live Location and fills form on accept", async () => {
+  it("opens the full-page map from Pin on map and continues to the tracked-address form", async () => {
     const addSpy = vi.spyOn(addressService, "addAddress").mockImplementation(async (addr) => ({
       ...addr,
       id: "addr_pin_1",
@@ -694,66 +699,31 @@ describe("Address popup form autofill on pin mark and live location", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: /Add New Address/i }));
-
-    const trackBtn = await screen.findByRole("button", { name: /Track Live Location/i });
-    const pinMapBtn = screen.getByRole("button", { name: /Pin on Map/i });
-    const saveBtn = screen.getByRole("button", { name: /Save Location/i });
-
-    expect(
-      Boolean(trackBtn.compareDocumentPosition(pinMapBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
-    expect(
-      Boolean(pinMapBtn.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
-
-    fireEvent.click(pinMapBtn);
-
-    const mapDialog = await screen.findByRole("dialog", { name: "Pin point address on map" });
-    expect(mapDialog).toBeDefined();
-    const picker = await screen.findByTestId("mock-pin-picker");
-    expect(picker.getAttribute("data-map-classname")).toContain("h-[340px]");
-
-    const cancelMapBtns = screen.getAllByRole("button", { name: "Cancel" });
-    fireEvent.click(cancelMapBtns[cancelMapBtns.length - 1]);
-
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "Pin point address on map" })).toBeNull();
-    });
-    expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("");
-
-    fireEvent.click(pinMapBtn);
-    await screen.findByRole("dialog", { name: "Pin point address on map" });
-
+    fireEvent.click(await screen.findByRole("button", { name: /Pin on map/i }));
+    await screen.findByRole("dialog", { name: "Choose your location" });
     fireEvent.click(await screen.findByRole("button", { name: "Simulate Live Location Resolved" }));
-    fireEvent.click(screen.getByRole("button", { name: /Use This Address/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept this location" }));
 
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "Pin point address on map" })).toBeNull();
-    });
-
-    expect(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street")).toHaveValue("");
-    expect(screen.getByPlaceholderText("Type or choose a nearby area")).toHaveValue(
-      "Kutchery Street, Anna Nagar",
+    expect(await screen.findByRole("dialog", { name: "Add address details" })).toBeDefined();
+    expect(screen.getByLabelText("Full address")).toHaveValue(
+      "42B, Kutchery Street, Anna Nagar, Near Bus Stand, Gobichettipalayam, Tamil Nadu – 638452",
     );
-    expect(screen.getByPlaceholderText("e.g. Near Water Tank")).toHaveValue("");
-    expect(screen.getByPlaceholderText("Enter your City")).toHaveValue("Gobichettipalayam");
-    expect(screen.getByPlaceholderText("Enter your Pincode")).toHaveValue("638452");
-
-    fireEvent.change(screen.getByPlaceholderText("e.g. 14/2, Amman Kovil Street"), {
+    fireEvent.change(screen.getByLabelText("House / door number"), {
       target: { value: "42B" },
     });
 
-    fireEvent.click(saveBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
 
     await waitFor(() => {
       expect(addSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           houseNo: "42B",
           street: "Kutchery Street, Anna Nagar",
-          landmark: "",
+          landmark: "Near Bus Stand",
           city: "Gobichettipalayam",
           state: "Tamil Nadu",
           pincode: "638452",
+          phone: "+919876543210",
           lat: 11.4615,
           lng: 77.3355,
         }),

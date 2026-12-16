@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 import { orderService } from "../services/orderService";
 import { addressService } from "../services/addressService";
@@ -104,31 +105,11 @@ function AccountPage() {
   };
 
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
-        <StoreHeader />
-        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-5xl px-4 pb-20 pt-24 sm:px-6">
-          <div className="mb-5">
-            <h1 className="text-2xl font-extrabold text-on-surface">My Account</h1>
-            <p role="status" className="mt-1 text-xs text-on-surface-variant">
-              Loading account details…
-            </p>
-          </div>
-          <div className="animate-pulse space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 6 }, (_, index) => (
-                <div key={index} className="h-28 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-5 shadow-sm">
-                  <div className="h-4 w-2/3 rounded bg-surface-container-low" />
-                  <div className="mt-5 h-6 w-1/3 rounded bg-surface-container-low" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <StoreLoadingScreen routePath="/account" label="Restoring your account…" />;
+  }
+
+  if (user && summaryLoading) {
+    return <StoreLoadingScreen routePath="/account" />;
   }
 
   if (!user) {
@@ -264,12 +245,12 @@ function AccountPage() {
     },
   ];
 
-  const dashboardItems = [
-    { label: "Total Orders", value: summary.totalOrders, icon: "shopping_bag", to: "/orders" },
-    { label: "Wishlist Products", value: summary.wishlistItems, icon: "favorite_border", to: "/wishlist" },
-    { label: "Smart Coins", value: summary.smartCoins, icon: "monetization_on", to: "/rewards" },
-    { label: "Saved Addresses", value: summary.savedAddresses, icon: "location_on", to: "/addresses" },
-  ];
+  // const dashboardItems = [
+  //   { label: "Total Orders", value: summary.totalOrders, icon: "shopping_bag", to: "/orders" },
+  //   { label: "Wishlist Products", value: summary.wishlistItems, icon: "favorite_border", to: "/wishlist" },
+  //   { label: "Smart Coins", value: summary.smartCoins, icon: "monetization_on", to: "/rewards" },
+  //   { label: "Saved Addresses", value: summary.savedAddresses, icon: "location_on", to: "/addresses" },
+  // ];
 
   return (
     <div className="min-h-screen bg-[#f8faf8] font-body-md text-on-surface antialiased">
@@ -281,7 +262,7 @@ function AccountPage() {
             <p className="mt-1 text-sm text-on-surface-variant">Choose a section to manage your account.</p>
           </div>
 
-          <section aria-label="Account summary" className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+          {/* <section aria-label="Account summary" className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
             {dashboardItems.map((item) => (
               <Link
                 key={item.label}
@@ -303,7 +284,7 @@ function AccountPage() {
                 </div>
               </Link>
             ))}
-          </section>
+          </section> */}
 
           <nav aria-label="Account options" className="overflow-hidden rounded-3xl border border-outline-variant/20 bg-white shadow-sm">
             <div className="divide-y divide-outline-variant/15">

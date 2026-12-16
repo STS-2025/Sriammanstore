@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import {
   calculateVaultCoins,
   coinService,
@@ -246,34 +247,11 @@ export function RewardsPage() {
   };
 
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-surface font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] px-margin-desktop pb-16 pt-24">
-          <div className="mb-5">
-            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
-              Smart Coins &amp; Rewards
-            </h1>
-            <p className="mt-1 text-xs text-on-surface-variant">
-              Loading Amman rewards &amp; coins...
-            </p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 animate-pulse">
-            {Array.from({ length: 2 }, (_, idx) => (
-              <div
-                key={idx}
-                className="h-36 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-5 space-y-3"
-              >
-                <div className="h-4 w-32 rounded bg-surface-container-low" />
-                <div className="h-8 w-24 rounded bg-surface-container-low" />
-              </div>
-            ))}
-          </div>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <StoreLoadingScreen routePath="/rewards" label="Restoring your session…" />;
+  }
+
+  if (user && loading) {
+    return <StoreLoadingScreen routePath="/rewards" />;
   }
 
   if (!user) {

@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
+import { StoreLoadingScreen } from "../components/layout/StoreLoadingScreen";
 import {
   referralService,
   REFERRAL_REWARD_COINS,
@@ -203,34 +204,11 @@ export function ReferPage() {
 
   // Shell-First Session Restoration View
   if ((authLoading || isResolvingIdentity) && !user) {
-    return (
-      <div className="bg-[#f8f9fc] font-body-md text-on-surface antialiased min-h-screen">
-        <StoreHeader />
-        <main className="mx-auto min-h-[calc(100dvh-5rem)] w-full max-w-[1000px] px-margin-desktop pb-16 pt-24">
-          <div className="mb-5">
-            <h1 className="font-headline-lg text-2xl font-extrabold text-on-surface">
-              Refer &amp; Earn Smart Coins
-            </h1>
-            <p className="mt-1 text-xs text-on-surface-variant">
-              Loading referral dashboard...
-            </p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3 animate-pulse">
-            {Array.from({ length: 3 }, (_, idx) => (
-              <div
-                key={idx}
-                className="h-28 rounded-3xl border border-outline-variant/15 bg-white p-5 space-y-3"
-              >
-                <div className="h-3 w-24 rounded bg-surface-container-low" />
-                <div className="h-6 w-20 rounded bg-surface-container-low" />
-              </div>
-            ))}
-          </div>
-        </main>
-        <StoreFooter />
-        <BottomNav />
-      </div>
-    );
+    return <StoreLoadingScreen routePath="/refer" label="Restoring your session…" />;
+  }
+
+  if (user && loading) {
+    return <StoreLoadingScreen routePath="/refer" />;
   }
 
   // Unauthenticated state

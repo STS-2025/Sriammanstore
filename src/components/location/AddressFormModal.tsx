@@ -71,6 +71,7 @@ export interface AddressFormModalProps {
   housePlaceholder?: string;
   landmarkPlaceholder?: string;
   pincodePlaceholder?: string;
+  showAlternatePhone?: boolean;
   closeAriaLabel?: string;
   footerSlot?: ReactNode;
   onClose: () => void;
@@ -132,6 +133,7 @@ export function AddressFormModal({
   housePlaceholder = "e.g. 14/2, Amman Kovil Street",
   landmarkPlaceholder = "e.g. Near Water Tank",
   pincodePlaceholder = "PIN is suggested from area",
+  showAlternatePhone = true,
   closeAriaLabel = "Close delivery location popup",
   footerSlot,
   onClose,
@@ -408,22 +410,21 @@ export function AddressFormModal({
               </div>
             )}
 
-            <div>
-              <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-recipient-name">
-                Recipient Name
-              </label>
-              <input
-                id="address-recipient-name"
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Recipient full name"
-                className="read-only:cursor-not-allowed text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-recipient-name">
+                  Recipient Name
+                </label>
+                <input
+                  id="address-recipient-name"
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Recipient full name"
+                  className="read-only:cursor-not-allowed text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
+                />
+              </div>
               <div>
                 <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-contact-phone">
                   Contact Phone
@@ -449,29 +450,31 @@ export function AddressFormModal({
                 </div>
               </div>
 
-              <div>
-                <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-alt-phone">
-                  Alternate Phone<span className="font-normal text-[10px] text-on-surface mb-1">(Optional)</span>
-                </label>
-                <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-low focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
-                  <span
-                    aria-label="Alternate phone country code +91"
-                    className="shrink-0 border-r border-outline-variant/20 px-2.5 py-2 text-xs font-bold text-on-surface select-none"
-                  >
-                    +91
-                  </span>
-                  <input
-                    id="address-alt-phone"
-                    type="tel"
-                    inputMode="numeric"
-                    maxLength={10}
-                    value={alternatePhone}
-                    onChange={(e) => setAlternatePhone(sanitizeIndianPhoneInput(e.target.value))}
-                    placeholder="Optional 10-digit number"
-                    className="text-[12px] w-full min-w-0 bg-transparent px-2.5 py-2 text-xs text-on-surface focus:outline-none"
-                  />
+              {showAlternatePhone && (
+                <div>
+                  <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-alt-phone">
+                    Alternate Phone<span className="font-normal text-[10px] text-on-surface mb-1">(Optional)</span>
+                  </label>
+                  <div className="flex items-center rounded-xl border border-outline-variant/20 bg-surface-container-low focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
+                    <span
+                      aria-label="Alternate phone country code +91"
+                      className="shrink-0 border-r border-outline-variant/20 px-2.5 py-2 text-xs font-bold text-on-surface select-none"
+                    >
+                      +91
+                    </span>
+                    <input
+                      id="address-alt-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={alternatePhone}
+                      onChange={(e) => setAlternatePhone(sanitizeIndianPhoneInput(e.target.value))}
+                      placeholder="Optional 10-digit number"
+                      className="text-[12px] w-full min-w-0 bg-transparent px-2.5 py-2 text-xs text-on-surface focus:outline-none"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
@@ -505,21 +508,44 @@ export function AddressFormModal({
               </div>
             </div>
 
-            <div>
-              <label className="font-bold text-[12px] text-on-surface block mb-1">Street / Area</label>
-              <AddressAutocompleteInput
-                mode="street"
-                required
-                ariaLabel="Street / Area"
-                value={street}
-                onChange={setStreet}
-                onSelectResolved={(resolved) => handleAutocompleteSelect(resolved, "street")}
-                biasCoordinates={
-                  lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
-                }
-                placeholder="Type or choose a nearby area"
-                className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
-              />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="font-bold text-[12px] text-on-surface block mb-1">
+                  Street / Area
+                </label>
+                <AddressAutocompleteInput
+                  mode="street"
+                  required
+                  ariaLabel="Street / Area"
+                  value={street}
+                  onChange={setStreet}
+                  onSelectResolved={(resolved) => handleAutocompleteSelect(resolved, "street")}
+                  biasCoordinates={
+                    lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
+                  }
+                  placeholder="Type or choose a nearby area"
+                  className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-[12px] text-on-surface block mb-1">City</label>
+                <AddressAutocompleteInput
+                  mode="city"
+                  required
+                  ariaLabel="City"
+                  value={city}
+                  onChange={(value) => {
+                    setCity(value);
+                    setPincode("");
+                  }}
+                  onSelectResolved={(resolved) => handleAutocompleteSelect(resolved, "city")}
+                  biasCoordinates={
+                    lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
+                  }
+                  placeholder="Enter your City"
+                  className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
+                />
+              </div>
             </div>
 
             <div>
@@ -536,23 +562,7 @@ export function AddressFormModal({
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <div className="col-span-2 sm:col-span-1">
-                <label className="font-bold text-[12px] text-on-surface block mb-1">City</label>
-                <AddressAutocompleteInput
-                  mode="city"
-                  required
-                  ariaLabel="City"
-                  value={city}
-                  onChange={setCity}
-                  onSelectResolved={(resolved) => handleAutocompleteSelect(resolved, "city")}
-                  biasCoordinates={
-                    lat !== 0 || lng !== 0 ? { lat, lng } : deliveryConfig.storeCoordinates
-                  }
-                  placeholder="Enter your City"
-                  className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
-                />
-              </div>
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="font-bold text-[12px] text-on-surface block mb-1" htmlFor="address-state">
                   State
@@ -579,7 +589,7 @@ export function AddressFormModal({
                   onChange={(e) => setPincode(sanitizePincodeInput(e.target.value))}
                   inputMode="numeric"
                   maxLength={6}
-                  placeholder="Enter your Pincode"
+                  placeholder={pincodePlaceholder}
                   className="text-[12px] w-full bg-surface-container-low px-3 py-2 rounded-xl border border-outline-variant/20"
                 />
               </div>

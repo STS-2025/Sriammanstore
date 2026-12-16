@@ -89,7 +89,7 @@ export function VipPage() {
   return (
     <div className="min-h-screen bg-surface font-body-md text-on-surface antialiased">
       {(loading || ((authLoading || isResolvingIdentity) && !user)) && (
-        <StoreLoadingScreen label="Checking your VIP benefits…" />
+        <StoreLoadingScreen routePath="/vip" label="Checking your VIP benefits…" />
       )}
       <StoreHeader />
 
