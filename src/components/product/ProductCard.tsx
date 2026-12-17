@@ -914,12 +914,12 @@ export function ProductCard({
                 </ScrollableListContainer>
 
                 <div className="mt-4 flex items-center justify-between border-t border-outline-variant/20 pt-3.5 text-sm">
-                  <span className="font-medium text-on-surface-variant">
+                  <span className="font-medium ml-2 text-on-surface-variant">
                     Subtotal ({totalPopupQty} {totalPopupQty === 1 ? "item" : "items"})
                   </span>
                   <span
                     data-testid="variant-dialog-subtotal"
-                    className="text-base font-black text-on-surface"
+                    className="text-base mr-5 font-black text-on-surface"
                   >
                     ₹{totalPopupSubtotal}
                   </span>

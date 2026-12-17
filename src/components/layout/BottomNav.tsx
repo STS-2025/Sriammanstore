@@ -1,14 +1,13 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { ShoppingCart } from "lucide-react";
 import { useCart } from "../../context/CartContext";
-import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
+import { CART_ADD_ANIMATION_EVENT, useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
   CLOSE_MOBILE_SEARCH_EVENT,
   MOBILE_SEARCH_STATE_EVENT,
-  shouldEnableMobileScrollHide,
   showMobileScrollChrome,
-  useMobileScrollHide,
   useMobileScrolledPastTop,
 } from "../../hooks/useMobileScrollHide";
 import { useMobileViewCartOverlay } from "../../hooks/useMobileViewCartOverlay";
@@ -16,22 +15,22 @@ import { useMobileViewCartOverlay } from "../../hooks/useMobileViewCartOverlay";
 export function BottomNav() {
   const { cartCount, cartSubtotal } = useCart();
   const mobileCartTargetRef = useRef<HTMLSpanElement>(null);
+  const viewCartIconRef = useRef<HTMLSpanElement>(null);
+  const viewCartActionRef = useRef<HTMLDivElement>(null);
   const viewCartBarRef = useRef<HTMLAnchorElement>(null);
-  const showMobileCartAdded = useCartFlyAnimation(mobileCartTargetRef, "mobile");
+  const viewCartSlideAnimationRef = useRef<Animation | null>(null);
+  const showMobileCartAdded = useCartFlyAnimation(viewCartIconRef, "mobile");
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [showCartSummary, setShowCartSummary] = useState(true);
+  const [isViewCartIconSliding, setIsViewCartIconSliding] = useState(false);
   const navigate = useNavigate();
   const isMobileScrolledPastTop = useMobileScrolledPastTop();
-  const isMobileScrollHidden = useMobileScrollHide({
-    resetKey: currentPath,
-    enabled: shouldEnableMobileScrollHide(currentPath) && currentPath !== "/shop",
-    mode: currentPath === "/shop" ? "scroll-up" : undefined,
-  });
   const isOverlaySuppressed = currentPath.includes("/cart") || currentPath.includes("/checkout");
   const { isOverlayVisible, isCollapsingIntoCart } = useMobileViewCartOverlay({
     cartCount,
-    isNavHidden: isMobileScrollHidden,
+    isNavHidden: false,
     isSuppressed: isOverlaySuppressed,
     barRef: viewCartBarRef,
     cartIconRef: mobileCartTargetRef,
@@ -49,6 +48,57 @@ export function BottomNav() {
     window.addEventListener(MOBILE_SEARCH_STATE_EVENT, handleSearchState);
     return () => window.removeEventListener(MOBILE_SEARCH_STATE_EVENT, handleSearchState);
   }, []);
+
+  useEffect(() => {
+    let summaryTimer: number | undefined;
+    const mediaQuery = window.matchMedia("(max-width: 767px)");
+    const handleCartAdd = () => {
+      if (!mediaQuery.matches) return;
+      window.clearTimeout(summaryTimer);
+      viewCartSlideAnimationRef.current?.cancel();
+      viewCartSlideAnimationRef.current = null;
+      setShowCartSummary(true);
+      setIsViewCartIconSliding(false);
+      summaryTimer = window.setTimeout(() => {
+        setShowCartSummary(false);
+        setIsViewCartIconSliding(true);
+      }, 3000);
+    };
+
+    window.addEventListener(CART_ADD_ANIMATION_EVENT, handleCartAdd);
+    return () => {
+      window.removeEventListener(CART_ADD_ANIMATION_EVENT, handleCartAdd);
+      window.clearTimeout(summaryTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isViewCartIconSliding || !isOverlayVisible) return;
+    const icon = viewCartIconRef.current;
+    const action = viewCartActionRef.current;
+    if (!icon || !action || typeof icon.animate !== "function") return;
+
+    const animationFrame = window.requestAnimationFrame(() => {
+      const iconRect = icon.getBoundingClientRect();
+      const actionRect = action.getBoundingClientRect();
+      if (!iconRect.width || !actionRect.width) return;
+      const slideX = Math.max(0, actionRect.left - iconRect.right - 8);
+      viewCartSlideAnimationRef.current = icon.animate(
+        [
+          { transform: "translateX(0) scale(1)" },
+          { transform: `translateX(${slideX}px) scale(1.08)`, offset: 0.82 },
+          { transform: `translateX(${slideX}px) scale(1)` },
+        ],
+        { duration: 1900, easing: "cubic-bezier(.16,1,.3,1)", fill: "forwards" },
+      );
+    });
+
+    return () => {
+      window.cancelAnimationFrame(animationFrame);
+      viewCartSlideAnimationRef.current?.cancel();
+      viewCartSlideAnimationRef.current = null;
+    };
+  }, [isViewCartIconSliding, isOverlayVisible]);
 
   const isActive = (path: string) => {
     if (path === "/" && currentPath === "/") return true;
@@ -89,12 +139,8 @@ export function BottomNav() {
         <div
           className={`fixed ${
             currentPath === "/shop"
-              ? isMobileScrollHidden
-                ? "bottom-[calc(3.75rem+env(safe-area-inset-bottom))]"
-                : "bottom-[calc(6rem+env(safe-area-inset-bottom))]"
-              : isMobileScrollHidden
-                ? "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]"
-                : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))]"
+              ? "bottom-[calc(6rem+env(safe-area-inset-bottom))]"
+              : "bottom-[calc(4.25rem+env(safe-area-inset-bottom))]"
           } left-0 right-0 z-40 px-4 md:hidden transition-all duration-300 ${
             isCollapsingIntoCart ? "pointer-events-none" : ""
           }`}
@@ -104,20 +150,32 @@ export function BottomNav() {
             to="/cart"
             data-testid="mobile-view-cart-bar"
             data-collapsing={isCollapsingIntoCart ? "true" : "false"}
-            className={`flex items-center justify-between bg-primary text-on-primary px-4 py-3 rounded-2xl shadow-xl transition-all duration-500 origin-bottom-right ${
-              isCollapsingIntoCart
-                ? "scale-50 translate-y-6 rounded-full opacity-0"
-                : "animate-fade-in"
+            className={`flex items-center justify-between bg-primary text-on-primary px-4 py-3 rounded-2xl shadow-xl origin-bottom-right ${
+              isCollapsingIntoCart ? "pointer-events-none" : "animate-fade-in"
             }`}
           >
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[20px]">shopping_bag</span>
-              <span className="font-headline-sm text-sm font-bold">
-                {cartCount} item{cartCount > 1 ? "s" : ""}
+            <div className={`flex items-center transition-[gap] duration-500 ${showCartSummary ? "gap-2" : "gap-0"}`}>
+              <span ref={viewCartIconRef} className="relative inline-flex shrink-0">
+                <ShoppingCart size={20} strokeWidth={2.2} aria-hidden="true" />
+                {showMobileCartAdded && (
+                  <span className="absolute -top-4 left-1/2 -translate-x-1/2 animate-fade-in text-[10px] font-black text-on-primary">
+                    +1
+                  </span>
+                )}
               </span>
-              <span className="opacity-80 text-xs">• ₹{cartSubtotal}</span>
+              <span
+                aria-hidden={!showCartSummary}
+                className={`flex shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] duration-500 ease-out ${
+                  showCartSummary ? "max-w-[190px] translate-x-0 opacity-100" : "max-w-0 translate-x-2 opacity-0"
+                }`}
+              >
+                <span className="font-headline-sm text-sm font-bold">
+                  {cartCount} item{cartCount > 1 ? "s" : ""}
+                </span>
+                <span className="opacity-80 text-xs">• ₹{cartSubtotal}</span>
+              </span>
             </div>
-            <div className="flex items-center gap-1 font-headline-sm text-sm font-bold">
+            <div ref={viewCartActionRef} className="flex items-center gap-1 font-headline-sm text-sm font-bold">
               <span>View Cart</span>
               <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
             </div>
@@ -127,13 +185,10 @@ export function BottomNav() {
 
       {/* 5-Tab & Mobile Bottom Navigation */}
       <nav
-        className={`fixed bottom-0 left-0 right-0 z-50 bg-surface-container-lowest border-t border-outline-variant/20 px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-all duration-300 ${
-          isMobileScrollHidden
-            ? "translate-y-full opacity-0 pointer-events-none"
-            : "translate-y-0 opacity-100"
-        }`}
+        aria-label="Primary navigation"
+        className="fixed inset-x-0 bottom-0 z-50 translate-y-0 border-t border-outline-variant/20 bg-surface-container-lowest px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] opacity-100 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] md:px-6 md:pt-2 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
       >
-        <div className="grid grid-cols-5 items-center">
+        <div className="mx-auto grid w-full max-w-[960px] grid-cols-5 items-center">
           <Link
             to="/"
             className={`flex min-h-11 flex-col items-center py-1 transition-colors ${
@@ -198,17 +253,11 @@ export function BottomNav() {
             }`}
           >
             <span ref={mobileCartTargetRef} className="relative inline-flex">
-              <span
-                className="material-symbols-outlined text-[22px]"
-                style={isActive("/cart") ? { fontVariationSettings: "'FILL' 1" } : {}}
-              >
-                shopping_bag
-              </span>
-              {showMobileCartAdded && (
-                <span className="absolute -top-4 left-1/2 -translate-x-1/2 animate-fade-in text-[10px] font-black text-primary">
-                  +1
-                </span>
-              )}
+              <ShoppingCart
+                size={22}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
             </span>
             {cartCount > 0 && (
               <span className="absolute top-1 right-3 bg-primary text-on-primary text-[9px] w-3.5 h-3.5 rounded-full flex items-center justify-center font-bold">

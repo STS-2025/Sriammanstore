@@ -96,7 +96,7 @@ interface CartContextType {
   recipientName?: string;
   verifiedOrderDeliveryPhone?: VerifiedOrderDeliveryPhoneState | null;
   selectedSlotId: string;
-  paymentMethod: "upi" | "card" | "netbanking" | "cod";
+  paymentMethod: "upi" | "card" | "netbanking" | "cod" | null;
   selectedUpiId: string;
   setDeliverySpeed: (speed: "standard" | "express") => void;
   setSelectedAddressId: (id: string) => void;
@@ -105,7 +105,7 @@ interface CartContextType {
   setRecipientName?: (name: string) => void;
   setVerifiedOrderDeliveryPhone?: (value: VerifiedOrderDeliveryPhoneState | null) => void;
   setSelectedSlotId: (id: string) => void;
-  setPaymentMethod: (method: "upi" | "card" | "netbanking" | "cod") => void;
+  setPaymentMethod: (method: "upi" | "card" | "netbanking" | "cod" | null) => void;
   setSelectedUpiId: (id: string) => void;
   applyCoupon: (code: string) => Promise<{ success: boolean; message: string; discount?: number }>;
   removeCoupon: () => void;
@@ -268,9 +268,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     getStored(slotKey, "slot_exp")
   );
 
-  const [paymentMethod, setPaymentMethodState] = useState<"upi" | "card" | "netbanking" | "cod">(() =>
-    getStored(paymentKey, "upi")
-  );
+  const [paymentMethod, setPaymentMethodState] = useState<"upi" | "card" | "netbanking" | "cod" | null>(null);
 
   const [selectedUpiId, setSelectedUpiIdState] = useState<string>(() =>
     getStored(upiKey, "")
@@ -290,7 +288,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setRecipientNameState("");
     setVerifiedOrderDeliveryPhoneState(null);
     setSelectedSlotIdState(getStored(slotKey, "slot_exp"));
-    setPaymentMethodState(getStored(paymentKey, "upi"));
+    setPaymentMethodState(null);
+    removeStored(paymentKey);
     setSelectedUpiIdState(getStored(upiKey, ""));
 
     const saved = getStored<string | null>(speedKey, null);
@@ -376,9 +375,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setPaymentMethod = useCallback(
-    (method: "upi" | "card" | "netbanking" | "cod") => {
+    (method: "upi" | "card" | "netbanking" | "cod" | null) => {
       setPaymentMethodState(method);
-      setStored(paymentKey, method);
+      if (method) setStored(paymentKey, method);
+      else removeStored(paymentKey);
     },
     [paymentKey]
   );

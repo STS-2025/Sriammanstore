@@ -323,7 +323,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
       <StoreHeader isHomePage />
       <main className="home-page-main min-h-[calc(100vh-80px)] w-full overflow-hidden bg-surface pt-20">
         <div className="w-full pb-0 md:pb-10">
-          {!isMobileScrolledPastTop && (
+          {(!isMobileScrolledPastTop || isHomeSearchFocused || isSearchResultsOpen) && (
           <div className="emerald-editorial-hero-band relative z-30 px-3.5 pb-3 pt-2.5 lg:hidden">
             <div ref={homeSearchContainerRef} className="relative">
               <form
@@ -444,7 +444,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
           )}
           <OffersScroller announcements={announcements} />
           <PromotionalBannerCarousel banners={banners} loading={bannersLoading} />
-          <div className="mx-auto mt-3 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 lg:mt-9 lg:gap-9 lg:px-8">
+          <div className="mx-auto mt-3 flex w-full max-w-[1440px] flex-col gap-4 px-4 sm:px-6 md:mt-6 md:gap-6 lg:mt-9 lg:gap-9 lg:px-8">
             <section
               aria-label="Store benefits"
               className="-mx-4 overflow-hidden px-4 sm:mx-0 sm:overflow-visible sm:px-0"
@@ -552,7 +552,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
                 <div
                   ref={categoryScroller}
                   aria-label="Browse product categories"
-                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 scrollbar-none sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+                  className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 scrollbar-none sm:-mx-6 sm:px-6 md:mx-0 md:grid md:grid-cols-5 md:gap-x-3 md:gap-y-5 md:overflow-visible md:px-0 md:pb-0 lg:mx-0 lg:grid-cols-8 lg:px-0 xl:grid-cols-10"
                   style={{ overscrollBehaviorX: "contain" }}
                 >
                   {visibleCategories.map((category) => (
@@ -568,7 +568,7 @@ export function HomePage({ isActive = true }: HostedRouteProps = {}) {
 
             <section
               aria-label="Shop products by category"
-              className="flex flex-col gap-5 lg:gap-10"
+              className="flex flex-col gap-5 md:gap-7 lg:gap-10"
             >
               {loading ? (
                 <div className="space-y-3">
@@ -829,7 +829,7 @@ function PromotionalBannerCarousel({ banners, loading }: { banners: Banner[]; lo
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={() => cancelSwipe("pointer")}
-      className="relative w-full select-none touch-pan-y overflow-hidden bg-surface-container-lowest shadow-sm"
+      className="relative w-full select-none touch-pan-y overflow-hidden bg-surface-container-lowest shadow-sm md:mx-auto md:max-w-[1440px] md:rounded-3xl md:shadow-md"
     >
       <div
         data-testid="home-banner-track"
@@ -1048,11 +1048,11 @@ function CategoryTile({ category, label }: { category: Category; label: string }
     <Link
       to="/shop"
       search={{ category: category.slug }}
-      className="group flex w-[82px] shrink-0 snap-start flex-col items-center text-center sm:w-[92px]"
+      className="group flex w-[82px] shrink-0 snap-start flex-col items-center text-center sm:w-[92px] md:w-full md:max-w-[120px] md:justify-self-center"
       aria-label={`Shop ${label}`}
     >
       <span className="relative flex shrink-0 items-center justify-center rounded-full transition-all duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none">
-        <span className="block h-[72px] w-[72px] overflow-hidden border border-primary/20 bg-surface-container-lowest shadow-sm transition-all duration-300 ease-out group-hover:border-primary group-hover:shadow-[0_10px_22px_rgba(24,92,54,0.18)] sm:h-[82px] sm:w-[82px] md:h-[88px] md:w-[88px] lg:h-[96px] lg:w-[96px] motion-reduce:transition-none">
+        <span className="block h-[72px] w-[72px] overflow-hidden border border-primary/20 bg-surface-container-lowest shadow-sm transition-all duration-300 ease-out group-hover:border-primary group-hover:shadow-[0_10px_22px_rgba(24,92,54,0.18)] sm:h-[82px] sm:w-[82px] md:h-[88px] md:w-[88px] md:rounded-full lg:h-[92px] lg:w-[92px] xl:h-[96px] xl:w-[96px] motion-reduce:transition-none">
           {!imageFailed ? (
             <SmartImage
               src={resolvedSrc}
@@ -1076,7 +1076,7 @@ function CategoryTile({ category, label }: { category: Category; label: string }
           )}
         </span>
       </span>
-      <span className="mt-2 w-full max-w-[82px] whitespace-normal break-words text-[10px] font-bold leading-tight text-on-surface opacity-100 transition-all duration-300 ease-out sm:max-w-[92px] sm:text-[11px] group-hover:opacity-100 group-hover:text-primary motion-reduce:opacity-100 motion-reduce:transition-none sm:group-hover:translate-y-0 sm:opacity-0 sm:group-hover:opacity-100 md:opacity-0 md:group-hover:opacity-100">
+      <span className="mt-2 w-full max-w-[82px] whitespace-normal break-words text-[10px] font-bold leading-tight text-on-surface opacity-100 transition-all duration-300 ease-out sm:max-w-[92px] sm:text-[11px] group-hover:opacity-100 group-hover:text-primary motion-reduce:opacity-100 motion-reduce:transition-none sm:group-hover:translate-y-0 sm:opacity-0 sm:group-hover:opacity-100 md:max-w-full md:translate-y-0 md:opacity-100">
         {label}
       </span>
     </Link>
@@ -1128,6 +1128,24 @@ function ProductCategorySection({
           {title}
         </h2>
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => scroll(-1)}
+            disabled={!canScrollLeft}
+            aria-label={`Scroll ${title} products left`}
+            className="hidden h-8 w-8 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-lowest text-on-surface transition-colors hover:border-primary/50 hover:text-primary disabled:pointer-events-none disabled:opacity-35 md:flex"
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => scroll(1)}
+            disabled={!canScrollRight}
+            aria-label={`Scroll ${title} products right`}
+            className="hidden h-8 w-8 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-lowest text-on-surface transition-colors hover:border-primary/50 hover:text-primary disabled:pointer-events-none disabled:opacity-35 md:flex"
+          >
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
           <Link
             to="/shop"
             search={{ category: category.slug }}

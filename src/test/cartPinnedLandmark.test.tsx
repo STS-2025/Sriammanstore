@@ -103,10 +103,13 @@ describe("Cart Deliver to Current Location landmark input", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
     vi.spyOn(settingsService, "getDeliveryConfiguration").mockResolvedValue(DEFAULT_DELIVERY_SETTINGS);
     vi.spyOn(settingsService, "getDeliverySlots").mockResolvedValue([]);
     vi.spyOn(settingsService, "getLegacyCheckoutSettings").mockResolvedValue(LEGACY_CHECKOUT_DEFAULTS);
     vi.spyOn(addressService, "getAddresses").mockResolvedValue([savedGobiAddress]);
+    vi.spyOn(addressService, "addAddress").mockResolvedValue(savedGobiAddress);
     vi.spyOn(cartService, "getCart").mockResolvedValue([
       {
         id: "prod_1__opt0__1kg",
@@ -136,7 +139,8 @@ describe("Cart Deliver to Current Location landmark input", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows GPS loading animation when tracking current location and lets user enter Nearby Landmark before confirming", async () => {
+  it("keeps a current-location address pinned for this delivery without saving it", async () => {
+    vi.spyOn(addressService, "getAddresses").mockResolvedValue([]);
     const capturedGeo: { success?: PositionCallback } = {};
     Object.defineProperty(navigator, "geolocation", {
       configurable: true,
@@ -160,44 +164,61 @@ describe("Cart Deliver to Current Location landmark input", () => {
     });
     fireEvent.click(deliverCurrentBtn);
 
-    const dialog = await screen.findByRole("dialog", { name: "Pin your delivery location" });
-    expect(dialog).toBeTruthy();
-
-    const trackCurrentBtn = screen.getByRole("button", { name: /Track current location/i });
-    fireEvent.click(trackCurrentBtn);
-
-    // Loading animation visible while GPS resolves
-    expect(screen.getByTestId("cart-track-location-spinner")).toBeTruthy();
-    expect(trackCurrentBtn.getAttribute("aria-busy")).toBe("true");
-
     await act(async () => {
       capturedGeo.success?.({
         coords: { latitude: 11.4602, longitude: 77.3341, accuracy: 20 },
       } as GeolocationPosition);
     });
 
-    // Map stage renders House/Room No, Apartment No, Floor, and Nearby Landmark above confirmation
-    const houseRoomInput = await screen.findByLabelText(/House \/ Room No/i);
-    const apartmentInput = screen.getByLabelText(/Apartment No/i);
-    const floorInput = screen.getByLabelText(/Floor/i);
-    const landmarkInput = screen.getByLabelText(/Nearby Landmark/i);
-    const confirmBtn = screen.getByRole("button", { name: /Use this delivery point/i });
-    expect(
-      Boolean(landmarkInput.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true);
+    expect(await screen.findByRole("dialog", { name: "Choose your location" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose this location" }));
+
+    const houseRoomInput = await screen.findByLabelText(/House \/ door number/i);
+    const apartmentInput = screen.getByLabelText(/Apartment \/ Building No/i);
+    const floorInput = screen.getByLabelText(/Floor No/i);
+    const landmarkInput = screen.getByLabelText(/Landmark \/ Nearby Places/i);
 
     fireEvent.change(houseRoomInput, { target: { value: "Room 12" } });
     fireEvent.change(apartmentInput, { target: { value: "Apt 3B" } });
     fireEvent.change(floorInput, { target: { value: "2nd Floor" } });
     fireEvent.change(landmarkInput, { target: { value: "Opposite Vinayagar Temple" } });
-    fireEvent.click(confirmBtn);
+    fireEvent.click(await screen.findByRole("button", { name: /Use this delivery address/i }));
 
     await waitFor(() => {
       const pinnedCard = screen.getByTestId("pinned-address-cart-card");
       expect(pinnedCard.textContent).toContain("Room 12");
       expect(pinnedCard.textContent).toContain("Apt 3B, 2nd Floor");
       expect(pinnedCard.textContent).toContain("Opposite Vinayagar Temple");
-      expect(pinnedCard.textContent).toContain("11.460200, 77.334100");
     });
+    expect(addressService.addAddress).not.toHaveBeenCalled();
+  });
+
+  it("asks the user to unselect the chosen address before using current location", async () => {
+    render(
+      <LanguageProvider>
+        <CartProvider>
+          <CartPage />
+        </CartProvider>
+      </LanguageProvider>,
+    );
+
+    const savedAddress = await screen.findByRole("radio", {
+      name: /Home - Gobichettipalayam 638452/i,
+    });
+    if (!(savedAddress as HTMLInputElement).checked) fireEvent.click(savedAddress);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Deliver to my Current Location/i }),
+    );
+
+    const notice = screen.getByRole("alertdialog");
+    expect(notice).toHaveTextContent(
+      "To use this option, unselect the selected address before",
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Pin your delivery location" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

@@ -33,12 +33,14 @@ import {
 import { VoiceSearchButton } from "../search/VoiceSearchButton";
 import { SearchLeadingAction } from "../search/SearchLeadingAction";
 import { ScrollableListContainer } from "../ui/ScrollableListContainer";
+import { SmartImage } from "../ui/SmartImage";
 import type { LocationCoordinates } from "../location/LocationPinPicker";
 import {
   LocationPermissionDialog,
   isGeolocationPermissionDenied,
 } from "../location/LocationPermissionDialog";
-import type { Address, Category } from "../../types";
+import type { Address, Category, Product } from "../../types";
+import { saveProductReturnTarget } from "../../lib/productScrollRestoration";
 import { ChevronDown, Crown, Leaf, MapPin, X } from "lucide-react";
 import { toast } from "sonner";
 import logo from "../../assests/logo.png";
@@ -55,6 +57,10 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const { unreadCount } = useNotifications();
   const { language, toggleLanguage, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState("");
+  const [headerSearchProducts, setHeaderSearchProducts] = useState<Product[]>([]);
+  const [isHeaderSearchLoading, setIsHeaderSearchLoading] = useState(false);
+  const [isHeaderSearchResultsOpen, setIsHeaderSearchResultsOpen] = useState(false);
+  const hasLoadedHeaderSearchProductsRef = useRef(false);
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [categories, setCategories] = useState<Category[]>([]);
   const initialCachedAddresses =
@@ -95,6 +101,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const desktopCartTargetRef = useRef<HTMLDivElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const headerSearchResultsRef = useRef<HTMLDivElement>(null);
   const locationRequestIdRef = useRef(0);
   const liveAddressLookupTimerRef = useRef<number | null>(null);
   const isLiveAddressLookupRunningRef = useRef(false);
@@ -111,7 +118,9 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const isMobileSearchOnlyMode =
     isHomePage && (isMobileSearchOpen || isMobileScrolledPastTop);
   const showMobileHeaderSearch =
-    (isHomePage && isMobileScrolledPastTop) || isMobileSearchOpen;
+    isHomePage || isMobileSearchOpen;
+  const headerDistanceKm = defaultAddress?.estimatedDistanceKm ?? routeDistanceKm;
+  const headerEtaMinutes = defaultAddress?.estimatedTimeMinutes ?? routeEtaMinutes;
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: currentPath,
     enabled: shouldEnableMobileScrollHide(currentPath),
@@ -123,6 +132,96 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
           ? "top-end"
           : "idle",
   });
+  const matchingHeaderProducts = headerSearchProducts
+    .filter((product) => {
+      const query = searchQuery.trim().toLocaleLowerCase();
+      if (!query || !product.isActive) return false;
+      return [product.name, product.tamilName, product.brand, product.category, ...product.tags]
+        .filter(Boolean)
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(query);
+    })
+    .slice(0, 6);
+
+  useEffect(() => {
+    if (!searchQuery.trim() || hasLoadedHeaderSearchProductsRef.current) return;
+    hasLoadedHeaderSearchProductsRef.current = true;
+
+    const cachedProducts = productService.getCachedProductsSnapshot?.();
+    if (cachedProducts?.length) {
+      setHeaderSearchProducts(cachedProducts);
+      return;
+    }
+
+    setIsHeaderSearchLoading(true);
+    void productService.getProducts()
+      .then(setHeaderSearchProducts)
+      .catch((error) => console.error("Failed to load search suggestions:", error))
+      .finally(() => setIsHeaderSearchLoading(false));
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!isHeaderSearchResultsOpen) return;
+    const closeResultsOnOutsideClick = (event: PointerEvent) => {
+      if (
+        headerSearchResultsRef.current &&
+        !headerSearchResultsRef.current.contains(event.target as Node)
+      ) {
+        setIsHeaderSearchResultsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeResultsOnOutsideClick);
+    return () => document.removeEventListener("pointerdown", closeResultsOnOutsideClick);
+  }, [isHeaderSearchResultsOpen]);
+
+  const headerSearchSuggestions = isHeaderSearchResultsOpen && searchQuery.trim() ? (
+    <div
+      ref={headerSearchResultsRef}
+      data-testid="header-product-search-results"
+      role="listbox"
+      aria-label="Matching products"
+      className="absolute left-0 right-0 top-full z-60 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-outline-variant/30 bg-surface-container-lowest p-1 text-on-surface shadow-xl"
+    >
+      {matchingHeaderProducts.map((product) => (
+        <Link
+          key={product.id}
+          to="/product"
+          search={{ id: product.id } as any}
+          role="option"
+          aria-selected="false"
+          onClick={() => {
+            setIsHeaderSearchResultsOpen(false);
+            saveProductReturnTarget(product.id);
+          }}
+          className="flex items-center gap-3 rounded-xl p-2 text-left hover:bg-surface-container-low"
+        >
+          {product.imageUrl ? (
+            <SmartImage
+              src={product.imageUrl}
+              alt=""
+              wrapperClassName="h-12 w-12 shrink-0 rounded-lg bg-surface-container-low"
+              className="h-12 w-12 rounded-lg object-cover"
+            />
+          ) : (
+            <span className="material-symbols-outlined flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-surface-container-low text-on-surface-variant">
+              image
+            </span>
+          )}
+          <span className="min-w-0 truncate text-sm font-semibold text-on-surface">
+            {t(product.name, product.tamilName)}
+          </span>
+        </Link>
+      ))}
+      {matchingHeaderProducts.length === 0 && (
+        <p className="px-3 py-3 text-center text-sm text-on-surface-variant">
+          {isHeaderSearchLoading || !hasLoadedHeaderSearchProductsRef.current
+            ? "Loading products..."
+            : "No results found."}
+        </p>
+      )}
+    </div>
+  ) : null;
 
   const handleBack = () => {
     if (typeof window === "undefined") return;
@@ -538,6 +637,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     e.preventDefault();
     const query = searchQuery.trim();
     if (!query) return;
+    setIsHeaderSearchResultsOpen(false);
     setIsMobileSearchOpen(false);
     setIsMobileSearchFocused(false);
     mobileSearchInputRef.current?.blur();
@@ -550,6 +650,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   useEffect(() => {
     setIsMobileSearchOpen(false);
     setIsMobileSearchFocused(false);
+    setIsHeaderSearchResultsOpen(false);
   }, [currentPath]);
 
   useEffect(() => {
@@ -575,6 +676,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     const handleCloseMobileSearch = () => {
       setIsMobileSearchOpen(false);
       setIsMobileSearchFocused(false);
+      setIsHeaderSearchResultsOpen(false);
       mobileSearchInputRef.current?.blur();
     };
     window.addEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
@@ -602,7 +704,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
   return (
     <header
-      className={`fixed top-0 left-0 w-full z-50 emerald-editorial-header text-white transition-[transform,opacity] duration-300 ease-out ${
+      className={`fixed top-0 left-0 w-full z-50 pt-[env(safe-area-inset-top)] md:pt-0 emerald-editorial-header text-white transition-[translate,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
         isMobileScrollHidden
           ? "-translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
           : "translate-y-0 opacity-100"
@@ -639,27 +741,31 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       {/* Main Navigation Bar */}
       <div
         data-testid="mobile-store-header-bar"
-        className={`relative z-10 w-full px-1.5 pt-1.5 pb-1.5 md:px-5 md:py-0 ${
-          isMobileSearchOnlyMode ? "hidden md:flex" : "grid"
-        } grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 sm:gap-x-2 md:flex md:flex-row md:items-center md:justify-between md:gap-4 transition-[min-height] duration-300 ease-out ${
-          isHeaderCompact ? "min-h-[78px] md:h-16" : "min-h-[80px] md:h-20"
+        className={`relative z-10 w-full px-4 pt-2 pb-2 md:px-4 md:py-0 lg:px-6 xl:px-8 ${
+          isMobileSearchOnlyMode
+            ? "hidden md:flex"
+            : "grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto]"
+        } items-center gap-x-1.5 gap-y-1 sm:gap-x-2 md:flex md:flex-row md:items-center md:justify-between md:gap-3 lg:gap-4 transition-[min-height] duration-300 ease-out ${
+          isHeaderCompact
+            ? "min-h-[112px] md:h-[72px] lg:h-16"
+            : "min-h-[116px] md:h-20"
         }`}
       >
         {/* Left Brand Zone: Back button + Emblem + Brand Title + Tagline + Divider */}
-        <div className="col-start-1 row-start-1 row-span-2 flex shrink-0 items-center gap-1.5 self-stretch sm:gap-2 md:self-auto">
+        <div className="col-start-1 row-start-1 row-span-1 flex shrink-0 items-center gap-1.5 self-stretch sm:gap-2 md:self-auto md:gap-2.5">
           {showBackButton && (
             <button
               type="button"
               onClick={handleBack}
-              className="row-span-2 flex h-full w-8 shrink-0 self-stretch items-center justify-center rounded border border-white/25 bg-white/12 text-white backdrop-blur-sm transition-colors hover:bg-white/22 focus:outline-none focus:ring-2 focus:ring-white/40 cursor-pointer sm:w-9 md:h-10 md:w-10 md:self-auto md:rounded-full"
+              className="row-span-2 flex h-full w-8 shrink-0 self-stretch items-center justify-center -ml-3 rounded-full text-white backdrop-blur-sm transition-colors hover:bg-white/22 focus:outline-none focus:ring-2 focus:ring-white/40 cursor-pointer sm:w-9 md:h-10 md:w-10 md:self-auto md:rounded-full"
               aria-label="Go back to previous page"
               title="Back"
             >
               <span className="material-symbols-outlined text-[19px] sm:text-[20px]">arrow_back</span>
             </button>
           )}
-          <Link to="/" className="flex shrink-0 items-center gap-1.5 sm:gap-2 group">
-            <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-[#00593b] border border-white/25 p-0.5 flex items-center justify-center text-white shadow-[0_4px_12px_rgba(0,0,0,0.22)] group-hover:scale-105 transition-transform">
+          <Link to="/" className="group flex shrink-0 items-center gap-2 sm:gap-2 md:gap-2.5">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-[#00593b] p-0.5 text-white shadow-[0_4px_12px_rgba(0,0,0,0.22)] transition-transform group-hover:scale-105 sm:h-10 sm:w-10 md:h-11 md:w-11">
               <img
                 src={logo}
                 alt="Srimanstore.in"
@@ -667,29 +773,29 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
               />
             </div>
             <div className="flex flex-col items-start justify-center leading-none">
-              <span className="inline-flex items-center gap-0.5 font-headline-md text-[14.5px] sm:text-[15px] font-extrabold tracking-tight text-white leading-[1.02]">
+              <span className="inline-flex items-center gap-0.5 font-headline-md text-[17px] font-extrabold leading-[1.02] tracking-tight text-white sm:text-[15px] md:text-base lg:text-lg">
                 <span>Srimanstore.in</span>
                 <Leaf className="h-2.5 w-2.5 -mt-1.5 text-[#c8eb20]" strokeWidth={2.5} />
               </span>
               {/* <span className="font-headline-md text-[12.5px] sm:text-[15px] font-extrabold tracking-tight text-[#d6f227] leading-[1.04]">
                 Smart Store
               </span> */}
-              <span className="mt-0.5 text-[8.5px] sm:text-[10px] italic font-medium text-white/85 leading-none">
+              <span className="mt-0.5 text-[11px] font-medium italic leading-none text-white/85 sm:text-[10px] md:text-[9px] lg:text-[10px]">
                 We care for your kitchen
               </span>
             </div>
           </Link>
           <span
             aria-hidden="true"
-            className="ml-0.5 h-10 w-px shrink-0 bg-gradient-to-b from-white/10 via-white/35 to-white/10"
+            className="ml-0.5 hidden h-10 w-px shrink-0 bg-gradient-to-b from-white/10 via-white/35 to-white/10 md:ml-1 md:block md:h-11"
           />
         </div>
 
         {/* Greeting Capsule & Location Pill */}
-        <div className="contents md:flex md:min-w-0 md:flex-col md:justify-center md:gap-1">
+        <div className="col-start-1 col-span-2 row-start-2 hidden min-w-0 flex-col items-start gap-1 md:col-auto md:flex md:w-[190px] md:shrink-0 md:items-stretch md:justify-center lg:w-[240px] xl:w-[280px]">
           <Link
             to={isLoading ? "/account" : user ? "/account" : "/login"}
-            className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 rounded-full border border-white/20 bg-black/15 px-1.5 py-1 pr-2.5 backdrop-blur-sm transition-colors hover:border-white/30 hover:bg-black/25 sm:px-2"
+            className="flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-white/20 bg-black/15 px-1.5 py-1 pr-2.5 backdrop-blur-sm transition-colors hover:border-white/30 hover:bg-black/25 sm:px-2 md:px-2.5 md:py-1.5"
           >
             {/* <div className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#d6f227] bg-white/95 text-[#044d2a] sm:h-7 sm:w-7">
               {user?.avatarUrl ? (
@@ -705,12 +811,12 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
               )}
             </div> */}
             <div className="flex min-w-0 flex-col justify-center leading-tight">
-              <span className="truncate text-[10.5px] sm:text-[12px] font-bold text-white leading-tight">
+              <span className="truncate text-[10.5px] font-bold leading-tight text-white sm:text-[12px] md:text-[12px] lg:text-[13px]">
                 {isLoading ? "Hi there..." : `Hi, ${user?.name || "Guest"}`}{" "}
                 <span aria-hidden="true">👋</span>
               </span>
-              <span className="flex items-center gap-1 truncate text-[9px] sm:text-[10px] font-semibold text-[#eaf785] leading-tight">
-                <Crown className="h-2.5 w-2.5 shrink-0 text-[#facc15]" />
+              <span className="flex items-center gap-1 truncate text-[9px] font-semibold leading-tight text-[#eaf785] sm:text-[10px] md:text-[10px]">
+                <Crown className="h-2.5 w-2.5 shrink-0 text-[#facc15] md:h-3 md:w-3" />
                 <span className="truncate">
                   {user?.isVIP
                     ? "Premium Shopper"
@@ -724,19 +830,19 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
           <div
             data-testid="header-address-field"
-            className="col-start-2 col-span-2 row-start-2 min-w-0 md:max-w-[260px] xl:max-w-[300px]"
+            className="w-full min-w-0 md:max-w-[190px] lg:max-w-[240px] xl:max-w-[280px]"
           >
             <button
               type="button"
               onClick={() => setIsAddressPickerOpen((open) => !open)}
               aria-haspopup="dialog"
               aria-expanded={isAddressPickerOpen}
-              className="inline-flex max-w-full items-center rounded-full border border-white/15 bg-black/15 px-1 py-0.5 text-left font-body-sm text-[11px] sm:text-[11.5px] font-medium leading-tight text-white/95 backdrop-blur-sm transition-colors hover:border-white/25 hover:bg-black/25 cursor-pointer"
+              className="inline-flex max-w-full cursor-pointer items-center rounded-full border border-white/15 bg-black/15 px-0.5 py-0.5 text-left font-body-sm text-[11px] font-medium leading-tight text-white/95 backdrop-blur-sm transition-colors hover:border-white/25 hover:bg-black/25 sm:text-[11.5px] md:px-2 md:py-1 md:text-[11px] lg:text-xs"
             >
               <MapPin
-                className={`h-2.5 w-2.5 shrink-0 text-emerald-200 ${pinBounceActive ? "action-pin-bounce" : ""}`}
+                className={`h-2.5 w-2.5 shrink-0 text-emerald-200 md:h-3.5 md:w-3.5 ${pinBounceActive ? "action-pin-bounce" : ""}`}
               /> 
-              <span className="min-w-0 truncate whitespace-nowrap">
+              <span className="min-w-0 truncate whitespace-nowrap md:pl-0.5">
                 <span className="text-yellow-200 font-normal">Deliver to: </span>
                 <span className="font-bold text-white">{getFullAddressLine(defaultAddress)}</span>
               </span>
@@ -745,60 +851,123 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
           </div>
         </div>
 
+        {/* Compact mobile delivery and shopper strip */}
+        <div className="col-span-2 row-start-2 flex min-w-0 items-center rounded-xl border border-white/5 px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm md:hidden">
+          <button
+            type="button"
+            onClick={() => setIsAddressPickerOpen((open) => !open)}
+            aria-haspopup="dialog"
+            aria-expanded={isAddressPickerOpen}
+            className="flex min-w-0 flex-1 items-center gap-2 border-r border-white/20 pr-2 text-left cursor-pointer"
+          >
+            <MapPin className={`h-4 w-4 shrink-0 text-emerald-100 ${pinBounceActive ? "action-pin-bounce" : ""}`} />
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="truncate text-[13px] font-semibold text-white">
+                {defaultAddress ? getLocalAreaName(defaultAddress) : "Add address"}
+              </span>
+              <span className="truncate text-[11px] text-white/85">
+                {headerEtaMinutes != null && headerDistanceKm != null
+                  ? `${Math.round(headerEtaMinutes)} mins (${headerDistanceKm.toFixed(0)} km)`
+                  : "Choose delivery location"}
+              </span>
+            </span>
+          </button>
+          <Link
+            to={isLoading ? "/account" : user ? "/account" : "/login"}
+            className="flex min-w-0 flex-1 items-center gap-2 pl-2.5 text-left"
+          >
+            <span className="text-[18px] leading-none" aria-hidden="true">👋</span>
+            <span className="flex min-w-0 flex-col leading-tight">
+              <span className="truncate text-[13px] font-semibold text-white">
+                Hi, {user?.name?.split(" ")[0] || "Guest"}
+              </span>
+              {/* <span className="flex items-center gap-1 truncate text-[11px] text-white/65">
+                Smart Shopper <Crown className="h-3 w-3 shrink-0 text-amber-300" />
+              </span> */}
+            </span>
+          </Link>
+        </div>
+
         {/* Global Search Bar */}
         {isSearchEnabledPage && (
-          <form onSubmit={handleSearch} className={`${isHeaderCompact ? "hidden md:flex" : "hidden lg:flex"} flex-1 min-w-0 max-w-xl mx-2`}>
+          <form onSubmit={handleSearch} className={`relative ${isHeaderCompact ? "hidden md:flex" : "hidden lg:flex"} mx-0 min-w-0 max-w-xl flex-1 md:min-w-[150px] lg:min-w-[240px] xl:min-w-[280px] lg:mx-2`}>
             <div className="flex w-full items-center gap-1.5 rounded-full bg-white p-1 pl-3 shadow-[0_6px_20px_rgba(0,0,0,0.16)] ring-1 ring-white/80 focus-within:ring-2 focus-within:ring-emerald-200 transition-all">
               <SearchLeadingAction
-                isActive={isDesktopSearchFocused || Boolean(searchQuery)}
+                isActive={isDesktopSearchFocused && !searchQuery}
                 onFocusInput={() => desktopSearchInputRef.current?.focus()}
                 onClear={() => {
-                  if (searchQuery) {
-                    setSearchQuery("");
-                    desktopSearchInputRef.current?.focus();
-                  } else {
-                    desktopSearchInputRef.current?.blur();
-                  }
+                  desktopSearchInputRef.current?.blur();
                 }}
               />
               <input
                 ref={desktopSearchInputRef}
                 type="text"
                 value={searchQuery}
-                onFocus={() => setIsDesktopSearchFocused(true)}
+                onFocus={() => {
+                  setIsDesktopSearchFocused(true);
+                  if (searchQuery.trim()) setIsHeaderSearchResultsOpen(true);
+                }}
                 onBlur={() => setIsDesktopSearchFocused(false)}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsHeaderSearchResultsOpen(Boolean(e.target.value.trim()));
+                }}
                 placeholder="Search rice, groceries, essentials..."
-                className="w-full bg-transparent px-1 font-body-md text-sm text-on-surface placeholder:text-outline focus:outline-none"
+                className="w-full min-w-0 bg-transparent px-1 font-body-md text-xs text-on-surface placeholder:text-outline focus:outline-none lg:text-sm"
               />
-              <VoiceSearchButton language={language} onTranscript={setSearchQuery} />
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setIsHeaderSearchResultsOpen(false);
+                    desktopSearchInputRef.current?.focus();
+                  }}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              )}
+              <VoiceSearchButton
+                language={language}
+                onTranscript={(transcript) => {
+                  setSearchQuery(transcript);
+                  setIsHeaderSearchResultsOpen(Boolean(transcript.trim()));
+                }}
+              />
               <button
                 type="submit"
                 disabled={!searchQuery.trim()}
-                className="bg-[#005a3c] text-white hover:bg-[#00462e] px-5 py-2 rounded-full flex items-center gap-1.5 font-label-button text-xs font-bold transition-all shadow-sm ml-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                className="ml-1 flex cursor-pointer items-center gap-1.5 rounded-full bg-[#005a3c] px-2 py-2 font-label-button text-xs font-bold text-white shadow-sm transition-all hover:bg-[#00462e] disabled:cursor-not-allowed disabled:opacity-50 lg:px-5"
               >
                 <span className="material-symbols-outlined text-[18px]">search</span>
-                <span>Search</span>
+                <span className="hidden lg:inline">Search</span>
               </button>
             </div>
+            {headerSearchSuggestions}
           </form>
         )}
 
         {/* Right Actions & Navigation */}
-        <div className="col-start-3 row-start-1 flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-self-end gap-2 sm:gap-2.5 md:col-auto md:row-auto md:justify-self-auto md:gap-1.5 lg:gap-2.5">
           {/* Notifications Bell */}
           <Link
             to="/notifications"
             data-testid="header-notifications-link"
             aria-label="Notifications"
             className={`relative flex items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all hover:bg-white/22 ${
-              isHomePage ? "min-h-11 min-w-11 h-9 w-9 p-2" : "h-9 w-9 p-1.75 sm:p-2"
+              isHomePage
+                ? "min-h-11 min-w-11 h-9 w-9 p-2 md:min-h-10 md:min-w-10 md:h-10 md:w-10 lg:h-11 lg:w-11"
+                : "h-9 w-9 p-1.75 sm:p-2 md:h-10 md:w-10"
             }`}
             title="Notifications & Store Alerts"
           >
             <span
               data-testid="header-notifications-icon"
-              className={`material-symbols-outlined ${isHomePage ? "text-[25px] md:text-[24px]" : "text-[23px]"}`}
+              className={`material-symbols-outlined ${isHomePage ? "text-[25px] md:text-[22px] lg:text-[24px]" : "text-[23px] md:text-[22px]"}`}
             >
               notifications
             </span>
@@ -814,8 +983,8 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
             className="hidden md:flex items-center justify-center cursor-pointer group"
           >
-            <div className="w-11 h-11 rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm flex items-center justify-center group-hover:bg-white/22 transition-all">
-              <span className="material-symbols-outlined text-[22px]">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all group-hover:bg-white/22 lg:h-11 lg:w-11">
+              <span className="material-symbols-outlined text-[21px] lg:text-[22px]">
                 {user?.name ? "account_circle" : "person"}
               </span>
             </div>
@@ -825,24 +994,26 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             to={isLoading ? "/account" : user ? "/account" : "/login"}
             data-testid="header-mobile-account-link"
             aria-label={isLoading ? "Account" : user?.name ? "Account" : "Sign in"}
-            className={`md:hidden flex items-center justify-center rounded-full border border-white/20 bg-white/12 text-white backdrop-blur-sm transition-all hover:bg-white/22 ${
-              isHomePage ? "min-h-11 min-w-11 h-9 w-9 p-2" : "h-9 w-9 p-2"
+              className={`md:hidden flex items-center justify-center rounded-full border border-white/20 bg-white/90 text-[#07523a] backdrop-blur-sm transition-all hover:bg-white ${
+              isHomePage ? "min-h-11 min-w-11 h-9 w-9" : "h-9 w-9"
             }`}
           >
-            <span
-              data-testid="header-mobile-account-icon"
-              className={`material-symbols-outlined ${isHomePage ? "text-[29px]" : "text-[23px]"}`}
-            >
+            <span data-testid="header-mobile-account-icon" className="sr-only text-[29px]">
               {user?.name ? "account_circle" : "person"}
+            </span>
+            <span className="text-[13px] font-bold" aria-hidden="true">
+              {user?.name
+                ? user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()
+                : "KS"}
             </span>
           </Link>
 
           <Link
             to="/cart"
-            className="hidden md:flex items-center gap-2 bg-white text-[#004f34] hover:bg-emerald-50 px-3.5 py-1.5 rounded-full transition-all shadow-[0_4px_14px_rgba(0,0,0,0.18)]"
+            className="hidden items-center gap-1.5 rounded-full bg-white px-2.5 py-1.5 text-[#004f34] shadow-[0_4px_14px_rgba(0,0,0,0.18)] transition-all hover:bg-emerald-50 md:flex lg:gap-2 lg:px-3.5"
           >
             <div ref={desktopCartTargetRef} className="relative flex items-center">
-              <span className="material-symbols-outlined text-[#005a3c] text-[22px]">
+              <span className="material-symbols-outlined text-[20px] text-[#005a3c] lg:text-[22px]">
                 shopping_bag
               </span>
               {showHeaderCartAdded && (
@@ -851,16 +1022,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
                 </span>
               )}
               {cartCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-[#005a3c] text-white font-label-badge text-[9px] w-4 h-4 rounded-full flex items-center justify-center font-bold ring-1 ring-white">
+                <span className="absolute -right-2 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#005a3c] text-[9px] font-bold text-white ring-1 ring-white">
                   {cartCount}
                 </span>
               )}
             </div>
-            <div className="hidden sm:flex flex-col items-start leading-tight pr-0.5">
-              <span className="font-label-badge text-[10px] font-bold uppercase opacity-75">
+            <div className="hidden flex-col items-start pr-0.5 leading-tight sm:flex">
+              <span className="font-label-badge text-[10px] font-bold uppercase opacity-75 md:text-[9px] lg:text-[10px]">
                 Cart
               </span>
-              <span className="font-headline-sm text-xs font-extrabold">
+              <span className="hidden font-headline-sm text-[11px] font-extrabold lg:inline lg:text-xs">
                 ₹{cartSubtotal}
               </span>
             </div>
@@ -877,41 +1048,57 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
         >
           <form
             onSubmit={handleSearch}
-            className="flex items-center gap-1.5 rounded-full bg-white py-1 pl-3 pr-1.5 shadow-[0_6px_18px_rgba(0,42,27,0.22)] ring-1 ring-white/80 focus-within:ring-2 focus-within:ring-emerald-200"
+            className="relative flex items-center gap-1.5 rounded-full bg-white py-1 pl-3 pr-1.5 shadow-[0_6px_18px_rgba(0,42,27,0.22)] ring-1 ring-white/80 focus-within:ring-2 focus-within:ring-emerald-200"
           >
-            <SearchLeadingAction
-              isActive={isMobileSearchFocused || Boolean(searchQuery)}
-              onFocusInput={() => mobileSearchInputRef.current?.focus()}
-              onClear={() => {
-                if (searchQuery) {
-                  setSearchQuery("");
-                  mobileSearchInputRef.current?.focus();
-                } else {
-                  mobileSearchInputRef.current?.blur();
-                }
-              }}
-              className="ml-0.5"
-            />
             <input
               ref={mobileSearchInputRef}
               id="store-header-mobile-search-input"
               type="search"
               value={searchQuery}
-              onFocus={() => setIsMobileSearchFocused(true)}
+              onFocus={() => {
+                setIsMobileSearchFocused(true);
+                if (searchQuery.trim()) setIsHeaderSearchResultsOpen(true);
+              }}
               onBlur={() => setIsMobileSearchFocused(false)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   setIsMobileSearchOpen(false);
                   setIsMobileSearchFocused(false);
+                  setIsHeaderSearchResultsOpen(false);
                   mobileSearchInputRef.current?.blur();
                 }
               }}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search rice, groceries, essentials..."
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsHeaderSearchResultsOpen(Boolean(e.target.value.trim()));
+              }}
+              placeholder="Search spices, groceries, kitchen essentials..."
               aria-label="Search products"
               className="min-w-0 flex-1 bg-transparent px-1 py-1 text-sm text-on-surface placeholder:text-outline focus:outline-none"
             />
-            <VoiceSearchButton language={language} onTranscript={setSearchQuery} />
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                title="Clear search"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setSearchQuery("");
+                  setIsHeaderSearchResultsOpen(false);
+                  mobileSearchInputRef.current?.focus({ preventScroll: true });
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+            <VoiceSearchButton
+              language={language}
+              onTranscript={(transcript) => {
+                setSearchQuery(transcript);
+                setIsHeaderSearchResultsOpen(Boolean(transcript.trim()));
+              }}
+            />
             <button
               type="submit"
               aria-label="Submit search"
@@ -927,12 +1114,14 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
                 onClick={() => {
                   setIsMobileSearchOpen(false);
                   setIsMobileSearchFocused(false);
+                  setIsHeaderSearchResultsOpen(false);
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container"
               >
                 <X size={16} />
               </button>
             )}
+            {headerSearchSuggestions}
           </form>
         </div>
       )}

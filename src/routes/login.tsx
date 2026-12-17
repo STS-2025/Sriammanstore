@@ -809,11 +809,14 @@ export function LoginPage() {
 
   if ((isCompletingEmailLink || isResolvingIdentity) && !user) {
     return (
-      <PageLoadingScreen
-        variant="form"
-        withChrome={false}
-        label={isCompletingEmailLink ? "Completing email sign-in…" : "Checking your account…"}
-      />
+      <>
+        <PageLoadingScreen
+          variant="form"
+          withChrome={false}
+          label={isCompletingEmailLink ? "Completing email sign-in…" : "Checking your account…"}
+        />
+        <BottomNav />
+      </>
     );
   }
 
@@ -847,7 +850,7 @@ export function LoginPage() {
           </section>
         </div>
       )}
-      <main className="mx-auto flex min-h-screen max-w-6xl items-center justify-center px-4 py-4 sm:px-6 sm:py-12 lg:px-8">
+      <main className="mx-auto flex min-h-screen max-w-6xl items-center justify-center px-4 py-4 pb-24 sm:px-6 sm:py-12 sm:pb-24 md:pb-12 lg:px-8">
         <div className="w-full max-w-xl rounded-[28px] border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-[0_24px_60px_rgba(17,24,39,0.08)] sm:p-8">
           {/* Header */}
           <div className="mb-4 sm:mb-6">
@@ -1208,6 +1211,7 @@ export function LoginPage() {
           </p>
         </div>
       </main>
+      <BottomNav />
     </div>
   );
 }

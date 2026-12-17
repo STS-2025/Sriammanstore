@@ -7,11 +7,16 @@ const HIDE_START_THRESHOLD_PX = 48;
 const SCROLLED_PAST_TOP_THRESHOLD_PX = 40;
 const MIN_VERTICAL_DELTA_PX = 8;
 
+type ScrollPosition = {
+  top: number;
+  accumulatedDelta: number;
+};
+
 type StoreListener = () => void;
 
 const listeners = new Set<StoreListener>();
 const pauseLocks = new Set<symbol>();
-let lastScrollTopByTarget = new WeakMap<object, number>();
+let lastScrollTopByTarget = new WeakMap<object, ScrollPosition>();
 let isScrollHiddenState = false;
 let isScrollDirectionHiddenState = false;
 let isScrollTopEndHiddenState = false;
@@ -74,7 +79,7 @@ export function showMobileScrollChrome(): void {
 /** Shows mobile chrome immediately and resets scroll-tracking state (e.g. on route change or tests). */
 export function resetMobileScrollHide(): void {
   clearIdleShowTimer();
-  lastScrollTopByTarget = new WeakMap<object, number>();
+  lastScrollTopByTarget = new WeakMap<object, ScrollPosition>();
   const changed =
     isScrollHiddenState ||
     isScrollDirectionHiddenState ||
@@ -117,10 +122,13 @@ function handleDocumentScroll(event: Event): void {
     return;
   }
 
-  const prevTop = lastScrollTopByTarget.get(targetKey) ?? 0;
+  const previousPosition = lastScrollTopByTarget.get(targetKey) ?? {
+    top: 0,
+    accumulatedDelta: 0,
+  };
 
   if (currentTop <= TOP_VISIBLE_THRESHOLD_PX) {
-    lastScrollTopByTarget.set(targetKey, currentTop);
+    lastScrollTopByTarget.set(targetKey, { top: currentTop, accumulatedDelta: 0 });
     clearIdleShowTimer();
     if (targetKey === document) {
       setScrolledPastTop(false);
@@ -135,18 +143,34 @@ function handleDocumentScroll(event: Event): void {
     setScrolledPastTop(true);
   }
 
-  const delta = currentTop - prevTop;
-  if (Math.abs(delta) < MIN_VERTICAL_DELTA_PX) {
-    return;
+  const delta = currentTop - previousPosition.top;
+  if (delta === 0) return;
+
+  const accumulatedDelta =
+    Math.sign(delta) === Math.sign(previousPosition.accumulatedDelta)
+      ? previousPosition.accumulatedDelta + delta
+      : delta;
+  lastScrollTopByTarget.set(targetKey, { top: currentTop, accumulatedDelta });
+
+  if (
+    currentTop > HIDE_START_THRESHOLD_PX &&
+    (isScrollHiddenState || isScrollDirectionHiddenState || isScrollTopEndHiddenState)
+  ) {
+    clearIdleShowTimer();
+    idleShowTimer = window.setTimeout(() => {
+      idleShowTimer = null;
+      setScrollHidden(false);
+    }, MOBILE_SCROLL_SHOW_DELAY_MS);
   }
 
-  lastScrollTopByTarget.set(targetKey, currentTop);
+  if (Math.abs(accumulatedDelta) < MIN_VERTICAL_DELTA_PX) return;
+
   if (currentTop <= HIDE_START_THRESHOLD_PX) {
     return;
   }
 
-  setScrollDirectionHidden(delta > 0);
-  if (delta > 0) {
+  setScrollDirectionHidden(accumulatedDelta > 0);
+  if (accumulatedDelta > 0) {
     setScrollTopEndHidden(true);
   }
   setScrollHidden(true);

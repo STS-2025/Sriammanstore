@@ -76,7 +76,7 @@ export function CartDiscountControls({
       {/* 1. Apply Coupon Dropdown Card */}
       <div
         data-testid="payment-apply-coupon-card"
-        className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-5 shadow-sm"
+        className="bg-surface-container-lowest border border-outline-variant/75 rounded-3xl sm:p-5 shadow-sm"
       >
         <button
           type="button"
@@ -244,7 +244,7 @@ export function CartDiscountControls({
       {/* 2. Use Smart Coins Dropdown Card (Redeemable vs Vault separated) */}
       <div
         data-testid="payment-smart-coins-card"
-        className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-5 shadow-sm"
+        className="bg-surface-container-lowest border border-outline-variant/70 rounded-3xl sm:p-5 shadow-sm"
       >
         <button
           type="button"

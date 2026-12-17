@@ -156,6 +156,7 @@ describe("Product click scroll restoration", () => {
     window.sessionStorage.clear();
     mockShopSearch = {};
     vi.clearAllMocks();
+    Object.defineProperty(window, "scrollY", { value: 0, writable: true, configurable: true });
     window.history.replaceState({ __TSR_key: "entry-initial", __TSR_index: 0 }, "", "/");
     Element.prototype.scrollTo = vi.fn();
     globalThis.ResizeObserver = class {
@@ -323,6 +324,13 @@ describe("Product click scroll restoration", () => {
     const input = await screen.findByLabelText("Search products");
     fireEvent.change(input, { target: { value: "Sesame" } });
 
+    const results = document.getElementById("home-product-search-results");
+    expect(results).toBeInTheDocument();
+    expect(screen.getByRole("option")).toHaveTextContent("Wood Pressed Sesame Oil");
+
+    // Keep the product suggestions mounted if mobile scrolling occurs while the query is active.
+    Object.defineProperty(window, "scrollY", { value: 80, writable: true, configurable: true });
+    fireEvent.scroll(document);
     expect(document.getElementById("home-product-search-results")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Submit search" }));
@@ -330,7 +338,7 @@ describe("Product click scroll restoration", () => {
     expect(document.getElementById("home-product-search-results")).not.toBeInTheDocument();
   });
 
-  it("switches the left search icon to a cross on focus and clears HomePage & ShopPage search bars", async () => {
+  it("clears HomePage and ShopPage queries with the search cross", async () => {
     window.history.replaceState({ __TSR_key: "hist-home-clear", __TSR_index: 0 }, "", "/");
     const homeRender = render(<HomePage />);
 
@@ -360,12 +368,17 @@ describe("Product click scroll restoration", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
 
     fireEvent.focus(shopInput);
-    const shopClearBtn = screen.getByRole("button", { name: "Clear search" });
-    expect(shopClearBtn).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
 
     fireEvent.change(shopInput, { target: { value: "Sesame" } });
     expect(document.getElementById("shop-product-search-results")).toBeInTheDocument();
+    expect(screen.getByLabelText("Shop by category").className).toContain("is-expanded");
 
+    const shopClearBtn = screen.getByRole("button", { name: "Clear search" });
+    const voiceSearchBtn = screen.getByRole("button", { name: "Voice search" });
+    expect(
+      shopClearBtn.compareDocumentPosition(voiceSearchBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.click(shopClearBtn);
     expect(shopInput.value).toBe("");
     expect(document.getElementById("shop-product-search-results")).not.toBeInTheDocument();
@@ -386,8 +399,11 @@ describe("Product click scroll restoration", () => {
     Object.defineProperty(productSection, "scrollTop", { value: 220, writable: true, configurable: true });
     fireEvent.scroll(productSection);
 
+    expect(mainContent).toHaveAttribute("data-header-hidden", "true");
     expect(mainContent.className).toContain("pt-[env(safe-area-inset-top)]");
     expect(mainContent.className).not.toMatch(/(?:^|\s)pt-20(?:\s|$)/);
+    expect(screen.getByTestId("shop-inline-search-row").className).toContain("is-hidden");
+    expect(screen.getByTestId("shop-mobile-sort-filter").className).not.toContain("is-hidden");
 
     // Partial upward scroll still keeps content at top
     Object.defineProperty(productSection, "scrollTop", { value: 90, writable: true, configurable: true });
@@ -397,19 +413,17 @@ describe("Product click scroll restoration", () => {
     // Reaching top end pushes main content back to pt-20
     Object.defineProperty(productSection, "scrollTop", { value: 0, writable: true, configurable: true });
     fireEvent.scroll(productSection);
+    expect(mainContent).toHaveAttribute("data-header-hidden", "false");
     expect(mainContent.className).toContain("pt-20");
+    expect(screen.getByTestId("shop-inline-search-row").className).not.toContain("is-hidden");
   });
 
-  it("collapses the open mobile category sidebar when scrolling products with All items selected, but keeps it open for specific categories", async () => {
+  it("shows the category sidebar on entry and collapses it after user product-list scrolling", async () => {
     window.history.replaceState({ __TSR_key: "hist-shop-rail-hide", __TSR_index: 1 }, "", "/shop");
     render(<ShopPage />);
 
-    const openRailBtn = await screen.findByRole("button", { name: "Open category menu" });
-    fireEvent.click(openRailBtn);
-
     const railAside = screen.getByLabelText("Shop by category");
-    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
-    expect(screen.queryByRole("button", { name: "Open category menu" })).not.toBeInTheDocument();
+    expect(railAside.className).toContain("is-expanded");
 
     const allItemsBtn = railAside.querySelector('[data-shop-rail-item="all"]') as HTMLElement;
     expect(allItemsBtn).toHaveAttribute("aria-pressed", "true");
@@ -420,35 +434,41 @@ describe("Product click scroll restoration", () => {
     Object.defineProperty(productSection, "clientHeight", { value: 450, configurable: true });
     Object.defineProperty(productSection, "scrollTop", { value: 140, writable: true, configurable: true });
 
-    // Scrolling the product list with "All items" active hides the mobile category sidebar
+    // Programmatic position changes alone must not hide the rail.
+    fireEvent.scroll(productSection);
+    expect(railAside.className).toContain("is-expanded");
+
+    // A user wheel/scroll gesture hides it with the animated collapsed state.
+    fireEvent.wheel(productSection);
     fireEvent.scroll(productSection);
 
-    expect(railAside.className).toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-collapsed");
     expect(screen.getByRole("button", { name: "Open category menu" })).toBeInTheDocument();
 
     // Clicking the reopen arrow while scrolled down keeps the sidebar open even if layout reflow adjusts scrollTop slightly
     fireEvent.click(screen.getByRole("button", { name: "Open category menu" }));
-    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-expanded");
     Object.defineProperty(productSection, "scrollTop", { value: 132, writable: true, configurable: true });
     fireEvent.scroll(productSection);
-    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-expanded");
 
     // Subsequent user scroll collapses the sidebar again cleanly
-    fireEvent.touchStart(productSection);
+    fireEvent.touchMove(productSection);
     Object.defineProperty(productSection, "scrollTop", { value: 210, writable: true, configurable: true });
     fireEvent.scroll(productSection);
-    expect(railAside.className).toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-collapsed");
 
-    // Selecting a specific category (not All items) and scrolling keeps the sidebar open
+    // Selecting a specific category does not collapse it until the user scrolls.
     fireEvent.click(screen.getByRole("button", { name: "Open category menu" }));
     await screen.findByText("Wood Pressed Oils");
     const woodOilsBtn = railAside.querySelector('[data-shop-rail-item="wood-pressed-oils"]') as HTMLElement;
     fireEvent.click(woodOilsBtn);
 
-    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-expanded");
     Object.defineProperty(productSection, "scrollTop", { value: 260, writable: true, configurable: true });
+    fireEvent.wheel(productSection);
     fireEvent.scroll(productSection);
 
-    expect(railAside.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(railAside.className).toContain("is-collapsed");
   });
 });

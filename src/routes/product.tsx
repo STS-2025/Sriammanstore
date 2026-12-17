@@ -722,12 +722,12 @@ export function ProductDetailsPage() {
                         }}
                         className={`min-w-[102px] sm:min-w-[120px] shrink-0 text-center px-2.5 py-1 sm:p-2.5 rounded-xl transition-all flex flex-col justify-center shadow-sm cursor-pointer border ${
                           selectedOptIndex === originalIndex
-                            ? "bg-primary/10 border-primary"
+                            ? "bg-primary/10 border-2 border-primary"
                             : "bg-surface-container-lowest border-outline-variant hover:bg-surface-container"
                         }`}
                       >
-                        <span className="font-headline-sm text-[14px] sm:text-sm font-bold text-on-surface leading-tight mb-0.5">
-                          {opt.unitSize} {opt.unit}
+                        <span className="font-headline-sm text-[14px] sm:text-sm font-bold text-on-surface leading-tight mb-1">
+                          {opt.unitSize}{opt.unit}
                         </span>
                         <span className="font-headline-sm text-[14px] sm:text-sm font-bold text-green-900 leading-tight whitespace-nowrap">
                           ₹{optionPrice}

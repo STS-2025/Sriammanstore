@@ -334,7 +334,7 @@ export function CheckoutPage() {
       paymentMethod === "cod" &&
       (!paymentConfig.codEnabled || finalTotal > codAmountLimit)
     ) {
-      setPaymentMethod("upi");
+      setPaymentMethod(null);
     }
   }, [paymentMethod, paymentConfig.codEnabled, codAmountLimit, finalTotal, setPaymentMethod]);
 
@@ -433,10 +433,11 @@ export function CheckoutPage() {
 
   const canContinueToPayment = useMemo(() => {
     return canGoToPayment &&
+      paymentMethod !== null &&
       cartSubtotal >= checkoutSettings.minimumOrderAmount &&
       cartCount <= checkoutSettings.maxItemsPerOrder &&
       !isOrderCutoffPassed(checkoutSettings.orderCutoffTime);
-  }, [canGoToPayment, cartSubtotal, cartCount, checkoutSettings.minimumOrderAmount, checkoutSettings.maxItemsPerOrder, checkoutSettings.orderCutoffTime]);
+  }, [canGoToPayment, paymentMethod, cartSubtotal, cartCount, checkoutSettings.minimumOrderAmount, checkoutSettings.maxItemsPerOrder, checkoutSettings.orderCutoffTime]);
 
   const scrollToCartSection = (sectionId: string) => {
     navigate({ to: "/cart" });
@@ -575,6 +576,10 @@ export function CheckoutPage() {
       toast.error(
         `Today's order cutoff time (${checkoutSettings.orderCutoffTime}) has passed.`
       );
+      return;
+    }
+    if (!paymentMethod) {
+      toast.error("Select a payment method to continue.");
       return;
     }
     if (paymentMethod === "cod" && !paymentConfig.codEnabled) {
@@ -1151,12 +1156,12 @@ export function CheckoutPage() {
                   <div className="bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-2 sm:p-6 mt-3 mb-3 shadow-sm space-y-2 sm:space-y-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary text-[22px]">
+                        <span className="material-symbols-outlined text-primary !text-[20px]">
                           account_balance_wallet
                         </span>
-                        <h2 className="font-headline-sm text-base font-extrabold text-on-surface">
+                        <h3 className="font-headline-sm text-base font-extrabold text-on-surface">
                           Payment Method
-                        </h2>
+                        </h3>
                       </div>
                       <span className="hidden sm:flex px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-black uppercase tracking-wider items-center gap-1">
                         <span className="material-symbols-outlined text-[13px]">verified</span>

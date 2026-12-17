@@ -460,6 +460,20 @@ dialog.product-zoom-dialog::backdrop {
 
 /* Let page content flow directly into the footer on mobile; the footer keeps nav clearance. */
 @media (max-width: 767px) {
+  body:has(header.emerald-editorial-header) main:not([data-testid="shop-main-content"]) {
+    padding-top: 7rem !important;
+  }
+
+  body:has(header.emerald-editorial-header) main[data-testid="shop-main-content"] {
+    padding-top: 7rem !important;
+    transition: padding-top 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  body:has(header.emerald-editorial-header)
+    main[data-testid="shop-main-content"][data-header-hidden="true"] {
+    padding-top: env(safe-area-inset-top) !important;
+  }
+
   body:has(nav.fixed.bottom-0) main {
     scroll-margin-top: 5rem;
     min-height: 0 !important;
@@ -469,6 +483,12 @@ dialog.product-zoom-dialog::backdrop {
   body:has(nav.fixed.bottom-0) main > div:last-child {
     margin-bottom: 0 !important;
     padding-bottom: 0 !important;
+  }
+}
+
+@media (min-width: 768px) {
+  body:has(nav[aria-label="Primary navigation"]) {
+    padding-bottom: 4.5rem;
   }
 }
 
@@ -503,9 +523,12 @@ dialog.product-zoom-dialog::backdrop {
 }
 
 .shop-mobile-sort-filter {
-  background: transparent;
-  box-shadow: none;
-  transition: transform 300ms ease, opacity 300ms ease;
+  background: #fff;
+  box-shadow: 0 -3px 12px rgb(0 0 0 / 8%);
+  transition:
+    bottom 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 700ms ease;
 }
 
 .shop-mobile-sort-filter.is-hidden {
@@ -514,9 +537,62 @@ dialog.product-zoom-dialog::backdrop {
   pointer-events: none;
 }
 
+.shop-inline-search-row {
+  max-height: 72px;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    max-height 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 350ms ease,
+    transform 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shop-inline-search-row.is-hidden {
+  max-height: 0;
+  overflow: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  transform: translateY(-12px);
+  pointer-events: none;
+}
+
+.shop-mobile-category-rail {
+  width: 96px;
+  transition:
+    transform 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 700ms ease,
+    visibility 0s linear 700ms;
+}
+
+.shop-mobile-category-rail.is-collapsed {
+  transform: translateX(-100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.shop-mobile-category-rail.is-expanded {
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
 @media (max-width: 767px) {
+  .shop-mobile-category-rail {
+    width: 96px;
+  }
+
   .shop-main-controls-hidden {
     height: calc(100dvh - env(safe-area-inset-bottom));
+  }
+}
+
+@media (min-width: 640px) and (max-width: 767px) {
+  .shop-mobile-category-rail {
+    width: 112px;
   }
 }
 

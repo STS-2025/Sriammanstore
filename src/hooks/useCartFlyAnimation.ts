@@ -65,18 +65,22 @@ export function useCartFlyAnimation(
         ],
         { duration: 1450, easing: "cubic-bezier(.22,.8,.3,1)", fill: "forwards" },
       );
-      void flyAnimation.finished.catch(() => undefined).finally(() => image.remove());
-
-      target.animate(
-        [
-          { transform: "translateX(0) rotate(0deg)" },
-          { transform: "translateX(-4px) rotate(-9deg)" },
-          { transform: "translateX(4px) rotate(9deg)" },
-          { transform: "translateX(-3px) rotate(-5deg)" },
-          { transform: "translateX(0) rotate(0deg)" },
-        ],
-        { duration: 720, easing: "ease-in-out" },
-      );
+      void flyAnimation.finished
+        .then(() => {
+          if (!target.isConnected || typeof target.animate !== "function") return;
+          target.animate(
+            [
+              { transform: "scale(1) translateY(0)", offset: 0 },
+              { transform: "scale(1.38) translateY(-3px)", offset: 0.32 },
+              { transform: "scale(1.08) translateY(1px)", offset: 0.62 },
+              { transform: "scale(1.2) translateY(-1px)", offset: 0.82 },
+              { transform: "scale(1) translateY(0)", offset: 1 },
+            ],
+            { duration: 620, easing: "cubic-bezier(.2,.8,.25,1)" },
+          );
+        })
+        .catch(() => undefined)
+        .finally(() => image.remove());
 
       setShowAddedLabel(true);
       window.clearTimeout(labelTimer);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
-/** Active display duration before the mobile View Cart bar shrinks into the Cart icon. */
-export const VIEW_CART_ACTIVE_DURATION_MS = 10000;
+/** Three-second summary, 1.9-second cart glide, and a brief settle before collapse. */
+export const VIEW_CART_ACTIVE_DURATION_MS = 5100;
 export const VIEW_CART_COLLAPSE_ANIMATION_MS = 600;
 export const CART_OVERLAY_ACTIVATE_EVENT = "store:view-cart-overlay-activate";
 const CART_ADD_ANIMATION_EVENT_NAME = "store:add-to-cart-animation";
@@ -45,7 +45,7 @@ function getServerSnapshot(): OverlayState {
   return SERVER_OVERLAY_SNAPSHOT;
 }
 
-/** Activates (or extends) the View Cart bar for another 6 seconds after a product is added. */
+/** Activates (or extends) the View Cart bar through its summary, glide, and collapse sequence. */
 export function activateMobileViewCartOverlay(): void {
   overlayState = {
     ...overlayState,
@@ -163,7 +163,7 @@ function runShrinkIntoCartAnimation(
 }
 
 /**
- * Controls the 6-second active lifecycle of the mobile View Cart overlay bar,
+ * Controls the active lifecycle of the mobile View Cart overlay bar,
  * shrinking and animating it into the BottomNav Cart icon when its timer expires.
  */
 export function useMobileViewCartOverlay(options: {
@@ -232,7 +232,7 @@ export function useMobileViewCartOverlay(options: {
     };
   }, [cartCount]);
 
-  // Trigger shrink-to-cart animation after 6 seconds active (once BottomNav is visible).
+  // Trigger the icon slide and bar collapse after the active period.
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -262,15 +262,19 @@ export function useMobileViewCartOverlay(options: {
   // Execute animation while `isCollapsingIntoCart` is true, then finalize collapse.
   useEffect(() => {
     if (!isCollapsingIntoCart) return;
-    return runShrinkIntoCartAnimation(barRef.current, cartIconRef.current, () => {
-      isAnimatingRef.current = false;
-      setIsCollapsingIntoCart(false);
-      overlayState = {
-        ...overlayState,
-        activeUntil: 0,
-      };
-      notifyListeners();
-    });
+    return runShrinkIntoCartAnimation(
+      barRef.current,
+      cartIconRef.current,
+      () => {
+        isAnimatingRef.current = false;
+        setIsCollapsingIntoCart(false);
+        overlayState = {
+          ...overlayState,
+          activeUntil: 0,
+        };
+        notifyListeners();
+      },
+    );
   }, [isCollapsingIntoCart, barRef, cartIconRef]);
 
   const isActive =

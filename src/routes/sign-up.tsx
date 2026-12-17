@@ -1,5 +1,6 @@
 import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { CustomerRegistrationForm } from "../components/auth/CustomerRegistrationForm";
+import { BottomNav } from "../components/layout/BottomNav";
 import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
 import { useAuth } from "../context/AuthContext";
 
@@ -32,11 +33,17 @@ export function SignUpPage() {
   const { isLoading: authLoading, isResolvingIdentity } = useAuth();
 
   if (authLoading || isResolvingIdentity) {
-    return <PageLoadingScreen label="Preparing registration…" variant="form" withChrome={false} />;
+    return (
+      <>
+        <PageLoadingScreen label="Preparing registration…" variant="form" withChrome={false} />
+        <BottomNav />
+      </>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-surface px-4 py-12 text-on-surface sm:px-6 lg:px-8">
+    <>
+      <main className="min-h-screen bg-surface px-4 py-12 pb-28 text-on-surface sm:px-6 md:pb-12 lg:px-8">
       <div className="mx-auto max-w-2xl">
         <div className="rounded-[28px] border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-[0_24px_60px_rgba(17,24,39,0.08)] sm:p-8">
           <div className="mb-5 grid grid-cols-2 rounded-xl bg-surface-container-low p-1">
@@ -79,6 +86,8 @@ export function SignUpPage() {
           <CustomerRegistrationForm redirectTo={redirect} initialEmail={email} initialPhone={phone} initialCountryCode={countryCode} initialReferralCode={ref} />
         </div>
       </div>
-    </main>
+      </main>
+      <BottomNav />
+    </>
   );
 }

@@ -342,6 +342,7 @@ describe("CartPage Delivery Address & Address-Based Express Availability", () =>
     fireEvent.click(await screen.findByRole("button", { name: /Mark your area with a pin/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Pick Standard Pin" }));
     fireEvent.click(screen.getByRole("button", { name: /Use this delivery point/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Use this delivery address/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("pinned-address-cart-card")).toHaveTextContent(

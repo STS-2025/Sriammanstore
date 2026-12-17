@@ -39,6 +39,16 @@ vi.mock("../context/LanguageContext", () => ({
 vi.mock("../services/productService", () => ({
   productService: {
     getCategories: vi.fn(async () => []),
+    getCachedProductsSnapshot: vi.fn(() => [
+      {
+        id: "millet-flour",
+        name: "Millet Flour",
+        category: "flour",
+        tags: ["healthy"],
+        isActive: true,
+      },
+    ]),
+    getProducts: vi.fn(async () => []),
   },
 }));
 
@@ -81,7 +91,7 @@ describe("StoreHeader top search bar clear cross", () => {
     vi.restoreAllMocks();
   });
 
-  it("changes the left icon of the desktop StoreHeader search bar to a cross on focus and clears text", () => {
+  it("shows a clear cross before voice search when the desktop query has text", () => {
     window.history.pushState({}, "", "/shop");
     render(<StoreHeader />);
 
@@ -89,12 +99,14 @@ describe("StoreHeader top search bar clear cross", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
 
     fireEvent.focus(desktopInput);
-    const clearBtn = screen.getByRole("button", { name: "Clear search" });
-    expect(clearBtn).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
 
     fireEvent.change(desktopInput, { target: { value: "Millet" } });
     expect(desktopInput.value).toBe("Millet");
 
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    const voiceBtn = screen.getByRole("button", { name: "Start voice search" });
+    expect(clearBtn.compareDocumentPosition(voiceBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(clearBtn);
     expect(desktopInput.value).toBe("");
 
@@ -102,7 +114,7 @@ describe("StoreHeader top search bar clear cross", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 
-  it("changes the left icon of the mobile header search row to a cross when active and clears text", () => {
+  it("shows a clear cross before voice search when the mobile query has text", () => {
     window.history.pushState({}, "", "/product");
     render(<StoreHeader />);
 
@@ -114,17 +126,35 @@ describe("StoreHeader top search bar clear cross", () => {
     expect(mobileInput).toBeInTheDocument();
 
     fireEvent.focus(mobileInput);
-    const clearBtn = screen.getByRole("button", { name: "Clear search" });
-    expect(clearBtn).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
 
     fireEvent.change(mobileInput, { target: { value: "Oil" } });
     expect(mobileInput.value).toBe("Oil");
 
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    const voiceBtn = screen.getByRole("button", { name: "Start voice search" });
+    expect(clearBtn.compareDocumentPosition(voiceBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(clearBtn);
     expect(mobileInput.value).toBe("");
+    expect(mobileInput).toHaveFocus();
 
     fireEvent.blur(mobileInput);
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+  });
+
+  it("lists matching products beneath the mobile header search input", () => {
+    window.history.pushState({}, "", "/product");
+    render(<StoreHeader />);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(OPEN_MOBILE_SEARCH_EVENT));
+    });
+
+    const mobileInput = document.getElementById("store-header-mobile-search-input") as HTMLInputElement;
+    fireEvent.change(mobileInput, { target: { value: "Millet" } });
+
+    expect(screen.getByTestId("header-product-search-results")).toBeInTheDocument();
+    expect(screen.getByRole("option")).toHaveTextContent("Millet Flour");
   });
 
   it("hides native WebKit/Edge search clear buttons in styles.css so no duplicate cross appears", () => {

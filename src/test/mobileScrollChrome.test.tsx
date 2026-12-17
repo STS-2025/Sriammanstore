@@ -41,6 +41,7 @@ vi.mock("../context/LanguageContext", () => ({
 }));
 
 vi.mock("../hooks/useCartFlyAnimation", () => ({
+  CART_ADD_ANIMATION_EVENT: "store:add-to-cart-animation",
   useCartFlyAnimation: () => false,
 }));
 
@@ -172,6 +173,47 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(nav.className).toContain("translate-y-full");
   });
 
+  it("hides reliably during slow scrolling without reacting to tiny direction reversals", () => {
+    mockPathname = "/orders";
+    window.history.replaceState({}, "", "/orders");
+
+    const { container } = render(
+      <>
+        <StoreHeader />
+        <BottomNav />
+      </>,
+    );
+
+    const header = container.querySelector("header")!;
+    const nav = container.querySelector("nav")!;
+
+    // Slow, one-pixel scroll events should accumulate rather than being discarded.
+    for (let scrollTop = 1; scrollTop <= 50; scrollTop += 1) {
+      act(() => {
+        Object.defineProperty(window, "scrollY", {
+          value: scrollTop,
+          writable: true,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event("scroll"));
+      });
+    }
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+
+    // Small upward movement must reset the accumulated downward delta.
+    act(() => {
+      Object.defineProperty(window, "scrollY", { value: 48, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+      Object.defineProperty(window, "scrollY", { value: 52, writable: true, configurable: true });
+      document.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(header.className).toContain("-translate-y-full");
+    expect(nav.className).toContain("translate-y-full");
+  });
+
   it("reacts to scrollable product list containers and ignores horizontal carousels", () => {
     mockPathname = "/shop";
     window.history.replaceState({}, "", "/shop");
@@ -212,7 +254,7 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(nav.className).toContain("translate-y-0");
     expect(screen.queryByTestId("mobile-header-search-row")).not.toBeInTheDocument();
 
-    // Waiting after scroll pause on /shop still keeps StoreHeader hidden and BottomNav visible
+    // The header remains hidden after scrolling pauses, while BottomNav stays visible.
     act(() => {
       vi.advanceTimersByTime(MOBILE_SCROLL_SHOW_DELAY_MS);
     });
@@ -227,7 +269,7 @@ describe("Mobile scroll auto-hide for StoreHeader and BottomNav", () => {
     expect(header.className).toContain("-translate-y-full");
     expect(nav.className).toContain("translate-y-0");
 
-    // Reaching top end restores StoreHeader and keeps BottomNav visible
+    // Reaching top end restores StoreHeader; BottomNav remains visible throughout.
     act(() => {
       Object.defineProperty(shopScrollSection, "scrollTop", { value: 0, writable: true });
       shopScrollSection.dispatchEvent(new Event("scroll"));
