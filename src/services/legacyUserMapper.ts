@@ -41,9 +41,11 @@ export interface LegacyUserContext {
 }
 
 const STRICT_NON_NEGATIVE_NUMERIC_RE = /^\d+(?:\.\d+)?$/;
-export const CANONICAL_ONCUS_ID_RE = /^ONCUS\d{6,7}$/i;
+// Current configured IDs are ONCUS + seven digits. Keep this validator
+// flexible for admin-configured prefixes, separators, and numeric widths.
+export const CANONICAL_ONCUS_ID_RE = /^(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})$/i;
 export const CANONICAL_SASS_ID_RE = /^SASS\d{6,7}$/i;
-export const CANONICAL_CUSTOMER_ID_RE = /^(ONCUS\d{6,7}|SASS\d{6,7})$/i;
+export const CANONICAL_CUSTOMER_ID_RE = /^(?:(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})|SASS\d{6,7})$/i;
 const CUSTOMER_COLLECTION_PATH_RE = /^\/?(?:users|onlineCustomers)\/([^/]+)\/?$/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

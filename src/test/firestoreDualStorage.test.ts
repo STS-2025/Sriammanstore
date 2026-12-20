@@ -606,7 +606,7 @@ describe("Firestore Emulator + JSON Server Dual-Storage Architecture", () => {
         totalAmount: cartItem.price - 25 + 60,
       });
 
-      expect(createdOrder.orderId).toMatch(/^ORD-\d{7}$/);
+      expect(createdOrder.orderId).toMatch(/^ORD-\d{8}-\d{5,}$/);
       expect(memoryDriver.transactionCallCount).toBe(initialTxCount + 1);
 
       // Re-posting the exact same order, notification, and coin transactions must be idempotent

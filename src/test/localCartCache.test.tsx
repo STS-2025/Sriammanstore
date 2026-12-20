@@ -27,7 +27,7 @@ const sampleOil: Product = {
   isActive: true,
 };
 
-describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", () => {
+describe("Local browser cart cache (persistent until explicit cart action)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -75,44 +75,52 @@ describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", (
     expect(prodCartSpy).not.toHaveBeenCalled();
   });
 
-  it("expires cart cache automatically after 6 hours and refreshes TTL window on updates", async () => {
+  it("keeps the saved cart unchanged after six hours and does not refresh catalog details on load", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
     expect(CART_CACHE_TTL_MS).toBe(6 * 60 * 60 * 1000);
 
     const userId = "ONCUS0000778";
     const added = await cartService.addToCart(sampleOil, 0, 1, userId);
+    const savedSnapshot = localStorage.getItem(`sri_amman_user_cart_v1_${userId}`);
+    const catalogRead = vi.spyOn(productService, "getProductById").mockResolvedValue({
+      ...sampleOil,
+      options: [{ ...sampleOil.options[0]!, offerPrice: 300, stock: 0 }],
+    });
 
-    // At 5 hours 59 minutes: still cached
-    vi.advanceTimersByTime((5 * 60 + 59) * 60 * 1000);
-    expect(await cartService.getCart(userId)).toHaveLength(1);
+    vi.advanceTimersByTime(8 * 60 * 60 * 1000);
+    const loaded = await cartService.getCart(userId);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.quantity).toBe(1);
+    expect(loaded[0]?.price).toBe(360);
+    expect(loaded[0]?.stock).toBe(10);
+    expect(catalogRead).not.toHaveBeenCalled();
     expect(cartService.isCartCacheExpired(userId)).toBe(false);
+    expect(localStorage.getItem(`sri_amman_user_cart_v1_${userId}`)).toBe(savedSnapshot);
 
-    // Updating quantity resets the 6-hour timer
+    // Explicit user changes remain the only source of cart snapshot updates.
     await cartService.updateQuantity(added.cartKey!, 2, userId);
-    vi.advanceTimersByTime(5 * 60 * 60 * 1000);
-    expect(await cartService.getCart(userId)).toHaveLength(1);
-
-    // Advancing another 1 hour reaches 6 hours since the last update -> expired & cleared
-    vi.advanceTimersByTime(1 * 60 * 60 * 1000);
-    expect(cartService.isCartCacheExpired(userId)).toBe(true);
-    expect(await cartService.getCart(userId)).toEqual([]);
+    expect((await cartService.getCart(userId))[0]?.quantity).toBe(2);
   });
 
-  it("clears React CartContext state automatically on focus/interval after 6 hours", async () => {
+  it("keeps React CartContext items after six hours and window focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
     authManager.setMode("emulator");
 
-    vi.spyOn(productService, "getProductById").mockResolvedValue(sampleOil);
+    const getProductById = vi.spyOn(productService, "getProductById").mockResolvedValue(sampleOil);
 
     function Harness() {
-      const { items, addToCart } = useCart();
+      const { items, addToCart, revalidateCartItems } = useCart();
       return (
         <div>
           <span data-testid="cart-count">{items.length}</span>
+          <span data-testid="cart-price">{items[0]?.price ?? "empty"}</span>
           <button type="button" onClick={() => void addToCart(sampleOil, 0, 1)}>
             Add Item
+          </button>
+          <button type="button" onClick={() => void revalidateCartItems()}>
+            Revalidate
           </button>
         </div>
       );
@@ -137,6 +145,16 @@ describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", (
       expect(screen.getByTestId("cart-count")).toHaveTextContent("1");
     });
 
+    getProductById.mockResolvedValue({
+      ...sampleOil,
+      options: [{ ...sampleOil.options[0]!, offerPrice: 300, stock: 0 }],
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Revalidate" }).click();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("cart-price")).toHaveTextContent("360");
+
     await act(async () => {
       vi.advanceTimersByTime(6 * 60 * 60 * 1000);
       window.dispatchEvent(new Event("focus"));
@@ -144,7 +162,7 @@ describe("Local browser cart cache (no Firestore persistence, 30-minute TTL)", (
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId("cart-count")).toHaveTextContent("0");
+      expect(screen.getByTestId("cart-count")).toHaveTextContent("1");
     });
   });
 });

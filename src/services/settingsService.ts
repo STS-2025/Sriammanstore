@@ -2,6 +2,10 @@ import { apiClient } from "./apiClient";
 import type { DeliverySettings, DeliverySlot, StoreInfo } from "../types";
 import { STORE_COORDINATES } from "../lib/haversine";
 import { geocodeStoreAddress } from "./reverseGeocodingService";
+import {
+  normalizeOnlineCustomerConfig,
+  type OnlineCustomerConfig,
+} from "../lib/onlineCustomerConfig";
 
 export interface StoreDeliverySettings {
   deliveryEnabled: boolean;
@@ -269,6 +273,18 @@ export const settingsService = {
         return cached.value;
       }
       throw error;
+    }
+  },
+
+  async getOnlineCustomerConfig(): Promise<OnlineCustomerConfig> {
+    try {
+      const config = await apiClient.get<Record<string, unknown>>(
+        "/businessSettings/OnlineCustomerConfig",
+      );
+      return normalizeOnlineCustomerConfig(config);
+    } catch (error) {
+      console.warn("Could not load OnlineCustomerConfig; using safe ID-format defaults:", error);
+      return normalizeOnlineCustomerConfig(null);
     }
   },
 

@@ -255,7 +255,7 @@ function AccountPage() {
   return (
     <div className="min-h-screen bg-[#f8faf8] font-body-md text-on-surface antialiased">
       <StoreHeader />
-      <main className="min-h-[calc(100vh-80px)] px-4 pb-24 pt-24 sm:px-6 lg:px-8">
+      <main className="min-h-[calc(100vh-80px)] px-4 pb-24 pt-24 mt-3 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-3xl">
           <div className="mb-5">
             <h1 className="text-2xl font-extrabold text-on-surface sm:text-3xl">My Account</h1>

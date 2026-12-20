@@ -9,6 +9,7 @@ import {
   MOBILE_SEARCH_STATE_EVENT,
   showMobileScrollChrome,
   useMobileScrolledPastTop,
+  useMobileScrollHide,
 } from "../../hooks/useMobileScrollHide";
 import { useMobileViewCartOverlay } from "../../hooks/useMobileViewCartOverlay";
 
@@ -23,6 +24,11 @@ export function BottomNav() {
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const isMobileScrollDirectionHidden = useMobileScrollHide({
+    resetKey: currentPath,
+    paused: isMobileSearchOpen,
+    mode: "scroll-up",
+  });
   const [showCartSummary, setShowCartSummary] = useState(true);
   const [isViewCartIconSliding, setIsViewCartIconSliding] = useState(false);
   const navigate = useNavigate();
@@ -186,7 +192,11 @@ export function BottomNav() {
       {/* 5-Tab & Mobile Bottom Navigation */}
       <nav
         aria-label="Primary navigation"
-        className="fixed inset-x-0 bottom-0 z-50 translate-y-0 border-t border-outline-variant/20 bg-surface-container-lowest px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] opacity-100 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] md:px-6 md:pt-2 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
+        className={`fixed inset-x-0 bottom-0 z-50 border-t border-outline-variant/20 bg-surface-container-lowest px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:px-6 md:pt-2 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${
+          isMobileScrollDirectionHidden
+            ? "translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
+            : "translate-y-0 opacity-100"
+        }`}
       >
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-5 items-center">
           <Link

@@ -145,18 +145,12 @@ export function CustomerRegistrationForm({
   };
 
   const navigateAfterRegistration = () => {
-    if (redirectTo?.startsWith("/addresses?")) {
-      navigate({ to: redirectTo as never });
-      return;
+    try {
+      sessionStorage.setItem("sriman-new-customer-location-onboarding", "pending");
+    } catch {
+      // The welcome flow should still work when browser storage is unavailable.
     }
-
-    navigate({
-      to: "/addresses",
-      search: {
-        action: "add",
-        ...(redirectTo ? { redirect: redirectTo } : {}),
-      },
-    });
+    void navigate({ to: "/" as never });
   };
 
   const clearFieldError = (field: keyof FormFieldErrors) => {

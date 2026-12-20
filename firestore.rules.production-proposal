@@ -474,6 +474,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Public, read-only client configuration for customer and order ID formats.
+    match /businessSettings/{settingId} {
+      allow read: if settingId == 'OnlineCustomerConfig';
+      allow write: if false;
+    }
+
     // Administrative metadata (counters, sequence, seed locks)
     match /_metadata/{docId} {
       allow read, write: if false;

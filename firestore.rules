@@ -631,6 +631,11 @@ service cloud.firestore {
       allow delete: if docId == 'default';
     }
 
+    match /businessSettings/{settingId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     match /_metadata/{docId} {
       allow read, write: if true;
     }

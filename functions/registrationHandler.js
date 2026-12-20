@@ -3,7 +3,46 @@
 const MAX_NAME_LENGTH = 120;
 const SEQUENCE_PATH = "meta/onlineCustomerSequence";
 const PHONE_INDEX_COLLECTION = "customerPhoneIndex";
-const CUSTOMER_ID_RE = /^ONCUS\d{7}$/;
+const CUSTOMER_ID_RE = /^(?!SASS)(?!GUEST[_-]?\d)[A-Za-z][A-Za-z0-9]{0,11}(?:[_-]?\d{1,16})$/;
+const DEFAULT_ONLINE_CUSTOMER_CONFIG = {
+  numberLength: 7,
+  prefix: "ONCUS",
+  separator: "",
+  startingNumber: 1,
+};
+
+function readOnlineCustomerConfig(data) {
+  const source = data && typeof data === "object" ? data : {};
+  const nested = source.customerIdFormat && typeof source.customerIdFormat === "object"
+    ? source.customerIdFormat
+    : source;
+  const numberLength = Number(nested.numberLength ?? source.onlineCustomerIdNumberLength);
+  const prefixValue = nested.prefix ?? source.onlineCustomerIdPrefix;
+  const separatorValue = nested.separator ?? source.onlineCustomerIdSeparator;
+  const startingNumber = Number(nested.startingNumber ?? DEFAULT_ONLINE_CUSTOMER_CONFIG.startingNumber);
+  const prefix = typeof prefixValue === "string"
+    ? prefixValue.trim()
+    : DEFAULT_ONLINE_CUSTOMER_CONFIG.prefix;
+  const separator = typeof separatorValue === "string"
+    ? separatorValue
+    : DEFAULT_ONLINE_CUSTOMER_CONFIG.separator;
+  if (!/^[A-Za-z][A-Za-z0-9]{0,11}$/.test(prefix) || !["", "_", "-"].includes(separator) || !Number.isInteger(numberLength) || numberLength < 1 || numberLength > 12 || !Number.isSafeInteger(startingNumber) || startingNumber < 1) {
+    throw new Error("businessSettings/OnlineCustomerConfig has invalid customer ID format settings.");
+  }
+  return { prefix, separator, numberLength, startingNumber };
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function formatCustomerId(sequence, config) {
+  return `${config.prefix}${config.separator}${String(sequence).padStart(config.numberLength, "0")}`;
+}
+
+function isConfiguredCustomerId(value, config) {
+  return new RegExp(`^${escapeRegex(config.prefix)}${escapeRegex(config.separator)}\\d+$`, "i").test(String(value || ""));
+}
 
 function cleanString(value, maxLength) {
   if (typeof value !== "string") return "";
@@ -62,6 +101,17 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
     const phoneIndexRef = phoneToUse ? db.collection(PHONE_INDEX_COLLECTION).doc(phoneToUse) : null;
     const sequenceRef = db.doc(SEQUENCE_PATH);
 
+    const configSnap = await db.doc("businessSettings/OnlineCustomerConfig").get();
+    if (!configSnap.exists) {
+      throw new HttpsError("failed-precondition", "Customer ID format configuration is missing.");
+    }
+    let customerIdConfig;
+    try {
+      customerIdConfig = readOnlineCustomerConfig(configSnap.data());
+    } catch (error) {
+      throw new HttpsError("failed-precondition", error.message);
+    }
+
     const existingMapping = await mappingRef.get();
     if (existingMapping.exists) {
       const mappedId = existingMapping.get("userDocId");
@@ -71,8 +121,8 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
       if ((storedUid && storedUid !== uid) || (accountType !== undefined && accountType !== "customer")) {
         throw new HttpsError("failed-precondition", "This account mapping is inconsistent or not a customer account.");
       }
-      const profileCollection = collection || (typeof mappedId === "string" && mappedId.startsWith("ONCUS") ? "onlineCustomers" : "users");
-      if (!((profileCollection === "onlineCustomers" && typeof mappedId === "string" && /^ONCUS\d{6,7}$/.test(mappedId)) ||
+      const profileCollection = collection || (isConfiguredCustomerId(mappedId, customerIdConfig) ? "onlineCustomers" : "users");
+      if (!((profileCollection === "onlineCustomers" && typeof mappedId === "string" && isConfiguredCustomerId(mappedId, customerIdConfig)) ||
             (profileCollection === "users" && typeof mappedId === "string" && /^SASS\d{6,7}$/.test(mappedId)))) {
         throw new HttpsError("failed-precondition", "An existing customer mapping needs support review.");
       }
@@ -109,9 +159,9 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
       if (!sequenceSnap.exists || !Number.isSafeInteger(current) || current < 0) {
         throw new HttpsError("failed-precondition", "Customer ID sequence is not initialized. Set meta/onlineCustomerSequence.current to the highest existing online customer number (0 only when inventory confirms there are no online customers).");
       }
-      const next = current + 1;
-      if (next > 9_999_999) throw new HttpsError("failed-precondition", "Online customer ID sequence is exhausted.");
-      const customerId = `ONCUS${String(next).padStart(7, "0")}`;
+      const next = Math.max(current + 1, customerIdConfig.startingNumber);
+      if (!Number.isSafeInteger(next)) throw new HttpsError("failed-precondition", "Online customer ID sequence is exhausted.");
+      const customerId = formatCustomerId(next, customerIdConfig);
       const profileRef = db.collection("onlineCustomers").doc(customerId);
       if ((await tx.get(profileRef)).exists) throw new HttpsError("failed-precondition", "The next online customer ID is already in use. Reconcile the sequence before registration.");
 
@@ -154,4 +204,10 @@ function createRegisterCustomerHandler({ db, FieldValue, HttpsError }) {
   };
 }
 
-module.exports = { createRegisterCustomerHandler, CUSTOMER_ID_RE, SEQUENCE_PATH };
+module.exports = {
+  createRegisterCustomerHandler,
+  CUSTOMER_ID_RE,
+  SEQUENCE_PATH,
+  readOnlineCustomerConfig,
+  formatCustomerId,
+};

@@ -8,7 +8,25 @@ class HttpsError extends Error { constructor(code, message) { super(message); th
 const SERVER_TIME = { serverTime: true };
 
 function makeDb(initial = {}, retryOnce = false) {
-  const docs = new Map(Object.entries(initial));
+  const docs = new Map(Object.entries({
+    "businessSettings/OnlineCustomerConfig": {
+      customerIdFormat: {
+        numberLength: 7,
+        prefix: "ONCUS",
+        separator: "",
+        startingNumber: 1,
+      },
+      orderIdFormat: {
+        dateFormat: "DDMMYYYY",
+        includeDate: true,
+        numberLength: 4,
+        prefix: "ORD",
+        separator: "-",
+        startingNumber: 1,
+      },
+    },
+    ...initial,
+  }));
   let attempts = 0;
   const ref = (path) => ({ path, get: async () => snapshot(docs.get(path)), id: path.split("/").pop() });
   const query = (collection, filters = []) => ({
@@ -48,7 +66,7 @@ function makeDb(initial = {}, retryOnce = false) {
   };
   return { db, docs, get attempts() { return attempts; } };
 }
-function snapshot(data) { return { exists: Boolean(data), get: (key) => data && data[key] }; }
+function snapshot(data) { return { exists: Boolean(data), get: (key) => data && data[key], data: () => data }; }
 function request(uid = "firebase-uid-1", phone = "+919876543210") {
   return { auth: { uid, token: { phone_number: phone, firebase: { sign_in_provider: "phone" }, email: "Test@Example.com" } }, data: { fullName: "Test Customer" } };
 }
@@ -72,6 +90,40 @@ test("allocates the first canonical ID from a verified empty sequence of zero", 
   const result = await handlerFor(fake)(request());
   assert.equal(result.customerId, "ONCUS0000001");
   assert.equal(fake.docs.get("meta/onlineCustomerSequence").current, 1);
+});
+
+test("formats customer IDs from OnlineCustomerConfig", async () => {
+  const fake = makeDb({
+    "meta/onlineCustomerSequence": { current: 8 },
+    "businessSettings/OnlineCustomerConfig": {
+      customerIdFormat: {
+        numberLength: 5,
+        prefix: "CUSTOMER",
+        separator: "_",
+        startingNumber: 1,
+      },
+    },
+  });
+  const result = await handlerFor(fake)(request());
+  assert.equal(result.customerId, "CUSTOMER_00009");
+  assert.equal(fake.docs.has("onlineCustomers/CUSTOMER_00009"), true);
+});
+
+test("honors the configured customer starting number when initializing the sequence", async () => {
+  const fake = makeDb({
+    "meta/onlineCustomerSequence": { current: 0 },
+    "businessSettings/OnlineCustomerConfig": {
+      customerIdFormat: {
+        numberLength: 7,
+        prefix: "ONCUS",
+        separator: "",
+        startingNumber: 25,
+      },
+    },
+  });
+  const result = await handlerFor(fake)(request());
+  assert.equal(result.customerId, "ONCUS0000025");
+  assert.equal(fake.docs.get("meta/onlineCustomerSequence").current, 25);
 });
 
 test("rejects a duplicate phone found in legacy or canonical customer profiles", async () => {

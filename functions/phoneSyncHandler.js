@@ -1,7 +1,7 @@
 "use strict";
 
 const E164_RE = /^\+[1-9]\d{6,14}$/;
-const CUSTOMER_ID_RE = /^ONCUS\d{6,7}$/;
+const CUSTOMER_ID_RE = /^(?!SASS)[A-Za-z][A-Za-z0-9_-]*\d{1,12}$/;
 const COUNTRY_CODES = ["+971", "+61", "+44", "+91", "+1"];
 
 function makeError(HttpsError, code, message) {

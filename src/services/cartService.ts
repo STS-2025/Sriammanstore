@@ -5,6 +5,7 @@ import { authManager } from "./authAdapter";
 import { resolveCustomerDataSource } from "./customerDataSourceResolver";
 import { productService } from "./productService";
 
+/** @deprecated Cart contents no longer expire automatically. */
 export const CART_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 const GUEST_CART_KEY = "sri_amman_guest_cart_v1";
@@ -12,14 +13,10 @@ const USER_CART_KEY_PREFIX = "sri_amman_user_cart_v1_";
 const GUEST_SESSION_KEY = "sass_guest_session_id";
 const CART_UPDATED_AT_SUFFIX = "__updated_at";
 
-const memoryCartFallback = new Map<string, { items: CartItem[]; updatedAt: number }>();
+const memoryCartFallback = new Map<string, CartItem[]>();
 
 function updatedAtKeyFor(storageKey: string): string {
   return `${storageKey}${CART_UPDATED_AT_SUFFIX}`;
-}
-
-function isCartTimestampExpired(updatedAt: number, ttlMs = CART_CACHE_TTL_MS): boolean {
-  return !Number.isFinite(updatedAt) || updatedAt <= 0 || Date.now() - updatedAt >= ttlMs;
 }
 
 function clearCartStorageKey(storageKey: string): void {
@@ -35,13 +32,7 @@ function clearCartStorageKey(storageKey: string): void {
 
 function readCartSnapshot(storageKey: string): CartItem[] {
   if (typeof window === "undefined") {
-    const entry = memoryCartFallback.get(storageKey);
-    if (!entry) return [];
-    if (isCartTimestampExpired(entry.updatedAt)) {
-      memoryCartFallback.delete(storageKey);
-      return [];
-    }
-    return entry.items.map((item) => ({ ...item }));
+    return (memoryCartFallback.get(storageKey) || []).map((item) => ({ ...item }));
   }
 
   try {
@@ -67,18 +58,6 @@ function readCartSnapshot(storageKey: string): CartItem[] {
       return [];
     }
 
-    const rawUpdatedAt = window.localStorage.getItem(updatedAtKeyFor(storageKey));
-    if (rawUpdatedAt !== null) {
-      const updatedAt = Number(rawUpdatedAt);
-      if (isCartTimestampExpired(updatedAt)) {
-        clearCartStorageKey(storageKey);
-        return [];
-      }
-    } else {
-      // Seed missing timestamp cleanly for any pre-existing cart array in cache.
-      window.localStorage.setItem(updatedAtKeyFor(storageKey), String(Date.now()));
-    }
-
     return validItems;
   } catch {
     return [];
@@ -91,18 +70,13 @@ function writeCartSnapshot(storageKey: string, items: CartItem[]): void {
     return;
   }
 
-  const now = Date.now();
   if (typeof window === "undefined") {
-    memoryCartFallback.set(storageKey, {
-      items: items.map((item) => ({ ...item })),
-      updatedAt: now,
-    });
+    memoryCartFallback.set(storageKey, items.map((item) => ({ ...item })));
     return;
   }
 
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(items));
-    window.localStorage.setItem(updatedAtKeyFor(storageKey), String(now));
   } catch (error) {
     throw new Error(
       "Your browser could not save this cart. Check available storage and try again.",
@@ -199,40 +173,13 @@ export const cartService = {
   },
 
   isCartCacheExpired(userId?: string): boolean {
-    const { storageKey } = resolveCartStorageTarget(userId);
-    if (typeof window === "undefined") {
-      const entry = memoryCartFallback.get(storageKey);
-      return Boolean(entry && isCartTimestampExpired(entry.updatedAt));
-    }
-    try {
-      const rawItems = window.localStorage.getItem(storageKey);
-      if (!rawItems) return false;
-      const rawUpdatedAt = window.localStorage.getItem(updatedAtKeyFor(storageKey));
-      if (rawUpdatedAt === null) return false;
-      return isCartTimestampExpired(Number(rawUpdatedAt));
-    } catch {
-      return false;
-    }
+    void userId;
+    return false;
   },
 
   async getGuestCart(isVIP = false): Promise<CartItem[]> {
-    const snapshot = readGuestCartSnapshot();
-    if (!snapshot.length) return [];
-
-    const snapshotFingerprint = guestCartFingerprint(snapshot);
-    const refreshed = await this.refreshCartItemDetails(snapshot, isVIP);
-    const latestSnapshot = readGuestCartSnapshot();
-    if (guestCartFingerprint(latestSnapshot) === snapshotFingerprint) {
-      writeGuestCartSnapshot(refreshed);
-      return refreshed;
-    }
-
-    // Preserve concurrent guest cart mutations written while product details were loading.
-    const refreshedByKey = new Map(refreshed.map((item) => [cartItemKey(item), item]));
-    return latestSnapshot.map((item) => {
-      const updated = refreshedByKey.get(cartItemKey(item));
-      return updated ? { ...updated, quantity: item.quantity } : item;
-    });
+    void isVIP;
+    return readGuestCartSnapshot();
   },
 
   async refreshCartItemDetails(items: CartItem[], isVIP = false): Promise<CartItem[]> {
@@ -317,7 +264,9 @@ export const cartService = {
       const rawGuestItems = readGuestCartSnapshot();
       if (!rawGuestItems.length) return [];
 
-      const guestItems = await this.getGuestCart(isVIP);
+      // Validate against current catalog data for the account merge without
+      // rewriting the saved guest cart merely because it was opened or loaded.
+      const guestItems = await this.refreshCartItemDetails(rawGuestItems, isVIP);
       const unavailableItems = guestItems.filter((item) => item.stock <= 0);
       if (unavailableItems.length > 0) {
         throw new Error(

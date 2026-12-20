@@ -14,6 +14,7 @@ import {
   isValidCustomerId,
   CANONICAL_SASS_ID_RE,
   CANONICAL_CUSTOMER_ID_RE,
+  CANONICAL_ONCUS_ID_RE,
 } from "./legacyCartAddressAdapter";
 import { OFFICIAL_COIN_CONVERSION_RATE } from "./coinService";
 import {
@@ -841,7 +842,7 @@ export class LegacyOrderAdapter {
    * Resolves the primary customer collection ("onlineCustomers" for ONCUS, "users" for SASS).
    */
   public getCustomerCollection(userId: string): "onlineCustomers" | "users" {
-    return userId.trim().toUpperCase().startsWith("ONCUS") ? "onlineCustomers" : "users";
+    return CANONICAL_ONCUS_ID_RE.test(userId.trim()) ? "onlineCustomers" : "users";
   }
 
   /**

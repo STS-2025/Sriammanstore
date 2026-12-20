@@ -163,6 +163,11 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     paused: mobileFiltersOpen,
     mode: "top-end",
   });
+  const isMobileScrollDirectionHidden = useMobileScrollHide({
+    enabled: isActive,
+    paused: mobileFiltersOpen,
+    mode: "scroll-up",
+  });
   const [isMobileRailCollapsed, setIsMobileRailCollapsed] = useState(
     restoredShopState?.isMobileRailCollapsed ?? false,
   );
@@ -175,6 +180,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
   const mobileCategoryRailRef = useRef<HTMLElement>(null);
   const railOpenGuardUntilRef = useRef(0);
   const railOpenedScrollTopRef = useRef(0);
+  const previousProductScrollTopRef = useRef(0);
   const pendingUserProductScrollRef = useRef(false);
 
   const closeMobileFilters = useCallback(() => {
@@ -746,14 +752,34 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
   const handleProductListScroll = () => {
     const productList = productListRef.current;
     if (!productList) return;
+    const currentScrollTop = productList.scrollTop;
+    const isScrollingUp = currentScrollTop < previousProductScrollTopRef.current;
+    previousProductScrollTopRef.current = currentScrollTop;
+
+    if (
+      isScrollingUp &&
+      pendingUserProductScrollRef.current &&
+      isAllItemsView &&
+      isMobileRailCollapsed
+    ) {
+      railOpenGuardUntilRef.current = Date.now() + 250;
+      setIsMobileRailCollapsed(false);
+    }
+
     const isWithinOpenGuard =
       Date.now() < railOpenGuardUntilRef.current &&
-      Math.abs(productList.scrollTop - railOpenedScrollTopRef.current) < 40;
-    if (!isWithinOpenGuard && pendingUserProductScrollRef.current && !isMobileRailCollapsed) {
+      Math.abs(currentScrollTop - railOpenedScrollTopRef.current) < 40;
+    if (
+      !isScrollingUp &&
+      !isWithinOpenGuard &&
+      pendingUserProductScrollRef.current &&
+      !isMobileRailCollapsed &&
+      isAllItemsView
+    ) {
       setIsMobileRailCollapsed(true);
     }
     pendingUserProductScrollRef.current = false;
-    if (isOfferZoneSelected) return;
+    if (isOfferZoneSelected || isAllItemsView) return;
 
     const listTop = productList.getBoundingClientRect().top + 24;
     // Switch categories as the next heading and its first product enter the
@@ -817,8 +843,20 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                     type="checkbox"
                     checked={checked}
                     onChange={() => {
+                      const nextCategories = selectedCategories.includes(category.slug)
+                        ? selectedCategories.filter((value) => value !== category.slug)
+                        : [...selectedCategories, category.slug];
                       toggleSelection(selectedCategories, category.slug, setSelectedCategories);
                       setSelectedSubcategories([]);
+                      if (nextCategories.length === 0) {
+                        setIsAllItemsView(true);
+                        setIsOfferZoneSelected(false);
+                        setActiveRailItem("all");
+                      } else {
+                        setIsAllItemsView(false);
+                        setIsOfferZoneSelected(false);
+                        setActiveRailItem(nextCategories.length === 1 ? (nextCategories[0] ?? "all") : "all");
+                      }
                     }}
                     className="h-3.5 w-3.5 accent-primary"
                   />
@@ -1017,16 +1055,20 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
       <main
         data-testid="shop-main-content"
         data-header-hidden={isMobileScrollHidden ? "true" : "false"}
-        className={`w-full bg-surface transition-[padding,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] h-[calc(100dvh-5.75rem-env(safe-area-inset-bottom))] flex flex-col overflow-hidden md:block md:h-auto md:min-h-[calc(100vh-80px)] md:overflow-visible md:pt-20 md:pb-0 ${
+        className={`w-full bg-surface transition-[padding,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isMobileScrollDirectionHidden
+            ? "h-[calc(100dvh-env(safe-area-inset-bottom))]"
+            : "h-[calc(100dvh-5.75rem-env(safe-area-inset-bottom))]"
+        } flex flex-col overflow-hidden md:block md:h-auto md:min-h-[calc(100vh-80px)] md:overflow-visible md:pt-20 md:pb-0 ${
           isMobileScrollHidden ? "pt-[env(safe-area-inset-top)]" : "pt-20"
         }`}
       >
         <div
           data-testid="shop-inline-search-row"
-          aria-hidden={isMobileScrollHidden}
-          inert={isMobileScrollHidden}
+          aria-hidden={isMobileScrollDirectionHidden}
+          inert={isMobileScrollDirectionHidden}
           className={`shop-inline-search-row emerald-editorial-hero-band relative z-30 shrink-0 px-3.5 pb-3 pt-2.5 md:hidden ${
-            isMobileScrollHidden ? "is-hidden" : ""
+            isMobileScrollDirectionHidden ? "is-hidden" : ""
           }`}
         >
           <form
@@ -1345,7 +1387,11 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                 }
               }}
               style={{ overflowAnchor: "none" }}
-              className="h-full min-h-0 min-w-0 overflow-y-auto overscroll-auto pb-[calc(7rem+env(safe-area-inset-bottom))] md:h-auto md:overflow-visible md:pb-0"
+              className={`h-full min-h-0 min-w-0 overflow-y-auto overscroll-auto ${
+                isMobileScrollDirectionHidden
+                  ? "pb-[calc(1rem+env(safe-area-inset-bottom))]"
+                  : "pb-[calc(7rem+env(safe-area-inset-bottom))]"
+              } md:h-auto md:overflow-visible md:pb-0`}
             >
               {loading ? (
                 <div
@@ -1491,7 +1537,11 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
 
         <div
           data-testid="shop-mobile-sort-filter"
-          className="shop-mobile-sort-filter fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-14 items-center bg-surface-container-lowest px-0.5 -pt-0.5 shadow-[0_-3px_12px_rgba(0,0,0,0.08)] md:hidden"
+          aria-hidden={isMobileScrollDirectionHidden}
+          inert={isMobileScrollDirectionHidden}
+          className={`shop-mobile-sort-filter fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-40 flex h-14 items-center bg-surface-container-lowest px-0.5 -pt-0.5 shadow-[0_-3px_12px_rgba(0,0,0,0.08)] md:hidden ${
+            isMobileScrollDirectionHidden ? "is-hidden" : ""
+          }`}
         >
           <label className="flex flex-1 h-full items-center gap-1 pr-2 border border-r-black/20">
             <span className="text-[14px] font-extrabold ml-1 mb-1">Sort By <span className="font-bold text-[14px]">:</span></span>

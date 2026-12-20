@@ -113,7 +113,7 @@ describe("Complete Customer Shopping Journey (E2E Integration)", () => {
       totalAmount: subtotal - 25,
     });
 
-    expect(order.orderId).toMatch(/^ORD-000\d{4}$/);
+    expect(order.orderId).toMatch(/^ORD-\d{8}-\d{5,}$/);
     createdOrderId = order.orderId;
 
     // Small delay to allow json-server file write & reload

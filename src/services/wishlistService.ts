@@ -5,6 +5,7 @@ import { cartService } from "./cartService";
 import { productService } from "./productService";
 import { resolveCustomerDataSource } from "./customerDataSourceResolver";
 import { measureLoad } from "../lib/performanceDiagnostics";
+import { CANONICAL_ONCUS_ID_RE } from "./legacyCartAddressAdapter";
 
 export interface CustomerWishlistEntry {
   productId: string;
@@ -120,7 +121,7 @@ async function resolveWishlistOwner(): Promise<{ customerId: string; adapter: Re
     throw new Error("This account is linked to a legacy customer profile. Wishlist access requires an online customer profile.");
   }
   if (
-    !/^ONCUS\d{6,7}$/i.test(result.userDocId) ||
+    !CANONICAL_ONCUS_ID_RE.test(result.userDocId) ||
     result.mapping.userDocId !== result.userDocId ||
     result.profile.id !== result.userDocId
   ) {

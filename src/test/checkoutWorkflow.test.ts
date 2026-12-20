@@ -260,7 +260,7 @@ describe("Three-Step Cart & Checkout Workflow Verification", () => {
         totalAmount: expectedTotal,
       });
 
-      expect(order.orderId).toMatch(/^ORD-000\d{4}$/);
+      expect(order.orderId).toMatch(/^ORD-\d{8}-\d{5,}$/);
       expect(order.pricingSummary.totalAmount).toBe(expectedTotal);
       expect(order.pricingSummary.subtotal).toBe(subtotal);
       expect(order.pricingSummary.deliveryFee).toBe(deliveryFee);

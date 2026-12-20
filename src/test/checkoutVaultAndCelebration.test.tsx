@@ -379,6 +379,8 @@ describe("Default coupons, Cart cleanup, Vault Coins on delivery, and Order Plac
     await waitFor(() => expect(orderService.createOrder).toHaveBeenCalled());
     const celebration = await screen.findByTestId("order-placed-celebration");
     expect(celebration).toBeInTheDocument();
+    expect(screen.queryByTestId("order-complete-overlay")).not.toBeInTheDocument();
+    expect(celebration.querySelector(".order-celebration-checkmark")).toBeInTheDocument();
     expect(container.querySelectorAll(".order-confetti-piece").length).toBeGreaterThanOrEqual(12);
     expect(screen.getByTestId("order-earned-coins-banner")).toHaveTextContent(
       /You have earned 350 Smart Coins!/i

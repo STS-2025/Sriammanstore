@@ -401,16 +401,24 @@ describe("Product click scroll restoration", () => {
 
     expect(mainContent).toHaveAttribute("data-header-hidden", "true");
     expect(mainContent.className).toContain("pt-[env(safe-area-inset-top)]");
-    expect(mainContent.className).not.toMatch(/(?:^|\s)pt-20(?:\s|$)/);
     expect(screen.getByTestId("shop-inline-search-row").className).toContain("is-hidden");
     expect(screen.getByTestId("shop-mobile-sort-filter").className).not.toContain("is-hidden");
 
-    // Partial upward scroll still keeps content at top
+    // The top search bar reappears immediately on upward scrolling.
     Object.defineProperty(productSection, "scrollTop", { value: 90, writable: true, configurable: true });
     fireEvent.scroll(productSection);
-    expect(mainContent.className).toContain("pt-[env(safe-area-inset-top)]");
+    expect(mainContent).toHaveAttribute("data-header-hidden", "false");
+    expect(mainContent.className).toContain("pt-20");
+    expect(screen.getByTestId("shop-inline-search-row").className).not.toContain("is-hidden");
 
-    // Reaching top end pushes main content back to pt-20
+    // Downward scrolling hides it again without requiring the user to reach the top.
+    Object.defineProperty(productSection, "scrollTop", { value: 150, writable: true, configurable: true });
+    fireEvent.scroll(productSection);
+    expect(mainContent).toHaveAttribute("data-header-hidden", "true");
+    expect(mainContent.className).toContain("pt-[env(safe-area-inset-top)]");
+    expect(screen.getByTestId("shop-inline-search-row").className).toContain("is-hidden");
+
+    // Reaching the top also keeps the search bar visible.
     Object.defineProperty(productSection, "scrollTop", { value: 0, writable: true, configurable: true });
     fireEvent.scroll(productSection);
     expect(mainContent).toHaveAttribute("data-header-hidden", "false");
@@ -449,7 +457,10 @@ describe("Product click scroll restoration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open category menu" }));
     expect(railAside.className).toContain("is-expanded");
     Object.defineProperty(productSection, "scrollTop", { value: 132, writable: true, configurable: true });
+    fireEvent.wheel(productSection);
+    Object.defineProperty(productSection, "scrollTop", { value: 100, writable: true, configurable: true });
     fireEvent.scroll(productSection);
+    // Upward scroll while already open should not trigger another open cycle.
     expect(railAside.className).toContain("is-expanded");
 
     // Subsequent user scroll collapses the sidebar again cleanly
@@ -469,6 +480,6 @@ describe("Product click scroll restoration", () => {
     fireEvent.wheel(productSection);
     fireEvent.scroll(productSection);
 
-    expect(railAside.className).toContain("is-collapsed");
+    expect(railAside.className).toContain("is-expanded");
   });
 });

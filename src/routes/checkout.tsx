@@ -221,7 +221,7 @@ export function CheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   const [placedOrderEarnedCoins, setPlacedOrderEarnedCoins] = useState(0);
-  const [orderAnimationStage, setOrderAnimationStage] = useState<"idle" | "processing" | "complete" | "celebration">("idle");
+  const [orderAnimationStage, setOrderAnimationStage] = useState<"idle" | "processing" | "celebration">("idle");
   const [copiedUpiId, triggerCopiedUpiId] = useTransientFlag(1500);
 
   useEffect(() => {
@@ -253,12 +253,8 @@ export function CheckoutPage() {
 
   useEffect(() => {
     if (placedOrderId && orderAnimationStage === "idle") {
-      setOrderAnimationStage("complete");
-      return;
+      setOrderAnimationStage("celebration");
     }
-    if (orderAnimationStage !== "complete") return;
-    const timer = window.setTimeout(() => setOrderAnimationStage("celebration"), 1100);
-    return () => window.clearTimeout(timer);
   }, [orderAnimationStage, placedOrderId]);
 
   // Confirmation and payment form state
@@ -356,8 +352,7 @@ export function CheckoutPage() {
   const matchesOrderVerifiedPhone = Boolean(
     verifiedOrderDeliveryPhone &&
     selectedAddressPhone &&
-    (selectedAddressPhone === verifiedOrderDeliveryPhone.forAddressPhone ||
-      selectedAddressPhone === normalizePhoneForComparison(verifiedOrderDeliveryPhone.verifiedPhone))
+    selectedAddressPhone === normalizePhoneForComparison(verifiedOrderDeliveryPhone.verifiedPhone)
   );
   const isDeliveryPhoneVerified = Boolean(
     selectedAddressPhone &&
@@ -636,7 +631,7 @@ export function CheckoutPage() {
           : Math.floor(Math.max(0, cartSubtotal));
       setPlacedOrderEarnedCoins(earnedForOrder);
       setPlacedOrderId(order.orderId);
-      setOrderAnimationStage("complete");
+      setOrderAnimationStage("celebration");
       setVerifiedOrderDeliveryPhone(null);
       setContextRecipientPhone?.("");
       setContextRecipientName?.("");
@@ -666,7 +661,7 @@ export function CheckoutPage() {
       );
       if (pricesChanged) {
         setOrderAnimationStage("idle");
-        toast.info("Product prices changed. Your cart has been updated; review the new total and place your order again.");
+        toast.info("Product prices changed. Your saved cart was not altered; remove and add the item again to accept the current price.");
         return;
       }
 
@@ -724,8 +719,8 @@ export function CheckoutPage() {
                 paidAt: new Date().toISOString(),
               });
             } catch (err: unknown) {
-              setOrderAnimationStage((stage) =>
-                stage === "complete" || stage === "celebration" ? stage : "idle",
+                  setOrderAnimationStage((stage) =>
+                    stage === "celebration" ? stage : "idle",
               );
               toast.error(formatCheckoutError(err));
             } finally {
@@ -761,7 +756,7 @@ export function CheckoutPage() {
       }
     } catch (err: unknown) {
       setOrderAnimationStage((stage) =>
-        stage === "complete" || stage === "celebration" ? stage : "idle",
+        stage === "celebration" ? stage : "idle",
       );
       const userMessage = formatCheckoutError(err);
       toast.error(userMessage);
@@ -1552,29 +1547,7 @@ export function CheckoutPage() {
           </div>
         )}
 
-        {orderAnimationStage === "complete" && placedOrderId && (
-          <div
-            data-testid="order-complete-overlay"
-            className="fixed inset-0 z-[120] flex items-center justify-center bg-emerald-950/75 p-5 backdrop-blur-md"
-            role="status"
-            aria-live="polite"
-            aria-label="Order placed successfully"
-          >
-            <div className="order-complete-burst relative flex h-40 w-40 items-center justify-center rounded-full bg-white shadow-[0_0_0_16px_rgba(255,255,255,0.12),0_24px_70px_rgba(0,0,0,0.28)]">
-              <svg className="order-complete-ring absolute inset-0 h-full w-full" viewBox="0 0 160 160" aria-hidden="true">
-                <circle cx="80" cy="80" r="72" />
-              </svg>
-              <svg className="order-complete-tick relative z-10 h-20 w-20" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-                <path d="M17 41.5 33 57l31-34" />
-              </svg>
-              <span className="order-complete-spark order-complete-spark-one" aria-hidden="true">✦</span>
-              <span className="order-complete-spark order-complete-spark-two" aria-hidden="true">✦</span>
-            </div>
-            <p className="absolute mt-64 text-center text-lg font-extrabold text-white">Order confirmed!</p>
-          </div>
-        )}
-
-        {placedOrderId && (orderAnimationStage === "celebration" || orderAnimationStage === "idle") && (
+        {placedOrderId && orderAnimationStage === "celebration" && (
           <div
             data-testid="order-placed-celebration"
             className="order-placed-celebration fixed inset-0 z-[120] flex min-h-[100svh] w-screen items-center justify-center overflow-hidden px-5 py-10"
@@ -1680,10 +1653,10 @@ export function CheckoutPage() {
           onClose={() => setShowPhoneVerificationModal(false)}
           purpose={user?.phoneVerified ? "delivery" : "account"}
           onSuccess={(verifiedPhone) => {
+            setContextRecipientPhone?.(verifiedPhone);
             if (user?.phoneVerified) {
               setVerifiedOrderDeliveryPhone({
                 verifiedPhone,
-                forAddressPhone: selectedAddressPhone,
               });
               toast.success(`Delivery contact ${verifiedPhone} verified for this order!`);
             } else {

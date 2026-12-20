@@ -51,6 +51,7 @@ describe("CustomerRegistrationForm Component", () => {
       },
     });
     mockNavigate.mockReset();
+    sessionStorage.clear();
   });
 
   it("renders all registration fields along with the inline Verify Number button", () => {
@@ -234,6 +235,10 @@ describe("CustomerRegistrationForm Component", () => {
     });
 
     expect(await screen.findByText(/Welcome, Arun Kumar! Your customer account is ready\./i)).toBeTruthy();
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith({ to: "/" });
+    }, { timeout: 2000 });
+    expect(sessionStorage.getItem("sriman-new-customer-location-onboarding")).toBe("pending");
   });
 
   it("handles duplicate email error gracefully when connecting email to verified phone", async () => {

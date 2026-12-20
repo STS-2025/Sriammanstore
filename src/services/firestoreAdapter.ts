@@ -20,8 +20,15 @@ import {
   LegacyCartAddressAdapter,
   isValidSassCustomerId,
   isValidCustomerId,
+  CANONICAL_ONCUS_ID_RE,
 } from "./legacyCartAddressAdapter";
 import { LegacyOrderAdapter } from "./legacyOrderAdapter";
+import {
+  formatOnlineOrderId,
+  getOnlineOrderDateKey,
+  isFormattedOnlineOrderId,
+  normalizeOnlineCustomerConfig,
+} from "../lib/onlineCustomerConfig";
 
 export type StorageErrorCategory =
   | "connectivity"
@@ -1152,12 +1159,25 @@ export class SdkFirestoreDriver implements FirestoreDriver {
     return withBoundedTimeout(
       runTransaction(db, async (tx) => {
         const counterRef = doc(db, "_metadata", "orderSequence");
+        const configRef = doc(db, "businessSettings", "OnlineCustomerConfig");
+        const configSnap = await tx.get(configRef);
+        const config = normalizeOnlineCustomerConfig(
+          configSnap.exists() ? configSnap.data() : null,
+        );
+        const now = new Date();
+        const dateKey = config.onlineOrderIdIncludeDate
+          ? getOnlineOrderDateKey(now, config)
+          : "all-time";
         const counterSnap = await tx.get(counterRef);
-        let currentSeq = 5510;
+        let currentSeq = config.onlineOrderIdStartingNumber - 1;
         if (counterSnap.exists()) {
           const snapData = counterSnap.data() as Record<string, unknown>;
           const val = Number(snapData["currentSeq"]);
-          if (!Number.isNaN(val) && val >= 1000) {
+          if (
+            snapData["dateKey"] === dateKey &&
+            Number.isSafeInteger(val) &&
+            val >= 0
+          ) {
             currentSeq = val;
           }
         }
@@ -1167,15 +1187,20 @@ export class SdkFirestoreDriver implements FirestoreDriver {
         ).trim();
 
         let finalOrderId = requestedOrderId;
-        if (!finalOrderId || !/^ORD-\d{7}$/.test(finalOrderId)) {
-          currentSeq = currentSeq >= 9999 ? 1001 : currentSeq + 1;
-          finalOrderId = `ORD-${String(currentSeq).padStart(7, "0")}`;
+        const nextOrderId = () => {
+          currentSeq += 1;
+          return formatOnlineOrderId(currentSeq, config);
+        };
+        if (
+          !finalOrderId ||
+          (!isFormattedOnlineOrderId(finalOrderId, config) && !/^ORD-\d{7}$/.test(finalOrderId))
+        ) {
+          finalOrderId = nextOrderId();
         }
 
         let orderRef = doc(db, "orders", finalOrderId);
         let existingOrderSnap = await tx.get(orderRef);
-
-        if (existingOrderSnap.exists()) {
+        while (existingOrderSnap.exists()) {
           const existingOrder = existingOrderSnap.data() as Record<string, unknown>;
           if (
             existingOrder["userId"] === cleanPayload["userId"] &&
@@ -1189,21 +1214,20 @@ export class SdkFirestoreDriver implements FirestoreDriver {
             };
           }
 
-          currentSeq = currentSeq >= 9999 ? 1001 : currentSeq + 1;
-          finalOrderId = `ORD-${String(currentSeq).padStart(7, "0")}`;
+          finalOrderId = nextOrderId();
           orderRef = doc(db, "orders", finalOrderId);
           existingOrderSnap = await tx.get(orderRef);
         }
 
-        const parsedSeq = Number(finalOrderId.replace(/^ORD-0*/, ""));
-        const nextCounterVal =
-          !Number.isNaN(parsedSeq) && parsedSeq > currentSeq
-            ? parsedSeq
-            : currentSeq + 1;
+        const parsedSeq = Number(finalOrderId.match(/(\d+)$/)?.[1] || "");
+        const nextCounterVal = Number.isSafeInteger(parsedSeq)
+          ? Math.max(currentSeq, parsedSeq)
+          : currentSeq;
 
         tx.set(counterRef, {
           currentSeq: nextCounterVal,
-          updatedAt: new Date().toISOString(),
+          dateKey,
+          updatedAt: now.toISOString(),
         });
 
         const recordToSave: Record<string, unknown> = {
@@ -1223,7 +1247,7 @@ export class SdkFirestoreDriver implements FirestoreDriver {
           ? `ONCUS${rawCustomerId.slice(4)}`
           : rawCustomerId;
 
-        if (normalizedCustomerId && normalizedCustomerId.toUpperCase().startsWith("ONCUS")) {
+        if (CANONICAL_ONCUS_ID_RE.test(normalizedCustomerId)) {
           const customerOrderRef = doc(
             db,
             "onlineCustomers",
@@ -1660,17 +1684,41 @@ export class InMemoryFirestoreDriver implements FirestoreDriver {
     const metaCol = this.getColMap("_metadata");
     const ordersCol = this.getColMap("orders");
 
-    const seqDoc = metaCol.get("orderSequence") || { currentSeq: 5510 };
-    let currentSeq = Number(seqDoc["currentSeq"] || 5510);
+    const config = normalizeOnlineCustomerConfig(
+      this.getColMap("businessSettings").get("OnlineCustomerConfig") ??
+        this.getColMap("businessSettings").get("businessSettings"),
+    );
+    const now = new Date();
+    const dateKey = config.onlineOrderIdIncludeDate
+      ? getOnlineOrderDateKey(now, config)
+      : "all-time";
+    const seqDoc = metaCol.get("orderSequence") || {
+      currentSeq: config.onlineOrderIdStartingNumber - 1,
+    };
+    let currentSeq = config.onlineOrderIdStartingNumber - 1;
+    const storedSequence = Number(seqDoc["currentSeq"]);
+    if (
+      seqDoc["dateKey"] === dateKey &&
+      Number.isSafeInteger(storedSequence) &&
+      storedSequence >= 0
+    ) {
+      currentSeq = storedSequence;
+    }
 
     const requestedOrderId = String(
       orderPayload["orderId"] || orderPayload["id"] || ""
     ).trim();
     let finalOrderId = requestedOrderId;
 
-    if (!finalOrderId || !/^ORD-\d{7}$/.test(finalOrderId)) {
-      currentSeq = currentSeq >= 9999 ? 1001 : currentSeq + 1;
-      finalOrderId = `ORD-${String(currentSeq).padStart(7, "0")}`;
+    const nextOrderId = () => {
+      currentSeq += 1;
+      return formatOnlineOrderId(currentSeq, config);
+    };
+    if (
+      !finalOrderId ||
+      (!isFormattedOnlineOrderId(finalOrderId, config) && !/^ORD-\d{7}$/.test(finalOrderId))
+    ) {
+      finalOrderId = nextOrderId();
     }
 
     const existing = ordersCol.get(finalOrderId);
@@ -1684,14 +1732,14 @@ export class InMemoryFirestoreDriver implements FirestoreDriver {
         return JSON.parse(JSON.stringify(existing));
       }
       while (ordersCol.has(finalOrderId)) {
-        currentSeq = currentSeq >= 9999 ? 1001 : currentSeq + 1;
-        finalOrderId = `ORD-${String(currentSeq).padStart(7, "0")}`;
+        finalOrderId = nextOrderId();
       }
     }
 
     metaCol.set("orderSequence", {
-      currentSeq: currentSeq + 1,
-      updatedAt: new Date().toISOString(),
+      currentSeq,
+      dateKey,
+      updatedAt: now.toISOString(),
     });
 
     const record = stripUndefinedDeep(
@@ -1711,7 +1759,7 @@ export class InMemoryFirestoreDriver implements FirestoreDriver {
       ? `ONCUS${rawCustomerId.slice(4)}`
       : rawCustomerId;
 
-    if (normalizedCustomerId && normalizedCustomerId.toUpperCase().startsWith("ONCUS")) {
+    if (CANONICAL_ONCUS_ID_RE.test(normalizedCustomerId)) {
       const customerOrdersKey = `onlineCustomers/${normalizedCustomerId}/orders`;
       const custOrdersCol = this.getColMap(customerOrdersKey);
       custOrdersCol.set(finalOrderId, record);
@@ -1937,7 +1985,7 @@ export class FirestoreAdapter {
 
   private customerWishlistCollectionPath(customerId: string): string {
     const id = customerId.trim();
-    if (!/^ONCUS\d{6,7}$/i.test(id)) {
+    if (!CANONICAL_ONCUS_ID_RE.test(id)) {
       throw new StorageAdapterError("Wishlist access requires a resolved online customer identity.", {
         status: 403, code: "permission-denied", category: "permission",
       });
@@ -1947,7 +1995,7 @@ export class FirestoreAdapter {
 
   private customerWishlistsCollectionPath(customerId: string): string {
     const id = customerId.trim();
-    if (!/^ONCUS\d{6,7}$/i.test(id)) {
+    if (!CANONICAL_ONCUS_ID_RE.test(id)) {
       throw new StorageAdapterError("Wishlist access requires a resolved online customer identity.", {
         status: 403, code: "permission-denied", category: "permission",
       });
@@ -2575,7 +2623,7 @@ export class FirestoreAdapter {
       const normalizedCustomerId = rawUser.startsWith("SASS")
         ? `ONCUS${rawUser.slice(4)}`
         : rawUser;
-      if (normalizedCustomerId && normalizedCustomerId.toUpperCase().startsWith("ONCUS")) {
+      if (CANONICAL_ONCUS_ID_RE.test(normalizedCustomerId)) {
         try {
           await this.driver.setDoc(
             `onlineCustomers/${normalizedCustomerId}/notifications`,
@@ -2614,7 +2662,7 @@ export class FirestoreAdapter {
       const normalizedCustomerId = rawUser.startsWith("SASS")
         ? `ONCUS${rawUser.slice(4)}`
         : rawUser;
-      if (normalizedCustomerId && normalizedCustomerId.toUpperCase().startsWith("ONCUS")) {
+      if (CANONICAL_ONCUS_ID_RE.test(normalizedCustomerId)) {
         try {
           await this.driver.setDoc(
             `onlineCustomers/${normalizedCustomerId}/coinHistory`,
@@ -2819,7 +2867,7 @@ export class FirestoreAdapter {
         ? `ONCUS${rawCustomerId.slice(4)}`
         : rawCustomerId;
 
-      if (normalizedCustomerId.toUpperCase().startsWith("ONCUS")) {
+      if (CANONICAL_ONCUS_ID_RE.test(normalizedCustomerId)) {
         await this.driver.setDoc(
           `onlineCustomers/${normalizedCustomerId}/orders`,
           docId,

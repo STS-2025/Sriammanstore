@@ -56,7 +56,6 @@ function removeSessionStored(key: string): void {
 
 export interface VerifiedOrderDeliveryPhoneState {
   verifiedPhone: string;
-  forAddressPhone: string;
 }
 
 interface CartContextType {
@@ -456,28 +455,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     else void refreshCart();
   }, [authLoading, user?.id, refreshCart, syncGuestCart]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const ownerId = guestCartSyncError ? "guest_session" : user?.id;
-    const expireIfNeeded = () => {
-      if (itemsRef.current.length === 0) return;
-      if (!cartService.isCartCacheExpired?.(ownerId)) return;
-      void refreshCart();
-      toast.info("Your saved cart expired after 6 hours.");
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") expireIfNeeded();
-    };
-    window.addEventListener("focus", expireIfNeeded);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    const interval = window.setInterval(expireIfNeeded, 60_000);
-    return () => {
-      window.removeEventListener("focus", expireIfNeeded);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.clearInterval(interval);
-    };
-  }, [guestCartSyncError, refreshCart, user?.id]);
-
   const addToCart = async (
     product: Product,
     optionIndex: number = 0,
@@ -726,9 +703,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const revalidateCartItems = async () => {
-    const refreshedItems = await cartService.refreshCartItemDetails(items, !!user?.isVIP);
-    setItems(refreshedItems);
-    return refreshedItems;
+    // Used as a read-only checkout stock/price check. Do not rewrite cart state
+    // or its saved snapshot when catalog data changes in the background.
+    return cartService.refreshCartItemDetails(itemsRef.current, !!user?.isVIP);
   };
 
   const getItemQuantity = (cartKey: string): number => {

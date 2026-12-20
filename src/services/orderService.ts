@@ -493,20 +493,6 @@ export const orderService = {
       throw new Error("Smart Coin discount was provided without eligible coins.");
     }
 
-    // Generate atomic sequence test order ID: ORD-000xxxx with collision prevention
-    let randSeq = Math.floor(1000 + Math.random() * 8999);
-    let orderId = `ORD-000${randSeq}`;
-    try {
-      const existing = await apiClient.get<Order[]>("/orders", { userId: cleanUserId });
-      const existingIds = new Set(existing.map((o) => o.orderId || o.id));
-      while (existingIds.has(orderId)) {
-        randSeq = Math.floor(1000 + Math.random() * 8999);
-        orderId = `ORD-000${randSeq}`;
-      }
-    } catch {
-      // Best effort check
-    }
-
     const itemBarcodes = await Promise.all(
       params.cartItems.map(async (item) => {
         try {
@@ -528,8 +514,9 @@ export const orderService = {
 
     const resolvedDeliverySlot = resolveOrderDeliverySlotForStorage(params.deliverySlot);
     const newOrder: Order = {
-      id: orderId,
-      orderId,
+      // The Firestore transaction assigns the final ID using OnlineCustomerConfig.
+      id: "",
+      orderId: "",
       userId: cleanUserId,
       customerName: orderCustomerName || "Customer",
       phone: verifiedCanonicalPhone,
@@ -592,7 +579,7 @@ export const orderService = {
 
     // Save order first — notification is only created after order persistence succeeds
     const createdOrder = await apiClient.post<Order>("/orders", newOrder);
-    const committedOrderId = createdOrder?.orderId || createdOrder?.id || orderId;
+    const committedOrderId = createdOrder?.orderId || createdOrder?.id || "";
 
     // Create persistent new-order notification (isolated from failing the order itself)
     try {

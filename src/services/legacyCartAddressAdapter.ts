@@ -6,9 +6,9 @@ import {
   type FirestoreDriver,
 } from "./firestoreAdapter";
 
-export const CANONICAL_ONCUS_ID_RE = /^ONCUS\d{6,7}$/i;
+export const CANONICAL_ONCUS_ID_RE = /^(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})$/i;
 export const CANONICAL_SASS_ID_RE = /^SASS\d{6,7}$/i;
-export const CANONICAL_CUSTOMER_ID_RE = /^(ONCUS\d{6,7}|SASS\d{6,7})$/i;
+export const CANONICAL_CUSTOMER_ID_RE = /^(?:(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})|SASS\d{6,7})$/i;
 
 /**
  * Validates whether a given string is a canonical Sriman Smart Store customer ID
@@ -170,7 +170,7 @@ export class LegacyCartAddressAdapter {
    * Resolves the primary Firestore collection for the customer ("onlineCustomers" for ONCUS, "users" for SASS).
    */
   public getCustomerCollection(userId: string): "onlineCustomers" | "users" {
-    return userId.trim().toUpperCase().startsWith("ONCUS") ? "onlineCustomers" : "users";
+    return CANONICAL_ONCUS_ID_RE.test(userId.trim()) ? "onlineCustomers" : "users";
   }
 
   /**

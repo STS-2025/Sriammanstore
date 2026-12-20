@@ -4,6 +4,10 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { getProductionFirestoreInstance } from "./productionOrderReader";
 import { apiClient } from "./apiClient";
 import {
+  formatOnlineCustomerId,
+  normalizeOnlineCustomerConfig,
+} from "../lib/onlineCustomerConfig";
+import {
   classifyStorageError,
   type FirestoreAdapter,
   type StorageErrorCategory,
@@ -97,9 +101,9 @@ export const NEW_CUSTOMER_REGISTRATION_REQUIREMENTS = {
   deduplicationKey: ["countryCode", "number"] as const,
 } as const;
 
-export const CANONICAL_ONCUS_ID_RE = /^ONCUS\d{6,7}$/i;
+export const CANONICAL_ONCUS_ID_RE = /^(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})$/i;
 export const CANONICAL_SASS_ID_RE = /^SASS\d{6,7}$/i;
-export const CANONICAL_CUSTOMER_ID_RE = /^(ONCUS\d{6,7}|SASS\d{6,7})$/i;
+export const CANONICAL_CUSTOMER_ID_RE = /^(?:(?!SASS)(?!GUEST[_-]?\d)[A-Z][A-Z0-9]{0,11}(?:[_-]?\d{1,16})|SASS\d{6,7})$/i;
 
 export interface AuthenticatedFirebaseUserInput {
   uid: string;
@@ -465,7 +469,7 @@ export function validateUsersByUidMapping(
     };
   }
 
-  const isOncus = rawUserDocId.toUpperCase().startsWith("ONCUS");
+  const isOncus = rawCollection === "onlineCustomers" || CANONICAL_ONCUS_ID_RE.test(rawUserDocId);
   const isSass = rawUserDocId.toUpperCase().startsWith("SASS");
   const targetCollection = (rawCollection ?? (isOncus ? "onlineCustomers" : "users")) as
     "onlineCustomers" | "users";
@@ -542,7 +546,7 @@ export function validateAndNormalizeCustomerProfile(
   | CustomerIdentityProfileMismatchResult {
   const targetCol =
     context?.collection ??
-    (resolvedUserDocId.toUpperCase().startsWith("ONCUS") ? "onlineCustomers" : "users");
+    (CANONICAL_ONCUS_ID_RE.test(resolvedUserDocId) ? "onlineCustomers" : "users");
 
   if (!isPlainRecord(rawProfileDoc)) {
     return {
@@ -1046,16 +1050,24 @@ export const customerIdentityService = {
    */
   async allocateNextOnlineCustomerSequenceId(): Promise<string> {
     const db = getProductionFirestoreInstance();
+    let configData: Record<string, unknown> | null = null;
+    try {
+      const configSnap = await getDoc(doc(db, "businessSettings", "OnlineCustomerConfig"));
+      configData = configSnap.exists() ? configSnap.data() as Record<string, unknown> : null;
+    } catch (error) {
+      console.warn("Could not load OnlineCustomerConfig for customer ID allocation:", error);
+    }
+    const config = normalizeOnlineCustomerConfig(configData);
     const seqRef = doc(db, "meta", "onlineCustomerSequence");
     const nextId = await runTransaction(db, async (tx) => {
       const snap = await tx.get(seqRef);
       const data = snap.data();
       const curr = snap.exists() && data ? Number(data["current"]) || 0 : 0;
-      const updated = curr + 1;
+      const updated = Math.max(curr + 1, config.onlineCustomerIdStartingNumber);
       tx.set(seqRef, { current: updated }, { merge: true });
       return updated;
     });
-    return `ONCUS${String(nextId).padStart(7, "0")}`;
+    return formatOnlineCustomerId(nextId, config);
   },
 
   /**

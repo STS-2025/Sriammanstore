@@ -27,7 +27,7 @@ import type { User } from "../types";
 
 describe("Phase 2: onlineCustomers and ONCUS Identity Code Preparation", () => {
   describe("1. Customer ID Regex and Helpers", () => {
-    it("validates ONCUS customer IDs strictly with six or seven digits", () => {
+    it("validates configured online customer prefixes and numeric suffixes", () => {
       expect(CANONICAL_ONCUS_ID_RE.test("ONCUS000010")).toBe(true);
       expect(CANONICAL_ONCUS_ID_RE.test("ONCUS000021")).toBe(true);
       expect(CANONICAL_ONCUS_ID_RE.test("oncus000010")).toBe(true);
@@ -37,10 +37,11 @@ describe("Phase 2: onlineCustomers and ONCUS Identity Code Preparation", () => {
       expect(CANONICAL_ONCUS_ID_RE.test("ONCUS0000010")).toBe(true);
       expect(CANONICAL_ONCUS_ID_RE.test("ONCUS0000021")).toBe(true);
 
-      // Rejects non-6/7-digit suffixes
-      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS12345678")).toBe(false); // 8 digits rejected
-      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS12")).toBe(false); // 2 digits rejected
-      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS00000010")).toBe(false); // 8 digits rejected
+      // The configured width is a minimum; sequence overflow may add digits.
+      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS12345678")).toBe(true);
+      expect(CANONICAL_ONCUS_ID_RE.test("CUSTOMER_010")).toBe(true);
+      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS12")).toBe(true); // minimum width is config-driven
+      expect(CANONICAL_ONCUS_ID_RE.test("ONCUS00000010")).toBe(true);
 
       expect(CANONICAL_ONCUS_ID_RE.test("SASS0000010")).toBe(false);
       expect(CANONICAL_ONCUS_ID_RE.test("firebase-auth-uid-12345")).toBe(false);
@@ -65,8 +66,8 @@ describe("Phase 2: onlineCustomers and ONCUS Identity Code Preparation", () => {
       expect(isValidCustomerId("SASS0000010")).toBe(true);
       expect(isValidCustomerId("SASS0000021")).toBe(true);
 
-      expect(isValidCustomerId("ONCUS12345678")).toBe(false); // 8 digits rejected
-      expect(isValidCustomerId("ONCUS12")).toBe(false); // 2 digits rejected
+      expect(isValidCustomerId("ONCUS12345678")).toBe(true); // sequence overflow
+      expect(isValidCustomerId("ONCUS12")).toBe(true); // minimum width is config-driven
       expect(isValidCustomerId("14rK8u3Qf4g9tK182jKl")).toBe(false);
       expect(isValidCustomerId("guest_123456")).toBe(false);
       expect(isValidCustomerId("")).toBe(false);
@@ -440,13 +441,11 @@ describe("Phase 2: onlineCustomers and ONCUS Identity Code Preparation", () => {
   });
 
   describe("6. Reader Overrides and Validators", () => {
-    it("productionOrderReader validates both ONCUS (6 or 7 digits) and SASS and rejects invalid formats and UIDs", () => {
+    it("productionOrderReader validates configured online IDs and SASS while rejecting invalid formats and UIDs", () => {
       expect(productionOrderReader.assertValidCustomer("ONCUS000010")).toBe("ONCUS000010");
       expect(productionOrderReader.assertValidCustomer("ONCUS0000010")).toBe("ONCUS0000010");
       expect(productionOrderReader.assertValidCustomer("SASS0000010")).toBe("SASS0000010");
-      expect(() => productionOrderReader.assertValidCustomer("ONCUS12345678")).toThrow(
-        "Invalid customer identifier"
-      );
+      expect(productionOrderReader.assertValidCustomer("ONCUS12345678")).toBe("ONCUS12345678");
       expect(() => productionOrderReader.assertValidCustomer("uQXNJ5pMoVR9GG4E9NC9J122EFi2")).toThrow(
         "Invalid customer identifier"
       );
@@ -455,27 +454,27 @@ describe("Phase 2: onlineCustomers and ONCUS Identity Code Preparation", () => {
       );
     });
 
-    it("productionAddressReader validates both ONCUS (6 or 7 digits) and SASS and rejects non-6/7-digit ONCUS and UIDs", () => {
+    it("productionAddressReader validates configured online IDs and SASS while rejecting invalid formats and UIDs", () => {
       expect(productionAddressReader.assertValidCustomer("ONCUS000021")).toBe("ONCUS000021");
       expect(productionAddressReader.assertValidCustomer("ONCUS0000021")).toBe("ONCUS0000021");
       expect(productionAddressReader.assertValidCustomer("SASS0000021")).toBe("SASS0000021");
-      expect(() => productionAddressReader.assertValidCustomer("ONCUS12345678")).toThrow();
+      expect(productionAddressReader.assertValidCustomer("ONCUS12345678")).toBe("ONCUS12345678");
       expect(() => productionAddressReader.assertValidCustomer("HBbNTuCtczLLbBCvsww58NEqXRz2")).toThrow();
     });
 
-    it("productionCoinReader validates both ONCUS (6 or 7 digits) and SASS and rejects invalid formats", () => {
+    it("productionCoinReader validates configured online IDs and SASS while rejecting invalid formats", () => {
       expect(productionCoinReader.assertValidCustomer("ONCUS000010")).toBe("ONCUS000010");
       expect(productionCoinReader.assertValidCustomer("ONCUS0000010")).toBe("ONCUS0000010");
       expect(productionCoinReader.assertValidCustomer("SASS0000010")).toBe("SASS0000010");
-      expect(() => productionCoinReader.assertValidCustomer("ONCUS12345678")).toThrow();
+      expect(productionCoinReader.assertValidCustomer("ONCUS12345678")).toBe("ONCUS12345678");
       expect(() => productionCoinReader.assertValidCustomer("uQXNJ5pMoVR9GG4E9NC9J122EFi2")).toThrow();
     });
 
-    it("productionWishlistReader validates both ONCUS (6 or 7 digits) and SASS and rejects invalid formats", () => {
+    it("productionWishlistReader validates configured online IDs and SASS while rejecting invalid formats", () => {
       expect(productionWishlistReader.assertValidCustomer("ONCUS000021")).toBe("ONCUS000021");
       expect(productionWishlistReader.assertValidCustomer("ONCUS0000021")).toBe("ONCUS0000021");
       expect(productionWishlistReader.assertValidCustomer("SASS0000021")).toBe("SASS0000021");
-      expect(() => productionWishlistReader.assertValidCustomer("ONCUS12345678")).toThrow();
+      expect(productionWishlistReader.assertValidCustomer("ONCUS12345678")).toBe("ONCUS12345678");
       expect(() => productionWishlistReader.assertValidCustomer("HBbNTuCtczLLbBCvsww58NEqXRz2")).toThrow();
     });
   });

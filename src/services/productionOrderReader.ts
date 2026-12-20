@@ -25,7 +25,7 @@ import {
   normalizeLegacyOrder,
   isPosOrNonRetailOrder,
 } from "./legacyOrderAdapter";
-import { CANONICAL_CUSTOMER_ID_RE } from "./legacyCartAddressAdapter";
+import { CANONICAL_CUSTOMER_ID_RE, CANONICAL_ONCUS_ID_RE } from "./legacyCartAddressAdapter";
 import {
   classifyStorageError,
   StorageAdapterError,
@@ -177,7 +177,7 @@ export const productionOrderReader = {
         : undefined;
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = cleanCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(cleanCustomerId)
       ? "onlineCustomers"
       : "users";
 
@@ -353,7 +353,7 @@ export const productionOrderReader = {
 
     const cleanAuthUid = typeof authUserUid === "string" ? authUserUid.trim() : "";
     const db = getProductionFirestoreInstance();
-    const primaryCol = cleanCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(cleanCustomerId)
       ? "onlineCustomers"
       : "users";
 
@@ -548,7 +548,7 @@ export const productionOrderReader = {
     const cleanAuthUid = typeof params.authUserUid === "string" ? params.authUserUid.trim() : "";
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = cleanCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(cleanCustomerId)
       ? "onlineCustomers"
       : "users";
 

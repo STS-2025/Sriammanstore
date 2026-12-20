@@ -39,6 +39,7 @@ import {
   LocationPermissionDialog,
   isGeolocationPermissionDenied,
 } from "../location/LocationPermissionDialog";
+import { START_LIVE_LOCATION_EVENT } from "../location/StartupLocationPrompt";
 import type { Address, Category, Product } from "../../types";
 import { saveProductReturnTarget } from "../../lib/productScrollRestoration";
 import { ChevronDown, Crown, Leaf, MapPin, X } from "lucide-react";
@@ -80,6 +81,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const [isAddressPickerOpen, setIsAddressPickerOpen] = useState(false);
   const [addressSearch, setAddressSearch] = useState("");
   const [isTrackingLocation, setIsTrackingLocation] = useState(false);
+  const [isLiveTracking, setIsLiveTracking] = useState(false);
   const [showLocationPermissionModal, setShowLocationPermissionModal] = useState(false);
   const [pinBounceActive, triggerPinBounce] = useTransientFlag(700);
   const [liveLocation, setLiveLocation] = useState<LocationCoordinates | null>(null);
@@ -103,6 +105,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const headerSearchResultsRef = useRef<HTMLDivElement>(null);
   const locationRequestIdRef = useRef(0);
+  const liveLocationWatchIdRef = useRef<number | null>(null);
   const liveAddressLookupTimerRef = useRef<number | null>(null);
   const isLiveAddressLookupRunningRef = useRef(false);
   const liveAddressLookupRequestIdRef = useRef(0);
@@ -237,7 +240,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
   const stopLiveLocation = useCallback(() => {
     locationRequestIdRef.current += 1;
+    if (
+      liveLocationWatchIdRef.current !== null &&
+      typeof navigator !== "undefined" &&
+      navigator.geolocation
+    ) {
+      navigator.geolocation.clearWatch(liveLocationWatchIdRef.current);
+      liveLocationWatchIdRef.current = null;
+    }
     setIsTrackingLocation(false);
+    setIsLiveTracking(false);
   }, []);
 
   const queueLiveAddressLookup = useCallback((coordinates: LocationCoordinates) => {
@@ -318,12 +330,12 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
   useEffect(
     () => () => {
-      locationRequestIdRef.current += 1;
+      stopLiveLocation();
       if (liveAddressLookupTimerRef.current !== null) {
         window.clearTimeout(liveAddressLookupTimerRef.current);
       }
     },
-    [],
+    [stopLiveLocation],
   );
 
   const requestCurrentLocation = () => {
@@ -365,7 +377,54 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     }
   };
 
+  const startLiveLocationTracking = useCallback(() => {
+    if (!navigator.geolocation) {
+      toast.error("This browser does not provide location tracking.");
+      return;
+    }
+
+    stopLiveLocation();
+    const requestId = ++locationRequestIdRef.current;
+    setLiveLocation(null);
+    setLiveLocationAccuracyMeters(null);
+    setResolvedLiveAddress(null);
+    setIsTrackingLocation(true);
+    setIsLiveTracking(true);
+
+    try {
+      liveLocationWatchIdRef.current = navigator.geolocation.watchPosition(
+        ({ coords }) => {
+          if (requestId !== locationRequestIdRef.current) return;
+          const coordinates = { lat: coords.latitude, lng: coords.longitude };
+          setShowLocationPermissionModal(false);
+          setIsTrackingLocation(false);
+          setIsLiveTracking(true);
+          setLiveLocation(coordinates);
+          setLiveLocationAccuracyMeters(coords.accuracy);
+          queueLiveAddressLookup(coordinates);
+        },
+        (error) => {
+          if (requestId !== locationRequestIdRef.current) return;
+          stopLiveLocation();
+          if (isGeolocationPermissionDenied(error)) {
+            setShowLocationPermissionModal(true);
+            return;
+          }
+          toast.error("Live location tracking stopped. Please try again.");
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
+      );
+    } catch {
+      stopLiveLocation();
+      toast.error("Could not start live location. Try again from a secure connection.");
+    }
+  }, [queueLiveAddressLookup, stopLiveLocation]);
+
   const toggleLiveLocation = () => {
+    if (isLiveTracking) {
+      stopLiveLocation();
+      return;
+    }
     if (isTrackingLocation) {
       stopLiveLocation();
       liveAddressLookupRequestIdRef.current += 1;
@@ -382,6 +441,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     }
     requestCurrentLocation();
   };
+
+  useEffect(() => {
+    const handleStartLiveLocation = () => {
+      setIsAddressPickerOpen(true);
+      startLiveLocationTracking();
+    };
+
+    window.addEventListener(START_LIVE_LOCATION_EVENT, handleStartLiveLocation);
+    return () => window.removeEventListener(START_LIVE_LOCATION_EVENT, handleStartLiveLocation);
+  }, [startLiveLocationTracking]);
 
   const setLiveLocationAsAddress = async () => {
     if (!liveLocation) return;
@@ -689,7 +758,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
 
   const getLocalAreaName = (address: Address | null) => {
     if (!address) return "Add delivery address";
-    return address.landmark?.trim() || address.city?.trim() || "Add delivery address";
+    return address.city?.trim() || "Add delivery address";
   };
 
   useEffect(() => {
@@ -874,7 +943,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
           </button>
           <Link
             to={isLoading ? "/account" : user ? "/account" : "/login"}
-            className="flex min-w-0 flex-1 items-center gap-2 pl-2.5 text-left"
+            className="flex min-w-0 flex-1 items-center gap-1 pl-2.5 text-left"
           >
             <span className="text-[18px] leading-none" aria-hidden="true">👋</span>
             <span className="flex min-w-0 flex-col leading-tight">
@@ -1179,7 +1248,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold">Use current location</p>
                   <p className="mt-0.5 text-xs text-on-surface-variant">
-                    Use your device location once to find a nearby delivery address.
+                    Get a one-time location fix or keep your location updated while choosing a delivery address.
                   </p>
                   {isTrackingLocation && (
                     <p aria-live="polite" className="mt-1 text-[11px] font-medium text-primary">
@@ -1226,7 +1295,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
                       : "bg-primary text-white"
                   }`}
                 >
-                  {isTrackingLocation ? "Cancel" : "Get location"}
+                  {isLiveTracking ? "Stop tracking" : isTrackingLocation ? "Cancel" : "Get location"}
                 </button>
               </div>
               {liveLocation && (

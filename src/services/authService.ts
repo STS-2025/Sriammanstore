@@ -2,6 +2,7 @@ import { apiClient } from "./apiClient";
 import { getCustomerProfileEndpoint } from "./customerDataSourceResolver";
 import type { User } from "../types";
 import { normalizeDobString } from "../lib/dateUtils";
+import { CANONICAL_CUSTOMER_ID_RE } from "./legacyCartAddressAdapter";
 
 export const AUTH_STORAGE_KEY = "sass_customer_session";
 export const NO_PHONE_ACCOUNT_MESSAGE = "No account registered with this phone number";
@@ -122,7 +123,7 @@ export const authService = {
     if (
       cleanCode === "AMMAN50" ||
       cleanCode === "AMMAN100" ||
-      /^(?:SASS\d{7}|ONCUS\d{6,7})$/.test(cleanCode)
+      CANONICAL_CUSTOMER_ID_RE.test(cleanCode)
     ) {
       const bonus = cleanCode === "AMMAN100" ? 100 : 50;
       return {

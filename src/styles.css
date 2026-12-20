@@ -561,9 +561,9 @@ dialog.product-zoom-dialog::backdrop {
 .shop-mobile-category-rail {
   width: 96px;
   transition:
-    transform 700ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 700ms ease,
-    visibility 0s linear 700ms;
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    visibility 0s linear 180ms;
 }
 
 .shop-mobile-category-rail.is-collapsed {

@@ -6,7 +6,7 @@ import {
   query,
 } from "firebase/firestore";
 import { getProductionFirestoreInstance } from "./productionOrderReader";
-import { CANONICAL_CUSTOMER_ID_RE } from "./legacyCartAddressAdapter";
+import { CANONICAL_CUSTOMER_ID_RE, CANONICAL_ONCUS_ID_RE } from "./legacyCartAddressAdapter";
 import {
   classifyStorageError,
   StorageAdapterError,
@@ -247,7 +247,7 @@ export const productionWishlistReader = {
         : undefined;
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = validCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(validCustomerId)
       ? "onlineCustomers"
       : "users";
 
@@ -335,7 +335,7 @@ export const productionWishlistReader = {
         : undefined;
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = validCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(validCustomerId)
       ? "onlineCustomers"
       : "users";
 

@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { createFileRoute, Link, useSearch, useNavigate } from "@tanstack/react-router";
+import { useState, useEffect, useRef } from "react";
+import { createFileRoute, Link, useSearch, useNavigate, useRouterState } from "@tanstack/react-router";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { BottomNav } from "../components/layout/BottomNav";
 import { StoreFooter } from "../components/layout/StoreFooter";
@@ -14,11 +14,6 @@ import { authManager } from "../services/authAdapter";
 import type { Address } from "../types";
 import { useAuth } from "../context/AuthContext";
 import { toast } from "sonner";
-import {
-  AddressFormModal,
-  type AddressFormInitialValues,
-  type AddressFormSubmission,
-} from "../components/location/AddressFormModal";
 import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
 import { useTransientValue } from "../hooks/useTransientAction";
 import {
@@ -61,12 +56,14 @@ export const Route = createFileRoute("/addresses")({
   ): {
     redirect?: string | undefined;
     action?: string | undefined;
+    addressId?: string | undefined;
     lat?: number | undefined;
     lng?: number | undefined;
     makeDefault?: boolean | undefined;
   } => ({
     redirect: typeof search["redirect"] === "string" ? search["redirect"] : undefined,
     action: typeof search["action"] === "string" ? search["action"] : undefined,
+    addressId: typeof search["addressId"] === "string" ? search["addressId"] : undefined,
     lat:
       typeof search["lat"] === "number" && Number.isFinite(search["lat"])
         ? search["lat"]
@@ -93,6 +90,7 @@ export const Route = createFileRoute("/addresses")({
 export function AddressesPage() {
   const searchParams = useSearch({ from: "/addresses" });
   const navigate = useNavigate();
+  const currentPath = useRouterState({ select: (state) => state.location.pathname });
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [addressesError, setAddressesError] = useState<string | null>(null);
@@ -100,11 +98,10 @@ export function AddressesPage() {
   const [deliveryConfig, setDeliveryConfig] =
     useState<StoreDeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
   const [highlightedAddressId, triggerHighlightedAddress] = useTransientValue<string>(1400);
+  const handledAddressActionRef = useRef("");
 
   // Modal state
-  const [showModal, setShowModal] = useState(false);
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
-  const [modalInitialValues, setModalInitialValues] = useState<AddressFormInitialValues>({});
   const [addFlowStep, setAddFlowStep] = useState<"closed" | "choice" | "map" | "details">("closed");
   const [selectedLocation, setSelectedLocation] = useState<LocationCoordinates | null>(null);
   const [resolvedLocationAddress, setResolvedLocationAddress] = useState<ResolvedPostalAddress | null>(null);
@@ -148,25 +145,23 @@ export function AddressesPage() {
 
   const handleOpenEditModal = (address: Address) => {
     setEditingAddress(address);
-    setModalInitialValues({
-      tag: address.tag,
-      customLabel: address.customLabel ?? "",
-      name: address.name,
-      phone: address.phone,
-      alternatePhone: address.alternatePhone ?? "",
+    setAllowAddPinMovement(true);
+    setSelectedLocation({ lat: address.lat || 0, lng: address.lng || 0 });
+    setResolvedLocationAddress({
       houseNo: address.houseNo,
-      buildingFloor: address.buildingFloor ?? "",
       street: address.street,
-      landmark: address.landmark ?? "",
       city: address.city,
       state: address.state || deliveryConfig.serviceAreaState,
       pincode: address.pincode,
-      deliveryInstructions: address.deliveryInstructions ?? "",
-      isDefault: address.isDefault,
-      lat: address.lat || 0,
-      lng: address.lng || 0,
+      landmark: address.landmark ?? "",
+      formattedAddress: formatAddressLines(address),
     });
-    setShowModal(true);
+    setNewAddressHouseNo(address.houseNo);
+    setNewAddressBuilding(address.buildingFloor ?? "");
+    setNewAddressFloor("");
+    setNewAddressLandmark(address.landmark ?? "");
+    setNewAddressPhone(extractIndianNationalDigits(address.phone));
+    setAddFlowStep("details");
     void settingsService
       .getDeliveryConfiguration({ forceRefresh: true })
       .then((freshConfig) => {
@@ -205,11 +200,13 @@ export function AddressesPage() {
       return;
     }
     const addressPatch = extractAddressFormPatch(resolvedLocationAddress);
-    setNewAddressHouseNo("");
-    setNewAddressLandmark(addressPatch.landmark ?? "");
-    setNewAddressBuilding("");
-    setNewAddressFloor("");
-    setNewAddressPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    if (!editingAddress) {
+      setNewAddressHouseNo("");
+      setNewAddressLandmark(addressPatch.landmark ?? "");
+      setNewAddressBuilding("");
+      setNewAddressFloor("");
+      setNewAddressPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    }
     setAddFlowStep("details");
   };
 
@@ -244,11 +241,13 @@ export function AddressesPage() {
 
     setIsSavingNewAddress(true);
     try {
-      const created = await addressService.addAddress({
-        userId: user.id,
-        tag: "Home",
-        name: user.name || "",
+      let savedAddressId = "";
+      const addressData: Omit<Address, "id" | "userId"> = {
+        tag: editingAddress?.tag ?? "Home",
+        customLabel: editingAddress?.customLabel ?? "",
+        name: editingAddress?.name || user.name || "",
         phone: formatStoredIndianPhone(newAddressPhone),
+        alternatePhone: editingAddress?.alternatePhone ?? "",
         houseNo,
         buildingFloor,
         street,
@@ -256,16 +255,48 @@ export function AddressesPage() {
         city: addressPatch.city ?? "",
         state: addressPatch.state || deliveryConfig.serviceAreaState,
         pincode: addressPatch.pincode ?? "",
-        deliveryInstructions: "",
+        deliveryInstructions: editingAddress?.deliveryInstructions ?? "",
         lat: selectedLocation.lat,
         lng: selectedLocation.lng,
-        isDefault: addresses.length === 0 || searchParams.makeDefault === true,
-      });
-      if (created?.id) triggerHighlightedAddress(created.id);
-      toast.success("Address added successfully!");
+        isDefault: editingAddress?.isDefault ?? (addresses.length === 0 || searchParams.makeDefault === true),
+      };
+
+      if (editingAddress) {
+        const updated = await addressService.updateAddress(editingAddress.id, {
+          ...addressData,
+          userId: user.id,
+        });
+        setAddresses((current) =>
+          current.map((address) =>
+            address.id === updated.id
+              ? updated
+              : updated.isDefault
+                ? { ...address, isDefault: false }
+                : address,
+          ),
+        );
+        savedAddressId = updated.id;
+        triggerHighlightedAddress(updated.id);
+        toast.success("Address updated successfully!");
+      } else {
+        const created = await addressService.addAddress({
+          ...addressData,
+          userId: user.id,
+        });
+        savedAddressId = created.id;
+        if (created?.id) triggerHighlightedAddress(created.id);
+        toast.success("Address added successfully!");
+      }
+
       setAddFlowStep("closed");
+      setEditingAddress(null);
       if (searchParams.redirect) {
-        navigate({ to: searchParams.redirect as any });
+        navigate({
+          to: searchParams.redirect as any,
+          ...(searchParams.redirect === "/cart" && savedAddressId
+            ? { search: { savedAddressId } as any }
+            : {}),
+        });
       } else {
         await loadAddresses();
       }
@@ -277,14 +308,31 @@ export function AddressesPage() {
   };
 
   useEffect(() => {
+    if (currentPath !== "/addresses") {
+      handledAddressActionRef.current = "";
+      return;
+    }
+    if (searchParams.action === "edit" && searchParams.addressId) {
+      const actionKey = `edit:${searchParams.addressId}`;
+      const address = addresses.find((item) => item.id === searchParams.addressId);
+      if (address && handledAddressActionRef.current !== actionKey) {
+        handledAddressActionRef.current = actionKey;
+        handleOpenEditModal(address);
+      }
+      return;
+    }
+
     if (searchParams.action === "add" || searchParams.action === "new") {
+      const actionKey = `new:${searchParams.lat ?? ""}:${searchParams.lng ?? ""}`;
+      if (handledAddressActionRef.current === actionKey) return;
+      handledAddressActionRef.current = actionKey;
       const position =
         searchParams.lat !== undefined && searchParams.lng !== undefined
           ? { lat: searchParams.lat, lng: searchParams.lng }
           : undefined;
       handleOpenAddModal(position);
     }
-  }, [searchParams.action, searchParams.lat, searchParams.lng]);
+  }, [currentPath, searchParams.action, searchParams.addressId, searchParams.lat, searchParams.lng, addresses]);
 
   useEffect(() => {
     if (
@@ -373,50 +421,6 @@ export function AddressesPage() {
     }
   };
 
-  const handleSave = async (formData: AddressFormSubmission) => {
-    if (!user) return;
-    try {
-      const { isDefault: requestedDefault, ...addressData } = formData;
-
-      if (editingAddress) {
-        const updated = await addressService.updateAddress(editingAddress.id, {
-          ...addressData,
-          isDefault: requestedDefault,
-          userId: user.id,
-        });
-        setAddresses((current) =>
-          current.map((address) =>
-            address.id === updated.id
-              ? updated
-              : updated.isDefault
-                ? { ...address, isDefault: false }
-                : address,
-          ),
-        );
-        triggerHighlightedAddress(updated.id);
-        toast.success("Address updated successfully!");
-      } else {
-        const created = await addressService.addAddress({
-          ...addressData,
-          userId: user.id,
-          isDefault: requestedDefault || addresses.length === 0 || searchParams.makeDefault === true,
-        });
-        if (created?.id) triggerHighlightedAddress(created.id);
-        toast.success("Address added successfully!");
-      }
-
-      setShowModal(false);
-      setEditingAddress(null);
-      if (!editingAddress && searchParams.redirect) {
-        navigate({ to: searchParams.redirect as any });
-        return;
-      }
-      if (!editingAddress) await loadAddresses();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to add address");
-    }
-  };
-
   if ((authLoading || isResolvingIdentity) && !user) {
     return <StoreLoadingScreen routePath="/addresses" label="Restoring your session…" />;
   }
@@ -458,7 +462,7 @@ export function AddressesPage() {
       <StoreHeader />
 
       <main className="w-full bg-[#fbfcf9] min-h-[calc(100vh-80px)] pt-16 md:pt-20">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-10">
+        <div className="max-w-[1200px] mx-auto px-4 pt-3 sm:px-6 lg:px-8 py-6 md:py-10">
           {searchParams.redirect && (
             <div className="mb-4">
               <Link
@@ -656,18 +660,6 @@ export function AddressesPage() {
         </div>
       </main>
 
-      <AddressFormModal
-        isOpen={showModal}
-        modalKey={`edit-${editingAddress?.id ?? ""}`}
-        title="Edit Delivery Address"
-        submitLabel="Save Changes"
-        deliveryConfig={deliveryConfig}
-        initialValues={modalInitialValues}
-        showAlternatePhone={false}
-        onClose={() => setShowModal(false)}
-        onSubmit={handleSave}
-      />
-
       {addFlowStep === "choice" && (
         <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/50 p-4" role="presentation">
           <section
@@ -740,7 +732,7 @@ export function AddressesPage() {
             <button
               type="button"
               aria-label="Back"
-              onClick={() => setAddFlowStep("choice")}
+              onClick={() => setAddFlowStep(editingAddress ? "details" : "choice")}
               className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
             >
               <ArrowLeft size={21} />
@@ -756,7 +748,10 @@ export function AddressesPage() {
             <button
               type="button"
               aria-label="Close map"
-              onClick={() => setAddFlowStep("closed")}
+              onClick={() => {
+                setAddFlowStep("closed");
+                setEditingAddress(null);
+              }}
               className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
             >
               <X size={21} />
@@ -785,8 +780,11 @@ export function AddressesPage() {
           </div>
           <div className="shrink-0 border-t border-gray-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(0,0,0,0.06)] sm:px-6">
             <div className="mx-auto max-w-4xl">
-              {/* <p className="mb-1 text-xs font-bold uppercase tracking-wide text-gray-500">Selected address</p> */}
-              <p className="mb-3 min-h-10 text-sm font-semibold leading-5 text-gray-900" aria-live="polite">
+              <p className="mb-1 text-xl font-bold uppercase tracking-wide text-gray-600">
+              {resolvedLocationAddress ?
+                  "Selected address" : ""
+              }</p>
+              <p className="mb-3 min-h-10 text-xl font-semibold leading-5 text-gray-900" aria-live="polite">
                 {resolvedLocationAddress?.formattedAddress ||
                   (resolvedLocationAddress
                     ? [resolvedLocationAddress.street, resolvedLocationAddress.area, resolvedLocationAddress.city, resolvedLocationAddress.state, resolvedLocationAddress.pincode]
@@ -819,35 +817,52 @@ export function AddressesPage() {
           <header className="flex shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-4 py-3 sm:px-6">
             <button
               type="button"
-              aria-label="Back to map"
-              onClick={() => setAddFlowStep("map")}
+              aria-label={editingAddress ? "Back to addresses" : "Back to map"}
+              onClick={() => {
+                if (editingAddress) {
+                  setAddFlowStep("closed");
+                  setEditingAddress(null);
+                } else {
+                  setAddFlowStep("map");
+                }
+              }}
               className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
             >
               <ArrowLeft size={21} />
             </button>
             <div className="min-w-0 flex-1">
-              <h2 id="address-details-title" className="font-extrabold text-gray-950">Add address details</h2>
-              <p className="text-xs text-gray-600">Your location pin and coordinates are included.</p>
+              <h2 id="address-details-title" className="font-extrabold text-gray-950">
+                {editingAddress ? "Edit address details" : "Add address details"}
+              </h2>
+              <p className="text-xs text-gray-600">
+                {editingAddress ? "Update your delivery details and location." : "Your location pin and coordinates are included."}
+              </p>
             </div>
             <button
               type="button"
               aria-label="Close address details"
-              onClick={() => setAddFlowStep("closed")}
+              onClick={() => {
+                setAddFlowStep("closed");
+                setEditingAddress(null);
+              }}
               className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
             >
               <X size={21} />
             </button>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
             <form
               id="tracked-address-details-form"
-              className="mx-auto max-w-xl space-y-5"
+              className="mx-auto max-w-xl space-y-3 sm:space-y-5"
               onSubmit={(event) => {
                 event.preventDefault();
                 void handleSaveTrackedAddress();
               }}
             >
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-house-no">
+              <div className="border-b border-gray-200 pb-1">
+                <h3 className="text-sm font-extrabold text-gray-900 sm:text-base">Address details</h3>
+              </div>
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-house-no">
                 House / door number
                 <input
                   id="new-address-house-no"
@@ -855,11 +870,11 @@ export function AddressesPage() {
                   onChange={(event) => setNewAddressHouseNo(event.target.value)}
                   placeholder="e.g. 14/2, Door 3B"
                   autoComplete="address-line1"
-                  className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                 />
               </label>
               
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-building">
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-building">
                 Apartment / Building No <span className="font-normal text-gray-500">(Optional)</span>
                 <input
                   id="new-address-building"
@@ -867,10 +882,10 @@ export function AddressesPage() {
                   onChange={(event) => setNewAddressBuilding(event.target.value)}
                   placeholder="e.g. Amman Apartments, Block B"
                   autoComplete="address-line2"
-                  className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                 />
               </label>
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-floor">
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-floor">
                 Floor No <span className="font-normal text-gray-500">(Optional)</span>
                 <input
                   id="new-address-floor"
@@ -878,10 +893,10 @@ export function AddressesPage() {
                   onChange={(event) => setNewAddressFloor(event.target.value)}
                   placeholder="e.g. 2nd Floor"
                   autoComplete="off"
-                  className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                 />
               </label>
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-full-line">
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-full-line">
                 Full address
                 <textarea
                   id="new-address-full-line"
@@ -894,11 +909,11 @@ export function AddressesPage() {
                     pincode: resolvedLocationAddress.pincode,
                   })}
                   readOnly
-                  rows={3}
-                  className="mt-2 w-full resize-none rounded-xl border border-gray-300 bg-gray-100 px-4 py-3 font-normal leading-6 text-gray-700"
+                  rows={2}
+                  className="mt-1 w-full resize-none rounded-lg border border-gray-300 bg-gray-100 px-3 py-2 text-xs font-normal leading-4 text-gray-700 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm sm:leading-6"
                 />
               </label>
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-landmark">
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-landmark">
                 Landmark / Nearby Places <span className="font-normal text-gray-500">(Optional)</span>
                 <input
                   id="new-address-landmark"
@@ -906,13 +921,20 @@ export function AddressesPage() {
                   onChange={(event) => setNewAddressLandmark(event.target.value)}
                   placeholder="e.g. Near the bus stand"
                   autoComplete="off"
-                  className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                 />
               </label>
-              <label className="block text-sm font-bold text-gray-800" htmlFor="new-address-phone">
+              <p className="flex items-center gap-2 rounded-lg bg-green-50 px-3 py-2 text-[11px] text-green-900 sm:rounded-xl sm:text-xs">
+                <MapPin size={13} className="shrink-0" />
+                Coordinates: {selectedLocation.lat.toFixed(6)}, {selectedLocation.lng.toFixed(6)}
+              </p>
+              <div className="border-b border-gray-200 pb-1 pt-1">
+                <h3 className="text-sm font-extrabold text-gray-900 sm:text-base">Contact details</h3>
+              </div>
+              <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="new-address-phone">
                 Phone number
-                <div className="mt-2 flex items-center rounded-xl border border-gray-300 bg-white focus-within:border-green-700 focus-within:ring-2 focus-within:ring-green-700/15">
-                  <span className="border-r border-gray-200 px-3 py-3 text-gray-500">+91</span>
+                <div className="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-green-700 focus-within:ring-2 focus-within:ring-green-700/15 sm:mt-2 sm:rounded-xl">
+                  <span className="border-r border-gray-200 px-3 py-2 text-xs text-gray-500 sm:py-3 sm:text-sm">+91</span>
                   <input
                     id="new-address-phone"
                     type="tel"
@@ -920,14 +942,10 @@ export function AddressesPage() {
                     autoComplete="tel-national"
                     value={newAddressPhone}
                     onChange={(event) => setNewAddressPhone(extractIndianNationalDigits(event.target.value))}
-                    className="min-w-0 flex-1 rounded-r-xl px-3 py-3 font-normal outline-none"
+                    className="min-w-0 flex-1 rounded-r-lg px-3 py-2 text-xs font-normal outline-none sm:rounded-r-xl sm:py-3 sm:text-sm"
                   />
                 </div>
               </label>
-              <p className="flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2 text-xs text-green-900">
-                <MapPin size={15} className="shrink-0" />
-                Coordinates: {selectedLocation.lat.toFixed(6)}, {selectedLocation.lng.toFixed(6)}
-              </p>
             </form>
           </div>
           <footer className="shrink-0 border-t border-gray-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6">
@@ -938,7 +956,7 @@ export function AddressesPage() {
                 disabled={isSavingNewAddress}
                 className="w-full rounded-xl bg-green-800 px-5 py-3 font-bold text-white transition hover:bg-green-900 disabled:cursor-wait disabled:opacity-60"
               >
-                {isSavingNewAddress ? "Saving address…" : "Save address"}
+                {isSavingNewAddress ? "Saving address…" : editingAddress ? "Save changes" : "Save address"}
               </button>
             </div>
           </footer>

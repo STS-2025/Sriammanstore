@@ -11,6 +11,7 @@ import {
   parseAddressTag,
   parseSafeCoordinate,
   CANONICAL_CUSTOMER_ID_RE,
+  CANONICAL_ONCUS_ID_RE,
 } from "./legacyCartAddressAdapter";
 import {
   classifyStorageError,
@@ -169,7 +170,7 @@ export const productionAddressReader = {
         : undefined;
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = validCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(validCustomerId)
       ? "onlineCustomers"
       : "users";
 
@@ -294,7 +295,7 @@ export const productionAddressReader = {
         : undefined;
 
     const db = getProductionFirestoreInstance();
-    const primaryCol = validCustomerId.toUpperCase().startsWith("ONCUS")
+    const primaryCol = CANONICAL_ONCUS_ID_RE.test(validCustomerId)
       ? "onlineCustomers"
       : "users";
 

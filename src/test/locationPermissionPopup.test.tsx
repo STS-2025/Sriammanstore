@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { StoreHeader } from "../components/layout/StoreHeader";
 import { LocationPinPicker } from "../components/location/LocationPinPicker";
+import { StartupLocationPrompt } from "../components/location/StartupLocationPrompt";
 import { LanguageProvider } from "../context/LanguageContext";
 
 const mockNavigate = vi.fn();
@@ -13,6 +14,7 @@ vi.mock("@tanstack/react-router", () => ({
     </a>
   ),
   useNavigate: () => mockNavigate,
+  useRouterState: ({ select }: any) => select({ location: { pathname: "/" } }),
 }));
 
 vi.mock("../context/AuthContext", () => ({
@@ -79,9 +81,11 @@ vi.mock("../hooks/useCartFlyAnimation", () => ({
 
 describe("Location permission denied popup", () => {
   const originalGeolocation = navigator.geolocation;
+  const originalPermissions = navigator.permissions;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   afterEach(() => {
@@ -89,7 +93,68 @@ describe("Location permission denied popup", () => {
       value: originalGeolocation,
       configurable: true,
     });
+    Object.defineProperty(navigator, "permissions", {
+      value: originalPermissions,
+      configurable: true,
+    });
     vi.restoreAllMocks();
+  });
+
+  it("asks for location access on app startup and closes after the user allows it", async () => {
+    const getCurrentPosition = vi.fn((success) => {
+      success({ coords: { latitude: 11.4595, longitude: 77.3338, accuracy: 25 } });
+    });
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "permissions", {
+      value: { query: vi.fn(async () => ({ state: "prompt" })) },
+      configurable: true,
+    });
+
+    render(<StartupLocationPrompt />);
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/Use your location while using this app/i);
+    fireEvent.click(screen.getByRole("button", { name: /Allow while using app/i }));
+
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("startup-location-backdrop")).not.toBeInTheDocument();
+  });
+
+  it("forces the signup location prompt and starts live-location onboarding after approval", async () => {
+    const getCurrentPosition = vi.fn((success) => {
+      success({ coords: { latitude: 11.4595, longitude: 77.3338, accuracy: 25 } });
+    });
+    const watchPosition = vi.fn((success) => {
+      success({ coords: { latitude: 11.4595, longitude: 77.3338, accuracy: 25 } });
+      return 7;
+    });
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition, watchPosition, clearWatch: vi.fn() },
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "permissions", {
+      value: { query: vi.fn(async () => ({ state: "granted" })) },
+      configurable: true,
+    });
+    sessionStorage.setItem("sriman-new-customer-location-onboarding", "pending");
+    render(
+      <LanguageProvider>
+        <>
+          <StartupLocationPrompt />
+          <StoreHeader />
+        </>
+      </LanguageProvider>,
+    );
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Allow while using app/i }));
+
+    expect(watchPosition).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("button", { name: "Stop tracking" })).toBeInTheDocument();
+    expect(await screen.findByText(/11\.45950, 77\.33380/)).toBeInTheDocument();
+    expect(sessionStorage.getItem("sriman-new-customer-location-onboarding")).toBeNull();
   });
 
   it("opens a guided permission popup when geolocation is denied in StoreHeader and retries access when allowed", async () => {

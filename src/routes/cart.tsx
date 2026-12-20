@@ -34,11 +34,6 @@ import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { getSettledCurrentPosition } from "../lib/geolocationUtils";
 import { LazyLocationPinPicker, type LocationCoordinates } from "../components/location/LazyLocationPinPicker";
 import {
-  AddressFormModal,
-  type AddressFormInitialValues,
-  type AddressFormSubmission,
-} from "../components/location/AddressFormModal";
-import {
   LocationPermissionDialog,
   isGeolocationPermissionDenied,
 } from "../components/location/LocationPermissionDialog";
@@ -102,7 +97,6 @@ export function CartPage() {
     clearCart,
     addToCart,
     refreshCart,
-    revalidateCartItems,
   } = useCart();
   const {
     user,
@@ -158,13 +152,12 @@ export function CartPage() {
   }, [isDeliverySlotMenuOpen]);
 
   // Add/Edit Address & Pin-Pointed Location Modal State
-  const [showAddressModal, setShowAddressModal] = useState(false);
-  const [editingAddress, setEditingAddress] = useState<Address | null>(null);
-  const [addressModalInitialValues, setAddressModalInitialValues] =
-    useState<AddressFormInitialValues>({});
   const [showPinnedAddressPicker, setShowPinnedAddressPicker] = useState(false);
   const [showCurrentLocationAddressNotice, setShowCurrentLocationAddressNotice] = useState(false);
   const [pinnedAddressStage, setPinnedAddressStage] = useState<"tracking" | "choice" | "map" | "details">("choice");
+  const [savePinnedLocationAsAddress, setSavePinnedLocationAsAddress] = useState(false);
+  const [editingSavedAddress, setEditingSavedAddress] = useState<Address | null>(null);
+  const [isSavingPinnedAddress, setIsSavingPinnedAddress] = useState(false);
   const [pinnedCoordinates, setPinnedCoordinates] = useState<LocationCoordinates | null>(null);
   const [resolvedPinnedAddress, setResolvedPinnedAddress] = useState<ResolvedPostalAddress | null>(null);
   const [pinnedLocationAccuracyMeters, setPinnedLocationAccuracyMeters] = useState<number | null>(null);
@@ -281,9 +274,8 @@ export function CartPage() {
   const matchesOtpVerifiedDeliveryPhone = Boolean(
     hasValidRecipientDigits &&
       verifiedOrderDeliveryPhone &&
-      (activeRecipientDigits === verifiedOrderDeliveryPhone.forAddressPhone ||
-        activeRecipientDigits ===
-          extractIndianNationalDigits(verifiedOrderDeliveryPhone.verifiedPhone))
+      activeRecipientDigits ===
+        extractIndianNationalDigits(verifiedOrderDeliveryPhone.verifiedPhone)
   );
   const isRecipientPhoneVerified = Boolean(
     hasValidRecipientDigits && (matchesAccountVerifiedPhone || matchesOtpVerifiedDeliveryPhone)
@@ -332,7 +324,6 @@ export function CartPage() {
       setContextRecipientPhone?.(formatted);
       if (
         verifiedOrderDeliveryPhone &&
-        nextDigits !== verifiedOrderDeliveryPhone.forAddressPhone &&
         nextDigits !== extractIndianNationalDigits(verifiedOrderDeliveryPhone.verifiedPhone)
       ) {
         setLocalVerifiedDeliveryPhone(null);
@@ -456,118 +447,42 @@ export function CartPage() {
     return addressService.validateExpressDeliveryEligibility(pinnedCoordinates, deliveryConfig);
   }, [pinnedCoordinates, deliveryConfig]);
 
-  const handleOpenNewAddressModal = async () => {
-    // The cart can stay mounted while an admin changes the store location. Refresh
-    // before opening the form so its defaults and address checks use that location.
-    const latestConfig = await settingsService
-      .getDeliveryConfiguration({ forceRefresh: true })
-      .catch(() => deliveryConfig);
-    setDeliveryConfig(latestConfig);
-    setEditingAddress(null);
-    setAddressModalInitialValues({
-      tag: "Home",
-      customLabel: "",
-      name: user?.name || "",
-      phone: user?.verifiedPhone || user?.phone || "",
-      alternatePhone: "",
-      houseNo: "",
-      buildingFloor: "",
-      street: "",
-      landmark: "",
-      city: "",
-      state: latestConfig.serviceAreaState,
-      pincode: "",
-      deliveryInstructions: "",
-      isDefault: addresses.length === 0,
-      lat: 0,
-      lng: 0,
-    });
-    setShowAddressModal(true);
+  const handleAddSavedAddress = () => {
+    setEditingSavedAddress(null);
+    setSavePinnedLocationAsAddress(true);
+    setPinnedCoordinates(null);
+    setResolvedPinnedAddress(null);
+    setPinnedLocationAccuracyMeters(null);
+    setPinnedHouseRoomNo("");
+    setPinnedApartmentNo("");
+    setPinnedFloor("");
+    setPinnedLandmarkInput("");
+    setPinnedAddressPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    setPinnedAddressStage("map");
+    setShowPinnedAddressPicker(false);
   };
 
   const handleEditAddress = (address: Address) => {
-    setEditingAddress(address);
-    setAddressModalInitialValues({
-      tag: address.tag,
-      customLabel: address.customLabel ?? "",
-      name: address.name,
-      phone: address.phone,
-      alternatePhone: address.alternatePhone ?? "",
+    setEditingSavedAddress(address);
+    setSavePinnedLocationAsAddress(true);
+    setPinnedLocationAccuracyMeters(null);
+    setPinnedCoordinates({ lat: address.lat || 0, lng: address.lng || 0 });
+    setResolvedPinnedAddress({
       houseNo: address.houseNo,
-      buildingFloor: address.buildingFloor ?? "",
       street: address.street,
-      landmark: address.landmark ?? "",
       city: address.city,
       state: address.state || deliveryConfig.serviceAreaState,
       pincode: address.pincode,
-      deliveryInstructions: address.deliveryInstructions ?? "",
-      isDefault: address.isDefault,
-      lat: address.lat || 0,
-      lng: address.lng || 0,
+      landmark: address.landmark ?? "",
+      formattedAddress: formatAddressLines(address),
     });
-    setShowAddressModal(true);
-  };
-
-  const handleSaveAddress = async (formData: AddressFormSubmission) => {
-    if (!user?.id) {
-      toast.info("Please sign in to save delivery addresses.");
-      return;
-    }
-    try {
-      const addressData = {
-        ...formData,
-        name: formData.name.trim() || user.name || "Customer",
-      };
-
-      if (editingAddress) {
-        const updated = await addressService.updateAddress(editingAddress.id, {
-          ...addressData,
-          userId: user.id,
-        });
-        setAddresses((prev) =>
-          prev.map((address) =>
-            address.id === updated.id
-              ? updated
-              : updated.isDefault
-                ? { ...address, isDefault: false }
-                : address,
-          ),
-        );
-        setPinnedAddress?.(null);
-        setSelectedAddressId?.(updated.id);
-        toast.success("Delivery address updated!");
-      } else {
-        const added = await addressService.addAddress({
-          ...addressData,
-          userId: user.id,
-          isDefault: formData.isDefault || addresses.length === 0,
-        });
-        const latestConfig = await settingsService
-          .getDeliveryConfiguration({ forceRefresh: true })
-          .catch(() => null);
-        if (latestConfig) setDeliveryConfig(latestConfig);
-        const revalidatedList = addressService.getCachedAddressesSnapshot?.(
-          user.id,
-          user.legacySassId,
-        );
-        setAddresses(
-          revalidatedList && revalidatedList.length > 0
-            ? revalidatedList
-            : (prev) => [
-                added,
-                ...(added.isDefault ? prev.map((a) => ({ ...a, isDefault: false })) : prev),
-              ],
-        );
-        setPinnedAddress?.(null);
-        setSelectedAddressId?.(added.id);
-        toast.success("New delivery address saved!");
-      }
-
-      setShowAddressModal(false);
-      setEditingAddress(null);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save address");
-    }
+    setPinnedHouseRoomNo(address.houseNo);
+    setPinnedApartmentNo(address.buildingFloor ?? "");
+    setPinnedFloor("");
+    setPinnedLandmarkInput(address.landmark ?? "");
+    setPinnedAddressPhone(extractIndianNationalDigits(address.phone));
+    setPinnedAddressStage("details");
+    setShowPinnedAddressPicker(false);
   };
 
   const openPinnedAddressPicker = () => {
@@ -579,6 +494,8 @@ export function CartPage() {
     setPinnedCoordinates(null);
     setResolvedPinnedAddress(null);
     setPinnedLocationAccuracyMeters(null);
+    setEditingSavedAddress(null);
+    setSavePinnedLocationAsAddress(false);
     setPinnedAddressStage("tracking");
     setShowPinnedAddressPicker(true);
     chooseCurrentPinnedLocation();
@@ -635,6 +552,8 @@ export function CartPage() {
     setPinnedCoordinates(null);
     setResolvedPinnedAddress(null);
     setPinnedLocationAccuracyMeters(null);
+    setEditingSavedAddress(null);
+    setSavePinnedLocationAsAddress(false);
   };
 
   const handlePinnedCoordinatesChange = (coordinates: LocationCoordinates) => {
@@ -665,21 +584,25 @@ export function CartPage() {
       toast.error("Could not find the address for this pin. Move the pin or try again.");
       return;
     }
-    setPinnedHouseRoomNo(patch.houseNo || "");
-    setPinnedApartmentNo("");
-    setPinnedFloor("");
-    setPinnedLandmarkInput(patch.landmark || "");
-    setPinnedAddressPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    if (!editingSavedAddress) {
+      setPinnedHouseRoomNo(patch.houseNo || "");
+      setPinnedApartmentNo("");
+      setPinnedFloor("");
+      setPinnedLandmarkInput(patch.landmark || "");
+      setPinnedAddressPhone(extractIndianNationalDigits(user?.verifiedPhone || user?.phone));
+    }
     setPinnedAddressStage("details");
     setIsPreparingPinnedAddress(false);
   };
 
-  const usePinnedDeliveryAddress = () => {
+  const usePinnedDeliveryAddress = async () => {
     if (!pinnedCoordinates || !resolvedPinnedAddress) return;
-    const phoneValidation = validatePhoneNumber(pinnedAddressPhone);
-    if (!phoneValidation.valid) {
-      toast.error(phoneValidation.error || "Please enter a valid phone number.");
-      return;
+    if (!editingSavedAddress) {
+      const phoneValidation = validatePhoneNumber(pinnedAddressPhone);
+      if (!phoneValidation.valid) {
+        toast.error(phoneValidation.error || "Please enter a valid phone number.");
+        return;
+      }
     }
 
     const patch = extractAddressFormPatch(resolvedPinnedAddress);
@@ -700,6 +623,73 @@ export function CartPage() {
     );
     if (!street && !patch.city) {
       toast.error("The selected location did not return enough address details. Please choose another point.");
+      return;
+    }
+
+    if (savePinnedLocationAsAddress) {
+      if (!user?.id) {
+        toast.info("Please sign in to save delivery addresses.");
+        return;
+      }
+      const addressData: Omit<Address, "id" | "userId"> = {
+        tag: editingSavedAddress?.tag ?? "Home",
+        customLabel: editingSavedAddress?.customLabel ?? "",
+        name: editingSavedAddress?.name || user.name || "Customer",
+        phone: editingSavedAddress?.phone || formatStoredIndianPhone(pinnedAddressPhone),
+        alternatePhone: editingSavedAddress?.alternatePhone ?? "",
+        houseNo: houseNo || editingSavedAddress?.houseNo || "Pinned location",
+        buildingFloor,
+        street: street || "Pinned map location",
+        landmark,
+        city: patch.city || deliveryConfig.serviceAreaDistrict,
+        state: patch.state || deliveryConfig.serviceAreaState,
+        pincode: patch.pincode || "",
+        deliveryInstructions: editingSavedAddress?.deliveryInstructions ?? "",
+        lat: pinnedCoordinates.lat,
+        lng: pinnedCoordinates.lng,
+        isDefault: editingSavedAddress?.isDefault ?? addresses.length === 0,
+      };
+
+      setIsSavingPinnedAddress(true);
+      try {
+        let savedAddress: Address;
+        if (editingSavedAddress) {
+          savedAddress = await addressService.updateAddress(editingSavedAddress.id, {
+            ...addressData,
+            userId: user.id,
+          });
+          toast.success("Delivery address updated!");
+        } else {
+          savedAddress = await addressService.addAddress({
+            ...addressData,
+            userId: user.id,
+          });
+          toast.success("New delivery address saved!");
+        }
+        const cachedAddresses = addressService.getCachedAddressesSnapshot?.(user.id, user.legacySassId);
+        setAddresses(
+          cachedAddresses?.length
+            ? cachedAddresses
+            : (current) => {
+                const remaining = current.filter((address) => address.id !== savedAddress.id);
+                return [
+                  savedAddress,
+                  ...(savedAddress.isDefault
+                    ? remaining.map((address) => ({ ...address, isDefault: false }))
+                    : remaining),
+                ];
+              },
+        );
+        setPinnedAddress?.(null);
+        setSelectedAddressId?.(savedAddress.id);
+        setEditingSavedAddress(null);
+        setSavePinnedLocationAsAddress(false);
+        setPinnedAddressStage("choice");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to save address.");
+      } finally {
+        setIsSavingPinnedAddress(false);
+      }
       return;
     }
 
@@ -754,14 +744,6 @@ export function CartPage() {
       setSelectedSlotId(firstSlot.id);
     }
   }, [deliverySlots, selectedSlotId, setSelectedSlotId]);
-
-  const hasRevalidatedCartOnMountRef = useRef(false);
-
-  useEffect(() => {
-    if (isLoading || hasRevalidatedCartOnMountRef.current || items.length === 0) return;
-    hasRevalidatedCartOnMountRef.current = true;
-    void revalidateCartItems?.().catch(() => undefined);
-  }, [isLoading, items.length, revalidateCartItems]);
 
   // Load quick-add staples
   useEffect(() => {
@@ -1433,7 +1415,7 @@ export function CartPage() {
               <div className="contents lg:block lg:col-span-4 lg:space-y-6">
                 {/* Delivery address sits immediately before delivery speed & slot so express availability reflects the address. */}
                 <section id="cart-delivery-address" className="scroll-mt-24 order-2 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 pt-2 shadow-sm sm:p-6">
-                  <div className="mb-2 flex items-center justify-between gap-2 sm:mb-4">
+                  <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="material-symbols-outlined text-[20px] text-primary shrink-0">location_on</span>
                       <div className="min-w-0">
@@ -1583,7 +1565,7 @@ export function CartPage() {
                           <div className="flex items-center gap-2 flex-wrap justify-center">
                             <button
                               type="button"
-                              onClick={handleOpenNewAddressModal}
+                              onClick={handleAddSavedAddress}
                               className="bg-primary hover:bg-primary-container text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1"
                             >
                               <span className="material-symbols-outlined text-[15px]">add</span>
@@ -1736,7 +1718,7 @@ export function CartPage() {
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={handleOpenNewAddressModal}
+                                  onClick={handleAddSavedAddress}
                                   className="rounded-xl bg-primary px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
                                 >
                                   + Add Valid Address
@@ -2376,8 +2358,15 @@ export function CartPage() {
             <header className="flex shrink-0 items-center gap-3 border-b border-gray-200 px-4 py-3 sm:px-6">
               <button
                 type="button"
-                aria-label="Close location map"
-                onClick={closePinnedLocationFlow}
+                aria-label={editingSavedAddress ? "Back to address details" : "Close location map"}
+                onClick={() => {
+                  if (editingSavedAddress) {
+                    setPinnedAddressStage("details");
+                  } else {
+                    closePinnedLocationFlow();
+                    setSavePinnedLocationAsAddress(false);
+                  }
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
               >
                 <span className="material-symbols-outlined">arrow_back</span>
@@ -2389,7 +2378,11 @@ export function CartPage() {
               <button
                 type="button"
                 aria-label="Close map"
-                onClick={() => setPinnedAddressStage("choice")}
+                onClick={() => {
+                  closePinnedLocationFlow();
+                  setSavePinnedLocationAsAddress(false);
+                  setEditingSavedAddress(null);
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -2461,35 +2454,54 @@ export function CartPage() {
             <header className="flex shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-4 py-3 sm:px-6">
               <button
                 type="button"
-                aria-label="Back to map"
-                onClick={() => setPinnedAddressStage("map")}
+                aria-label={editingSavedAddress ? "Back to address selection" : "Back to map"}
+                onClick={() => {
+                  if (editingSavedAddress) {
+                    setPinnedAddressStage("choice");
+                    setEditingSavedAddress(null);
+                    setSavePinnedLocationAsAddress(false);
+                  } else {
+                    setPinnedAddressStage("map");
+                  }
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
               >
                 <span className="material-symbols-outlined">arrow_back</span>
               </button>
               <div className="min-w-0 flex-1">
-                <h2 id="cart-pinned-details-title" className="font-extrabold text-gray-950">Add address details</h2>
-                <p className="text-xs text-gray-600">Your location pin and coordinates are included.</p>
+                <h2 id="cart-pinned-details-title" className="font-extrabold text-gray-950">
+                  {editingSavedAddress ? "Edit address details" : "Add address details"}
+                </h2>
+                <p className="text-xs text-gray-600">
+                  {editingSavedAddress ? "Update your delivery details and location." : "Your location pin and coordinates are included."}
+                </p>
               </div>
               <button
                 type="button"
                 aria-label="Close address details"
-                onClick={() => setPinnedAddressStage("choice")}
+                onClick={() => {
+                  setPinnedAddressStage("choice");
+                  setEditingSavedAddress(null);
+                  setSavePinnedLocationAsAddress(false);
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-gray-100"
               >
                 <span className="material-symbols-outlined">close</span>
               </button>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
               <form
                 id="cart-pinned-address-details-form"
-                className="mx-auto max-w-xl space-y-5"
+                className="mx-auto max-w-xl space-y-3 sm:space-y-5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   usePinnedDeliveryAddress();
                 }}
               >
-                <label className="block text-sm font-bold text-gray-800" htmlFor="cart-pinned-house-no">
+                <div className="border-b border-gray-200 pb-1">
+                  <h3 className="text-sm font-extrabold text-gray-900 sm:text-base">Address details</h3>
+                </div>
+                <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="cart-pinned-house-no">
                   House / door number
                   <input
                     id="cart-pinned-house-no"
@@ -2497,10 +2509,10 @@ export function CartPage() {
                     onChange={(event) => setPinnedHouseRoomNo(event.target.value)}
                     placeholder="e.g. 14/2, Door 3B"
                     autoComplete="address-line1"
-                    className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                    className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                   />
                 </label>
-                <label className="block text-sm font-bold text-gray-800" htmlFor="cart-pinned-building">
+                <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="cart-pinned-building">
                   Apartment / Building No <span className="font-normal text-gray-500">(Optional)</span>
                   <input
                     id="cart-pinned-building"
@@ -2508,98 +2520,83 @@ export function CartPage() {
                     onChange={(event) => setPinnedApartmentNo(event.target.value)}
                     placeholder="e.g. Amman Apartments, Block B"
                     autoComplete="address-line2"
-                    className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                    className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                   />
                 </label>
-                <label className="block text-sm font-bold text-gray-800" htmlFor="cart-pinned-floor">
+                <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="cart-pinned-floor">
                   Floor No <span className="font-normal text-gray-500">(Optional)</span>
                   <input
                     id="cart-pinned-floor"
                     value={pinnedFloor}
                     onChange={(event) => setPinnedFloor(event.target.value)}
                     placeholder="e.g. 2nd Floor"
-                    className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                    className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                   />
                 </label>
                 <div>
-                  <p className="block text-sm font-bold text-gray-800">Full address</p>
-                  <div className="mt-2 min-h-20 rounded-xl border border-gray-300 bg-gray-100 px-4 py-3 text-sm leading-6 text-gray-700">
+                  <p className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm">Full address</p>
+                  <div className="mt-1 min-h-16 rounded-lg border border-gray-300 bg-gray-100 px-3 py-2 text-xs leading-4 text-gray-700 sm:mt-2 sm:min-h-20 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm sm:leading-6">
                     {resolvedPinnedAddress.formattedAddress ||
                       [resolvedPinnedAddress.street, resolvedPinnedAddress.area, resolvedPinnedAddress.city, resolvedPinnedAddress.state, resolvedPinnedAddress.pincode]
                         .filter(Boolean)
                         .join(", ")}
                   </div>
                 </div>
-                <label className="block text-sm font-bold text-gray-800" htmlFor="cart-pinned-landmark">
+                <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="cart-pinned-landmark">
                   Landmark / Nearby Places <span className="font-normal text-gray-500">(Optional)</span>
                   <input
                     id="cart-pinned-landmark"
                     value={pinnedLandmarkInput}
                     onChange={(event) => setPinnedLandmarkInput(event.target.value)}
                     placeholder="e.g. Near the bus stand"
-                    className="mt-2 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15"
+                    className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-normal outline-none transition focus:border-green-700 focus:ring-2 focus:ring-green-700/15 sm:mt-2 sm:rounded-xl sm:px-4 sm:py-3 sm:text-sm"
                   />
                 </label>
-                <label className="block text-sm font-bold text-gray-800" htmlFor="cart-pinned-phone">
-                  Phone number
-                  <div className="mt-2 flex overflow-hidden rounded-xl border border-gray-300 bg-white focus-within:border-green-700 focus-within:ring-2 focus-within:ring-green-700/15">
-                    <span className="flex items-center border-r border-gray-200 px-4 text-gray-600">+91</span>
-                    <input
-                      id="cart-pinned-phone"
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="tel-national"
-                      value={pinnedAddressPhone}
-                      onChange={(event) => setPinnedAddressPhone(sanitizeIndianPhoneInput(event.target.value))}
-                      className="min-w-0 flex-1 px-4 py-3 font-normal outline-none"
-                    />
-                  </div>
-                </label>
-                <p className="flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2 text-xs font-medium text-green-800">
+                <p className="flex items-center gap-2 rounded-lg bg-green-50 px-3 py-2 text-[11px] text-green-900 sm:rounded-xl sm:text-xs">
                   <span className="material-symbols-outlined text-[16px]">location_on</span>
                   Coordinates: {pinnedCoordinates.lat.toFixed(6)}, {pinnedCoordinates.lng.toFixed(6)}
                 </p>
+                {!editingSavedAddress && (
+                  <>
+                    <div className="border-b border-gray-200 pb-1 pt-1">
+                      <h3 className="text-sm font-extrabold text-gray-900 sm:text-base">Contact details</h3>
+                    </div>
+                    <label className="block text-xs font-bold leading-4 text-gray-800 sm:text-sm" htmlFor="cart-pinned-phone">
+                      Phone number
+                      <div className="mt-1 flex overflow-hidden rounded-lg border border-gray-300 bg-white focus-within:border-green-700 focus-within:ring-2 focus-within:ring-green-700/15 sm:mt-2 sm:rounded-xl">
+                        <span className="flex items-center border-r border-gray-200 px-3 text-xs text-gray-600 sm:px-4 sm:text-sm">+91</span>
+                        <input
+                          id="cart-pinned-phone"
+                          type="tel"
+                          inputMode="numeric"
+                          autoComplete="tel-national"
+                          value={pinnedAddressPhone}
+                          onChange={(event) => setPinnedAddressPhone(sanitizeIndianPhoneInput(event.target.value))}
+                          className="min-w-0 flex-1 px-3 py-2 text-xs font-normal outline-none sm:px-4 sm:py-3 sm:text-sm"
+                        />
+                      </div>
+                    </label>
+                  </>
+                )}
               </form>
             </div>
             <div className="shrink-0 border-t border-gray-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6">
               <button
                 type="submit"
                 form="cart-pinned-address-details-form"
+                disabled={isSavingPinnedAddress}
                 className="mx-auto block w-full max-w-xl rounded-xl bg-green-800 px-5 py-3 font-bold text-white transition hover:bg-green-900 disabled:cursor-wait disabled:opacity-60"
               >
-                Use this delivery address
+                {isSavingPinnedAddress
+                  ? "Saving address…"
+                  : savePinnedLocationAsAddress
+                    ? editingSavedAddress ? "Save changes" : "Save address"
+                    : "Use this delivery address"}
               </button>
             </div>
           </section>
         )}
 
-        <AddressFormModal
-          isOpen={showAddressModal}
-          modalKey={editingAddress ? `edit-${editingAddress.id}` : "add-cart"}
-          title={editingAddress ? "Edit Delivery Address" : "Add New Delivery Address"}
-          submitLabel={editingAddress ? "Save Changes" : "Save Address"}
-          deliveryConfig={deliveryConfig}
-          initialValues={addressModalInitialValues}
-          housePlaceholder="e.g. Plot 14, Door 2B"
-          landmarkPlaceholder="e.g. Near Amman Kovil"
-          pincodePlaceholder="Suggested from area"
-          showAlternatePhone={!editingAddress}
-          closeAriaLabel="Close delivery address modal"
-          onClose={() => setShowAddressModal(false)}
-          onSubmit={handleSaveAddress}
-          footerSlot={
-            <div className="text-center pt-1 border-t border-outline-variant/10">
-              <Link
-                to="/addresses"
-                search={{ redirect: "/cart", action: "new" } as any}
-                className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
-              >
-                <span>Manage all saved addresses in Address Book</span>
-                <span className="material-symbols-outlined text-[13px]">open_in_new</span>
-              </Link>
-            </div>
-          }
-        />
       </main>
 
       <LocationPermissionDialog
@@ -2650,7 +2647,6 @@ export function CartPage() {
           setContextRecipientPhone?.(storedPhone);
           const verifiedRecord: VerifiedOrderDeliveryPhoneState = {
             verifiedPhone: storedPhone,
-            forAddressPhone: verifiedDigits,
           };
           setLocalVerifiedDeliveryPhone(verifiedRecord);
           setContextVerifiedDeliveryPhone?.(verifiedRecord);
@@ -2670,7 +2666,6 @@ export function CartPage() {
         !cartError &&
         items.length > 0 &&
         nextMobileSection &&
-        !showAddressModal &&
         !showPinnedAddressPicker &&
         !showRecipientOtpModal &&
         !showLocationPermissionModal && (

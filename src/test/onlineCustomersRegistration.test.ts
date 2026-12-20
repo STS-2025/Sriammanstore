@@ -7,6 +7,16 @@ const mockFirestoreStore = {
   onlineCustomers: new Map<string, Record<string, unknown>>(),
   users: new Map<string, Record<string, unknown>>(),
   usersByUid: new Map<string, Record<string, unknown>>(),
+  businessSettings: new Map<string, Record<string, unknown>>([
+    ["OnlineCustomerConfig", {
+      customerIdFormat: {
+        numberLength: 7,
+        prefix: "ONCUS",
+        separator: "",
+        startingNumber: 1,
+      },
+    }],
+  ]),
   meta: new Map<string, Record<string, unknown>>([
     ["onlineCustomerSequence", { current: 100 }],
     ["userSequence", { current: 500 }],
@@ -78,6 +88,14 @@ describe("onlineCustomers Registration & Identity Persistence", () => {
     mockFirestoreStore.onlineCustomers.clear();
     mockFirestoreStore.users.clear();
     mockFirestoreStore.usersByUid.clear();
+    mockFirestoreStore.businessSettings.set("OnlineCustomerConfig", {
+      customerIdFormat: {
+        numberLength: 7,
+        prefix: "ONCUS",
+        separator: "",
+        startingNumber: 1,
+      },
+    });
     mockFirestoreStore.meta.set("onlineCustomerSequence", { current: 100 });
     mockFirestoreStore.meta.set("userSequence", { current: 500 });
     writesRecorded.length = 0;
@@ -133,6 +151,50 @@ describe("onlineCustomers Registration & Identity Persistence", () => {
 
     // 5. CRITICAL: Verify userSequence was untouched (remains 500)
     expect(mockFirestoreStore.meta.get("userSequence")?.["current"]).toBe(500);
+  });
+
+  it("uses OnlineCustomerConfig for the generated customer ID", async () => {
+    mockFirestoreStore.businessSettings.set("OnlineCustomerConfig", {
+      customerIdFormat: {
+        numberLength: 4,
+        prefix: "CUSTOMER",
+        separator: "_",
+        startingNumber: 1,
+      },
+    });
+
+    const result = await customerIdentityService.provisionCustomerAccount({
+      uid: "firebase-auth-uid-configured",
+      email: "configured@sriamman.test",
+      fullName: "Configured Customer",
+      number: "9876500009",
+    });
+
+    expect(result.userDocId).toBe("CUSTOMER_0101");
+    expect(mockFirestoreStore.onlineCustomers.has("CUSTOMER_0101")).toBe(true);
+    expect(mockFirestoreStore.usersByUid.get("firebase-auth-uid-configured")?.["userDocId"])
+      .toBe("CUSTOMER_0101");
+  });
+
+  it("honors the configured starting number for customer IDs", async () => {
+    mockFirestoreStore.businessSettings.set("OnlineCustomerConfig", {
+      customerIdFormat: {
+        numberLength: 7,
+        prefix: "ONCUS",
+        separator: "",
+        startingNumber: 250,
+      },
+    });
+
+    const result = await customerIdentityService.provisionCustomerAccount({
+      uid: "firebase-auth-uid-start-number",
+      email: "start-number@sriamman.test",
+      fullName: "Starting Number Customer",
+      number: "9876500010",
+    });
+
+    expect(result.userDocId).toBe("ONCUS0000250");
+    expect(mockFirestoreStore.meta.get("onlineCustomerSequence")?.["current"]).toBe(250);
   });
 
   it("resolves the newly registered onlineCustomers profile through customerIdentityService", async () => {

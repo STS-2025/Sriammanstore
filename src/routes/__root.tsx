@@ -21,6 +21,7 @@ import { NotificationProvider, notifyNotificationActivity } from "../context/Not
 import { LanguageProvider } from "../context/LanguageContext";
 import { BackgroundPageHost } from "../components/layout/BackgroundPageHost";
 import { RouteNavigationProgress } from "../components/layout/RouteNavigationProgress";
+import { StartupLocationPrompt } from "../components/location/StartupLocationPrompt";
 import { Toaster } from "sonner";
 import logo from "../assests/logo.png";
 
@@ -215,6 +216,7 @@ function RootComponent() {
                 <NotificationRouteActivityWatcher />
                 <RouteNavigationProgress />
                 <ReturnVisitAnimation />
+                <StartupLocationPrompt />
                 <BackgroundPageHost>
                   <Outlet />
                 </BackgroundPageHost>
