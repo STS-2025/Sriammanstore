@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
-import { RewardsPage } from "../routes/rewards";
+import { Route as __RewardsPageRoute } from "../routes/rewards";
+const RewardsPage = (__RewardsPageRoute as any).options?.component ?? (__RewardsPageRoute as any).component;
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { coinService } from "../services/coinService";
 import { orderService } from "../services/orderService";

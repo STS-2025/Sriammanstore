@@ -17,7 +17,7 @@ export const Route = createFileRoute("/reset-password")({
   component: ResetPasswordPage,
 });
 
-export function ResetPasswordPage() {
+function ResetPasswordPage() {
   const { isLoading: authLoading, isResolvingIdentity } = useAuth();
   const [email, setEmail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);

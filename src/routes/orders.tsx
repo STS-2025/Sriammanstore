@@ -216,7 +216,7 @@ function money(value: number | undefined): string {
   return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 }
 
-export function OrdersPage() {
+function OrdersPage() {
   const search = useSearch({ from: "/orders" });
   const navigate = useNavigate();
   const { user, isLoading: authLoading, isResolvingIdentity, refreshUser } = useAuth();

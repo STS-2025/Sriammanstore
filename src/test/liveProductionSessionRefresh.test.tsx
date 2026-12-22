@@ -19,13 +19,20 @@ import {
   type AuthContextType,
 } from "../context/AuthContext";
 import { AccountPage } from "../routes/account";
-import { OrdersPage } from "../routes/orders";
-import { AddressesPage } from "../routes/addresses";
-import { CheckoutPage } from "../routes/checkout";
-import { RewardsPage } from "../routes/rewards";
-import { WishlistPage } from "../routes/wishlist";
-import { NotificationsPage } from "../routes/notifications";
-import { ReferPage } from "../routes/refer";
+import { Route as __OrdersPageRoute } from "../routes/orders";
+const OrdersPage = (__OrdersPageRoute as any).options?.component ?? (__OrdersPageRoute as any).component;
+import { Route as __AddressesPageRoute } from "../routes/addresses";
+const AddressesPage = (__AddressesPageRoute as any).options?.component ?? (__AddressesPageRoute as any).component;
+import { Route as __CheckoutPageRoute } from "../routes/checkout";
+const CheckoutPage = (__CheckoutPageRoute as any).options?.component ?? (__CheckoutPageRoute as any).component;
+import { Route as __RewardsPageRoute } from "../routes/rewards";
+const RewardsPage = (__RewardsPageRoute as any).options?.component ?? (__RewardsPageRoute as any).component;
+import { Route as __WishlistPageRoute } from "../routes/wishlist";
+const WishlistPage = (__WishlistPageRoute as any).options?.component ?? (__WishlistPageRoute as any).component;
+import { Route as __NotificationsPageRoute } from "../routes/notifications";
+const NotificationsPage = (__NotificationsPageRoute as any).options?.component ?? (__NotificationsPageRoute as any).component;
+import { Route as __ReferPageRoute } from "../routes/refer";
+const ReferPage = (__ReferPageRoute as any).options?.component ?? (__ReferPageRoute as any).component;
 import type { User } from "../types";
 import type { Auth, User as FirebaseUser } from "firebase/auth";
 

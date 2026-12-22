@@ -2,12 +2,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { PageLoadingScreen } from "../components/layout/PageLoadingScreen";
-import { HelpPage } from "../routes/help";
-import { ProfilePage } from "../routes/profile";
-import { AccountSettingsPage } from "../routes/settings";
-import { LoginPage } from "../routes/login";
-import { SignUpPage } from "../routes/sign-up";
-import { ResetPasswordPage } from "../routes/reset-password";
+import { Route as __HelpPageRoute } from "../routes/help";
+const HelpPage = (__HelpPageRoute as any).options?.component ?? (__HelpPageRoute as any).component;
+import { Route as __ProfilePageRoute } from "../routes/profile";
+const ProfilePage = (__ProfilePageRoute as any).options?.component ?? (__ProfilePageRoute as any).component;
+import { Route as __AccountSettingsPageRoute } from "../routes/settings";
+const AccountSettingsPage = (__AccountSettingsPageRoute as any).options?.component ?? (__AccountSettingsPageRoute as any).component;
+import { Route as __LoginPageRoute } from "../routes/login";
+const LoginPage = (__LoginPageRoute as any).options?.component ?? (__LoginPageRoute as any).component;
+import { Route as __SignUpPageRoute } from "../routes/sign-up";
+const SignUpPage = (__SignUpPageRoute as any).options?.component ?? (__SignUpPageRoute as any).component;
+import { Route as __ResetPasswordPageRoute } from "../routes/reset-password";
+const ResetPasswordPage = (__ResetPasswordPageRoute as any).options?.component ?? (__ResetPasswordPageRoute as any).component;
 
 const mockAuthState = {
   user: null as any,

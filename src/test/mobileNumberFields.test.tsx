@@ -8,8 +8,10 @@ import {
 } from "../services/phoneVerificationService";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { CustomerRegistrationForm } from "../components/auth/CustomerRegistrationForm";
-import { LoginPage } from "../routes/login";
-import { AddressesPage } from "../routes/addresses";
+import { Route as __LoginPageRoute } from "../routes/login";
+const LoginPage = (__LoginPageRoute as any).options?.component ?? (__LoginPageRoute as any).component;
+import { Route as __AddressesPageRoute } from "../routes/addresses";
+const AddressesPage = (__AddressesPageRoute as any).options?.component ?? (__AddressesPageRoute as any).component;
 import { addressService } from "../services/addressService";
 
 const mocks = vi.hoisted(() => ({

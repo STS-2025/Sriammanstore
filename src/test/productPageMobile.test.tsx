@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { sortProductOptions, getNormalizedPackSize } from "../lib/productUtils";
 import { ProductImageZoomModal } from "../components/product/ProductImageZoomModal";
-import { ProductDetailsPage } from "../routes/product";
+import { Route as __ProductDetailsPageRoute } from "../routes/product";
+const ProductDetailsPage = (__ProductDetailsPageRoute as any).options?.component ?? (__ProductDetailsPageRoute as any).component;
 import type { Product } from "../types";
 
 const mockNavigate = vi.fn();

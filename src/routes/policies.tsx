@@ -25,7 +25,7 @@ export const Route = createFileRoute("/policies")({
   component: PoliciesPage,
 });
 
-export function PoliciesPage() {
+function PoliciesPage() {
   const { tab } = Route.useSearch();
   const activeTab = tab ?? "privacy";
   const navigate = useNavigate({ from: "/policies" });

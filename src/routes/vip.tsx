@@ -36,7 +36,7 @@ export const Route = createFileRoute("/vip")({
   component: VipPage,
 });
 
-export function VipPage() {
+function VipPage() {
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const userId = user?.id;
   const legacySassId = user?.legacySassId;

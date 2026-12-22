@@ -11,7 +11,8 @@ import {
 } from "../services/productionNotificationReader";
 import { apiClient } from "../services/apiClient";
 import { StorageAdapterError } from "../services/firestoreAdapter";
-import { NotificationsPage } from "../routes/notifications";
+import { Route as __NotificationsPageRoute } from "../routes/notifications";
+const NotificationsPage = (__NotificationsPageRoute as any).options?.component ?? (__NotificationsPageRoute as any).component;
 import { NotificationProvider } from "../context/NotificationContext";
 import { AuthProvider } from "../context/AuthContext";
 import type { NotificationItem, User } from "../types";

@@ -92,7 +92,7 @@ function getPendingGoogleCredential(error: unknown): AuthCredential | null {
     : null;
 }
 
-export function LoginPage() {
+function LoginPage() {
   const {
     user,
     sessionType,

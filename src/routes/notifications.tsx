@@ -84,7 +84,7 @@ const notificationIcons = {
   refundRejected: new URL("../assests/sri_amman_notification_icons/png/07_refunds/refund_request_rejected.png", import.meta.url).href,
 };
 
-export function NotificationsPage() {
+function NotificationsPage() {
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const {
     notifications,

@@ -8,7 +8,8 @@ import {
   productionOrderReader,
   setProductionOrderReaderOverride,
 } from "../services/productionOrderReader";
-import { OrdersPage } from "../routes/orders";
+import { Route as __OrdersPageRoute } from "../routes/orders";
+const OrdersPage = (__OrdersPageRoute as any).options?.component ?? (__OrdersPageRoute as any).component;
 import type { Order, User } from "../types";
 
 const { mockSearch, mockNavigate, mockRefreshNotifications, mockRefreshUser } = vi.hoisted(() => ({

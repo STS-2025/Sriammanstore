@@ -28,7 +28,7 @@ export const Route = createFileRoute("/sign-up")({
   component: SignUpPage,
 });
 
-export function SignUpPage() {
+function SignUpPage() {
   const { redirect, email, phone, countryCode, ref } = useSearch({ from: "/sign-up" });
   const { isLoading: authLoading, isResolvingIdentity } = useAuth();
 

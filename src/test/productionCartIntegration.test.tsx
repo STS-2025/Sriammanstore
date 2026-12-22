@@ -10,7 +10,8 @@ import {
 } from "../services/productionCartReader";
 import { apiClient } from "../services/apiClient";
 import { StorageAdapterError } from "../services/firestoreAdapter";
-import { CartPage } from "../routes/cart";
+import { Route as __CartPageRoute } from "../routes/cart";
+const CartPage = (__CartPageRoute as any).options?.component ?? (__CartPageRoute as any).component;
 import type { CartItem, Product, Address } from "../types";
 
 // Router mock

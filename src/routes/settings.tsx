@@ -28,7 +28,7 @@ const DEFAULT_PREFERENCES: CommunicationPreferences = {
   promoOffers: true,
 };
 
-export function AccountSettingsPage() {
+function AccountSettingsPage() {
   const { user, isLoading, isResolvingIdentity } = useAuth();
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [isSaved, setIsSaved] = useState(false);

@@ -36,7 +36,7 @@ export const Route = createFileRoute("/refer")({
 
 const INITIAL_VISIBLE_COUNT = 6;
 
-export function ReferPage() {
+function ReferPage() {
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
 
   const [referrals, setReferrals] = useState<ReferralFriend[]>([]);

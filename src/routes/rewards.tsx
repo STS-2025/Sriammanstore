@@ -40,7 +40,7 @@ export const Route = createFileRoute("/rewards")({
 
 type ActivityFilter = "all" | "earned" | "redeemed" | "expiring";
 
-export function RewardsPage() {
+function RewardsPage() {
   const { user, isLoading: authLoading, isResolvingIdentity, refreshUser } = useAuth();
 
   const [coinHistory, setCoinHistory] = useState<CoinTransaction[]>([]);

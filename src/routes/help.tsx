@@ -45,7 +45,7 @@ const FAQS = [
   },
 ];
 
-export function HelpPage() {
+function HelpPage() {
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const searchParams = useSearch({ from: "/help" });
   const [activeTab, setActiveTab] = useState<"faqs" | "report" | "request">(

@@ -132,7 +132,7 @@ export const Route = createFileRoute("/checkout")({
   component: CheckoutPage,
 });
 
-export function CheckoutPage() {
+function CheckoutPage() {
   const searchParams = useSearch({ from: "/checkout" });
   const navigate = useNavigate();
   const queryClient = useQueryClient();

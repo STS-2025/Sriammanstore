@@ -53,7 +53,8 @@ vi.mock("../services/authService", () => ({
   NO_PHONE_ACCOUNT_MESSAGE: "No account found",
 }));
 
-import { LoginPage, extractOtpDigits } from "../routes/login";
+import { Route as __LoginPageRoute, extractOtpDigits } from "../routes/login";
+const LoginPage = (__LoginPageRoute as any).options?.component ?? (__LoginPageRoute as any).component;
 
 async function renderOtpBoxes() {
   render(<LoginPage />);

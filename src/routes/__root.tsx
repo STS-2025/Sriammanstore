@@ -148,6 +148,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Sriman Smart Store" },
       { name: "description", content: "Farm-fresh groceries and wood-pressed oils delivered in 60 minutes." },
+      { name: "theme-color", content: "#0b7a53" },
             { property: "og:title", content: "Sriman Smart Store" },
       { property: "og:description", content: "Farm-fresh groceries delivered in 60 minutes." },
       { property: "og:type", content: "website" },
@@ -161,6 +162,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" },
       { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" },
+      { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "icon", href: favicon, type: "image/png" },
     ],
   }),
@@ -205,6 +207,14 @@ function NotificationRouteActivityWatcher() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+
+    void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((error: unknown) => {
+      console.error("Service worker registration failed", error);
+    });
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

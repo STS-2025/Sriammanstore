@@ -50,7 +50,7 @@ function wishlistEntryTime(value: unknown): number {
   return 0;
 }
 
-export function WishlistPage() {
+function WishlistPage() {
   const { user, isLoading: authLoading, isResolvingIdentity } = useAuth();
   const { addToCart, refreshCart } = useCart();
   const {

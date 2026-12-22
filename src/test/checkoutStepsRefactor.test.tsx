@@ -2,7 +2,8 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CheckoutPage } from "../routes/checkout";
+import { Route as __CheckoutPageRoute } from "../routes/checkout";
+const CheckoutPage = (__CheckoutPageRoute as any).options?.component ?? (__CheckoutPageRoute as any).component;
 import { addressService } from "../services/addressService";
 import {
   settingsService,

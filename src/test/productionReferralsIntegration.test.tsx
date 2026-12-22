@@ -14,7 +14,8 @@ import {
 } from "../services/productionReferralReader";
 import { apiClient } from "../services/apiClient";
 import { StorageAdapterError } from "../services/firestoreAdapter";
-import { ReferPage } from "../routes/refer";
+import { Route as __ReferPageRoute } from "../routes/refer";
+const ReferPage = (__ReferPageRoute as any).options?.component ?? (__ReferPageRoute as any).component;
 import { AuthProvider } from "../context/AuthContext";
 import type { ReferralFriend, User } from "../types";
 

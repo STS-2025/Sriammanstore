@@ -87,7 +87,7 @@ export const Route = createFileRoute("/addresses")({
   component: AddressesPage,
 });
 
-export function AddressesPage() {
+function AddressesPage() {
   const searchParams = useSearch({ from: "/addresses" });
   const navigate = useNavigate();
   const currentPath = useRouterState({ select: (state) => state.location.pathname });

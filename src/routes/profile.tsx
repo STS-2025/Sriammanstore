@@ -20,7 +20,7 @@ export const Route = createFileRoute("/profile")({
   component: ProfilePage,
 });
 
-export function ProfilePage() {
+function ProfilePage() {
   const { user, isLoading, isResolvingIdentity, updateProfile } = useAuth();
   const { language } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);

@@ -61,7 +61,7 @@ export const Route = createFileRoute("/cart")({
   component: CartPage,
 });
 
-export function CartPage() {
+function CartPage() {
   const {
     items,
     isLoading,

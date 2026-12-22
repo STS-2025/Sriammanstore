@@ -8,7 +8,8 @@ import { catalogDataSource } from "../services/catalogDataSource";
 import { apiClient } from "../services/apiClient";
 import { authManager } from "../services/authAdapter";
 import { normalizeLegacyOrder } from "../services/legacyOrderAdapter";
-import { OrdersPage } from "../routes/orders";
+import { Route as __OrdersPageRoute } from "../routes/orders";
+const OrdersPage = (__OrdersPageRoute as any).options?.component ?? (__OrdersPageRoute as any).component;
 import type { Order, Product, User } from "../types";
 
 const mockUser: User = {

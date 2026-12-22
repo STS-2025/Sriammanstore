@@ -1,9 +1,12 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { CheckoutPage } from "../routes/checkout";
-import { CartPage } from "../routes/cart";
-import { AddressesPage } from "../routes/addresses";
+import { Route as __CheckoutPageRoute } from "../routes/checkout";
+const CheckoutPage = (__CheckoutPageRoute as any).options?.component ?? (__CheckoutPageRoute as any).component;
+import { Route as __CartPageRoute } from "../routes/cart";
+const CartPage = (__CartPageRoute as any).options?.component ?? (__CartPageRoute as any).component;
+import { Route as __AddressesPageRoute } from "../routes/addresses";
+const AddressesPage = (__AddressesPageRoute as any).options?.component ?? (__AddressesPageRoute as any).component;
 import { addressService } from "../services/addressService";
 import { settingsService } from "../services/settingsService";
 import { productService } from "../services/productService";

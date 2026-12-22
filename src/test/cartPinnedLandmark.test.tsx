@@ -1,7 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import { CartPage } from "../routes/cart";
+import { Route as __CartPageRoute } from "../routes/cart";
+const CartPage = (__CartPageRoute as any).options?.component ?? (__CartPageRoute as any).component;
 import { CartProvider } from "../context/CartContext";
 import { LanguageProvider } from "../context/LanguageContext";
 import { addressService } from "../services/addressService";

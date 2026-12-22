@@ -23,7 +23,8 @@ import { normalizeProductImageSource } from "../components/product/OrderProductI
 import { supportService } from "../services/supportService";
 import { apiClient } from "../services/apiClient";
 import { StorageAdapterError } from "../services/firestoreAdapter";
-import { buildOrderTimeline, OrdersPage } from "../routes/orders";
+import { buildOrderTimeline, Route as __OrdersPageRoute } from "../routes/orders";
+const OrdersPage = (__OrdersPageRoute as any).options?.component ?? (__OrdersPageRoute as any).component;
 import type { Order, User } from "../types";
 
 // ── Router mock ──────────────────────────────────────────────────────────────

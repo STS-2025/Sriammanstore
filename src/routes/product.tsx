@@ -76,7 +76,7 @@ function resolveInitialOptionIndex(item: Product | null | undefined, requestedPr
   return sorted[0]?.originalIndex ?? 0;
 }
 
-export function ProductDetailsPage() {
+function ProductDetailsPage() {
   const searchParams = useSearch({ from: "/product" });
   const productId = searchParams.id || "prod_groundnut_oil";
 

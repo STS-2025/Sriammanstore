@@ -1,7 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
-import { LoginPage } from "../routes/login";
+import { Route as __LoginPageRoute } from "../routes/login";
+const LoginPage = (__LoginPageRoute as any).options?.component ?? (__LoginPageRoute as any).component;
 import { AuthProvider } from "../context/AuthContext";
 import { authManager } from "../services/authAdapter";
 
