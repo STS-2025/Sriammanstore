@@ -280,6 +280,9 @@ export interface OrderItem {
   unitSize: string;
   price: number;
   quantity: number;
+  /** Product tax metadata captured at order time for invoice display. */
+  hsnCode?: string;
+  gstRate?: number;
   /** Optional legacy image snapshot; omitted on new orders to keep documents compact and resolved via productId. */
   image?: string;
   /** Additional image fields preserved from historical order snapshots for fallback resolution. */
@@ -335,6 +338,7 @@ export interface Order {
   userId: string;
   customerName: string;
   phone: string;
+  buyerGstin?: string;
   status: OrderStatus;
   createdAt: string;
   updatedAt?: string;

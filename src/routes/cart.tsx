@@ -1423,11 +1423,11 @@ export function CartPage() {
                           <h3 className="font-headline-sm text-[15px] font-extrabold text-on-surface sm:text-base">
                             Select Delivery Address
                           </h3>
-                          {selectedAddress && (
+                          {/* {selectedAddress && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-primary/10 text-primary">
                               {selectedAddress.tag || "HOME"}
                             </span>
-                          )}
+                          )} */}
                         </div>
                         <p className="hidden sm:block text-[11px] text-on-surface-variant truncate">
                           {selectedAddress && addressServiceability ? (
@@ -1583,14 +1583,14 @@ export function CartPage() {
                         </div>
                       ) : (
                         <>
-                          {!selectedAddress && (
+                          {selectedAddress && (
                             <div
                               data-testid="select-address-cart-prompt"
                               className="rounded-2xl border border-amber-500/30 bg-amber-500/5 px-3 text-xs flex items-center gap-2 text-on-surface"
                             >
                               <span className="material-symbols-outlined text-amber-700 text-[12px]">touch_app</span>
                               <div>
-                                <p className="font-bold">Select a delivery address</p>
+                                <p className="font-bold">Click again to unselect</p>
                               </div>
                             </div>
                           )}
@@ -1802,15 +1802,23 @@ export function CartPage() {
                         </label>
                       )}
 
+                      <div className="mt-1 border-t border-outline-variant pt-3">
+                        <h4 className="text-xs font-extrabold text-on-surface sm:text-sm">
+                          Or Deliver to Current Location?
+                        </h4>
+                        <p className="mt-1 text-[11px] text-on-surface-variant">
+                          Use your current location or choose the exact point on a map.
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={openPinnedAddressPicker}
-                        className="flex w-full items-center justify-center gap-3 mt-3 rounded-lg border border-primary/40 bg-primary p-1.5 text-left transition-colors hover:bg-primary/90 cursor-pointer"
+                        className="flex w-full items-center justify-center gap-3 mt-2 rounded-lg border border-primary/40 bg-primary p-1.5 text-left transition-colors hover:bg-primary/90 cursor-pointer"
                       >
                         <span className="material-symbols-outlined text-white text-[15px]">pin_drop</span>
                         <span>
                           <span className="block text-xs font-bold text-white">
-                            Deliver to my Current Location
+                            Track Live Location
                           </span>
                           {/* <span className="mt-0.5 block text-[9px] text-on-surface-variant">
                             Use your current location or mark the delivery point on a map.
@@ -2327,9 +2335,12 @@ export function CartPage() {
               className="w-full max-w-sm rounded-3xl border border-outline-variant/20 bg-surface-container-lowest p-5 text-center shadow-2xl sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
-              <span className="material-symbols-outlined mb-2 inline-flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/10 text-amber-700" aria-hidden="true">
-                location_on
-              </span>
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/10" aria-hidden="true">
+                <span className="material-symbols-outlined inline-flex text-amber-700" aria-hidden="true">
+                  location_on
+                </span>
+              </div>
+              
               <h2 id="cart-current-location-notice-title" className="text-base font-extrabold text-on-surface">
                 Delivery address already selected
               </h2>

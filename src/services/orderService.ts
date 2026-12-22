@@ -295,6 +295,7 @@ export const orderService = {
     coinsRedeemed?: number;
     couponDiscount: number;
     totalAmount: number;
+    buyerGstin?: string;
     paymentDetails?: Record<string, any>;
   }): Promise<Order> {
     const cleanUserId = (params.userId || "").trim();
@@ -504,6 +505,22 @@ export const orderService = {
         }
       }),
     );
+    const itemTaxMetadata = await Promise.all(
+      params.cartItems.map(async (item) => {
+        try {
+          const product = await productService.getProductById(item.productId);
+          const option = product?.options[item.optionIndex];
+          const gstRate = option?.gstRate ?? product?.gstRate;
+          const hsnCode = option?.hsnCode ?? product?.hsnCode;
+          return {
+            ...(typeof gstRate === "number" && Number.isFinite(gstRate) ? { gstRate } : {}),
+            ...(hsnCode?.trim() ? { hsnCode: hsnCode.trim() } : {}),
+          };
+        } catch {
+          return {};
+        }
+      }),
+    );
 
     const submittedCustomerName = (params.customerName || "").trim();
     const isLocationPlaceholder = /^(current location|pinned delivery location|pinned location)$/i.test(submittedCustomerName);
@@ -520,6 +537,7 @@ export const orderService = {
       userId: cleanUserId,
       customerName: orderCustomerName || "Customer",
       phone: verifiedCanonicalPhone,
+      ...(params.buyerGstin ? { buyerGstin: params.buyerGstin.trim().toUpperCase() } : {}),
       status: "pending",
       createdAt: new Date().toISOString(),
       deliveryAddress: {
@@ -561,6 +579,7 @@ export const orderService = {
         unitSize: item.unitSize,
         price: item.price,
         quantity: item.quantity,
+        ...itemTaxMetadata[index],
       })),
       coinsRedeemed: coinsToDeduct,
       coinsUsed: coinsToDeduct,

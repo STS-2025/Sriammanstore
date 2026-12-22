@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModal";
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { formatAddressLines, formatAddressTagLabel } from "../lib/addressFormUtils";
+import { isValidIndianGstinFormat } from "../lib/gstinValidation";
 import { useTransientFlag } from "../hooks/useTransientAction";
 import {
   createRazorpayOrder,
@@ -260,6 +261,7 @@ export function CheckoutPage() {
   // Confirmation and payment form state
   const [includeGstin, setIncludeGstin] = useState(false);
   const [gstinNumber, setGstinNumber] = useState("");
+  const isGstinFormatValid = isValidIndianGstinFormat(gstinNumber);
   const [cardCvv, setCardCvv] = useState("");
   const [upiVerified, setUpiVerified] = useState(true);
   const [showPhoneVerificationModal, setShowPhoneVerificationModal] = useState(false);
@@ -494,6 +496,14 @@ export function CheckoutPage() {
   };
 
   const handleContinueToPayment = () => {
+    if (includeGstin && !isGstinFormatValid) {
+      toast.error(
+        gstinNumber.trim()
+          ? "Enter a valid 15-character Indian GSTIN."
+          : "Enter a GSTIN or turn off the GST bill option."
+      );
+      return;
+    }
     if (!validateDeliveryDetails() || !validateOrderLimits()) return;
     navigate({ to: "/checkout", search: { step: 3 } as any });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -516,6 +526,16 @@ export function CheckoutPage() {
 
   const handlePlaceOrder = async () => {
     if (isSubmitting) return;
+
+    if (includeGstin && !isGstinFormatValid) {
+      toast.error(
+        gstinNumber.trim()
+          ? "Enter a valid 15-character Indian GSTIN."
+          : "Enter a GSTIN or turn off the GST bill option."
+      );
+      navigate({ to: "/checkout", search: { step: 2 } as any });
+      return;
+    }
 
     if (!user || authLoading || isResolvingIdentity) {
       toast.info("Sign in or create an account to continue checkout. Your cart is saved.");
@@ -618,6 +638,7 @@ export function CheckoutPage() {
         coinsRedeemed: coinsRedeemed,
         couponDiscount: couponDiscount,
         totalAmount: finalTotal,
+        ...(includeGstin ? { buyerGstin: gstinNumber.trim().toUpperCase() } : {}),
         ...(paymentDetails ? { paymentDetails } : {}),
       });
 
@@ -1084,13 +1105,36 @@ export function CheckoutPage() {
                               Include GSTIN for Business Purchase (GST Bill)
                             </label>
                             {includeGstin && (
-                              <input
-                                type="text"
-                                value={gstinNumber}
-                                onChange={(event) => setGstinNumber(event.target.value.toUpperCase())}
-                                placeholder="Enter 15-digit GSTIN"
-                                className="mt-2 w-full max-w-sm rounded-xl border border-outline-variant/20 bg-white px-3 py-2 text-xs font-bold uppercase focus:outline-none focus:ring-1 focus:ring-primary"
-                              />
+                              <>
+                                <input
+                                  type="text"
+                                  value={gstinNumber}
+                                  onChange={(event) => setGstinNumber(event.target.value.toUpperCase())}
+                                  placeholder="Enter 15-digit GSTIN"
+                                  maxLength={15}
+                                  autoComplete="off"
+                                  aria-invalid={gstinNumber.trim().length > 0 && !isGstinFormatValid}
+                                  aria-describedby="gstin-format-help"
+                                  className={`mt-2 w-full max-w-sm rounded-xl border bg-white px-3 py-2 text-xs font-bold uppercase focus:outline-none focus:ring-1 focus:ring-primary ${
+                                    gstinNumber.trim().length > 0 && !isGstinFormatValid
+                                      ? "border-red-500"
+                                      : "border-outline-variant/20"
+                                  }`}
+                                />
+                                <p
+                                  id="gstin-format-help"
+                                  className={`mt-1 text-[11px] ${
+                                    gstinNumber.trim().length > 0 && !isGstinFormatValid
+                                      ? "text-red-700"
+                                      : "text-on-surface-variant"
+                                  }`}
+                                  aria-live="polite"
+                                >
+                                  {gstinNumber.trim().length > 0 && !isGstinFormatValid
+                                    ? "Enter a valid Indian GSTIN (15 characters, including its check character)."
+                                    : "GSTIN must match the Indian 15-character format."}
+                                </p>
+                              </>
                             )}
                           </div>
                         </div>

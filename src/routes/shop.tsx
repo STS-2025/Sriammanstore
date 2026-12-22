@@ -648,13 +648,6 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     }
     return mixedProducts;
   }, [filteredProducts, railCategories, sortOption]);
-  const categoryScopeProductCount = useMemo(
-    () => selectedCategories.length
-      ? allProducts.filter((product) => selectedCategories.includes(product.categorySlug)).length
-      : allProducts.length,
-    [allProducts, selectedCategories],
-  );
-
   // Reset browse/search state when the current selection has no products.
   const handleResetCatalog = () => {
     setSelectedCategories([]);
@@ -703,6 +696,14 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
     setIsAllItemsView(false);
     setActiveRailItem(categorySlug);
     window.requestAnimationFrame(() => scrollProductListTo(categorySlug));
+  };
+
+  const handleSelectDesktopCategory = (categorySlug: string) => {
+    setSelectedCategories([categorySlug]);
+    setSelectedSubcategories([]);
+    setIsOfferZoneSelected(false);
+    setIsAllItemsView(false);
+    setActiveRailItem(categorySlug);
   };
 
   const handleSelectOfferZone = () => {
@@ -1246,7 +1247,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
           </header>
 
           {/* Category navigation and products scroll independently on mobile. */}
-          <div className={`grid min-h-0 flex-1 items-stretch gap-1 overflow-hidden transition-[grid-template-columns] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] md:h-auto md:min-h-0 md:flex-none md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[28px_minmax(0,1fr)] sm:grid-cols-[28px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[128px_minmax(0,1fr)] lg:grid-cols-[144px_minmax(0,1fr)]"}`}>
+          <div className={`grid min-h-0 flex-1 items-stretch gap-1 overflow-hidden transition-[grid-template-columns] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] md:h-auto md:min-h-0 md:flex-none md:overflow-visible md:gap-4 lg:gap-5 ${isMobileRailCollapsed ? "grid-cols-[28px_minmax(0,1fr)] sm:grid-cols-[28px_minmax(0,1fr)] md:grid-cols-[160px_minmax(0,1fr)] lg:grid-cols-[176px_minmax(0,1fr)]" : "grid-cols-[96px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[160px_minmax(0,1fr)] lg:grid-cols-[176px_minmax(0,1fr)]"}`}>
             <div className="relative h-full min-h-0 w-full md:hidden">
             {isMobileRailCollapsed && (
               <button
@@ -1328,34 +1329,46 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
             </aside>
             </div>
 
-            <aside aria-label="Shop by subcategory" className="hidden max-h-[calc(100dvh-112px)] w-[120%] flex-col gap-2 overflow-y-auto overscroll-auto pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
+            <aside aria-label="Shop by category" className="hidden max-h-[calc(100dvh-112px)] w-full min-w-0 flex-col gap-2 overflow-y-auto overscroll-auto pb-2 pr-2 scrollbar-none md:sticky md:top-[100px] md:flex">
               <button
                 type="button"
-                aria-pressed={selectedSubcategories.length === 0}
-                onClick={() => handleSelectRailSubcategory()}
-                className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors ${selectedSubcategories.length === 0 ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+                aria-pressed={activeRailItem === "offers"}
+                onClick={handleSelectOfferZone}
+                className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors ${activeRailItem === "offers" ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
               >
-                <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-surface-container-low text-primary">
-                  <span className="material-symbols-outlined text-[26px]">apps</span>
+                <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-tertiary-container text-on-tertiary-container">
+                  <span className="material-symbols-outlined text-[26px]">local_offer</span>
+                </span>
+                <span className="line-clamp-2 text-[11px] font-bold leading-tight">Offer Zone</span>
+                <span className="text-[10px] text-on-surface-variant">{offerProductCount}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={selectedCategories.length === 0 && !isOfferZoneSelected}
+                onClick={handleSelectAllItems}
+                className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors ${selectedCategories.length === 0 && !isOfferZoneSelected ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
+              >
+                <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl bg-surface-container-low">
+                  <SmartImage src="/placeholders/all-items.svg" alt="" loading="lazy" className="h-full w-full object-cover" />
                 </span>
                 <span className="line-clamp-2 text-[11px] font-bold leading-tight">All items</span>
-                <span className="text-[10px] text-on-surface-variant">{categoryScopeProductCount}</span>
+                <span className="text-[10px] text-on-surface-variant">{allProducts.length}</span>
               </button>
-              {railSubcategories.map((subcategory) => {
-                const isActive = selectedSubcategories.some((selected) => selected.toLocaleLowerCase() === subcategory.name.toLocaleLowerCase());
+              {railCategories.map((category) => {
+                const isActive = selectedCategories.length === 1 && selectedCategories[0] === category.slug;
                 return (
                   <button
-                    key={subcategory.name}
+                    key={category.slug}
                     type="button"
                     aria-pressed={isActive}
-                    onClick={() => handleSelectRailSubcategory(subcategory.name)}
+                    onClick={() => handleSelectDesktopCategory(category.slug)}
                     className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors ${isActive ? "bg-primary/10 text-primary ring-1 ring-primary/25" : "text-on-surface-variant hover:bg-surface-container-low"}`}
                   >
                     <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl bg-surface-container-low">
-                      <SmartImage src={subcategory.image} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      <SmartImage src={category.image} alt="" loading="lazy" className="h-full w-full object-cover" />
                     </span>
-                    <span className="line-clamp-2 text-[11px] font-semibold leading-tight">{subcategory.name}</span>
-                    <span className="text-[10px] text-on-surface-variant">{subcategory.count}</span>
+                    <span className="line-clamp-2 text-[11px] font-semibold leading-tight">{t(category.name, category.tamilName)}</span>
+                    <span className="text-[10px] text-on-surface-variant">{category.count}</span>
                   </button>
                 );
               })}
@@ -1396,7 +1409,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               {loading ? (
                 <div
                   data-testid="shop-grid-skeleton"
-                  className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+                  className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
                 >
                   {[...Array(6)].map((_, i) => (
                     <div
@@ -1515,7 +1528,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                       ))
                     )}
                   </div>
-                  <div className="hidden grid-cols-3 gap-3 md:grid lg:grid-cols-4 xl:grid-cols-6">
+                  <div className="hidden grid-cols-2 gap-3 md:grid lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                     {visibleRailProducts.map((product, index) => (
                       <div
                         key={product.id}

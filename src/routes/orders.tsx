@@ -414,8 +414,128 @@ export function OrdersPage() {
       toast.error("Allow pop-ups to print or save this invoice.");
       return;
     }
-    const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character] || character));
-    printWindow.document.write(`<!doctype html><html><head><title>Order ${escapeHtml(order.orderId)} invoice</title><style>body{font:14px Arial,sans-serif;max-width:800px;margin:32px auto;color:#17211c}h1{color:#005f3f}table{width:100%;border-collapse:collapse;margin:24px 0}th,td{padding:10px;border-bottom:1px solid #ddd;text-align:left}.right{text-align:right}.muted{color:#68736d}.total{font-size:18px;font-weight:bold;color:#005f3f}</style></head><body><h1>Sriman Smart Store</h1><h2>Order invoice — ${escapeHtml(order.orderId)}</h2><p class="muted">${escapeHtml(formatDate(order.createdAt, true) || "")}</p><p>${escapeHtml(order.customerName)} · ${escapeHtml(order.phone)}</p><p>${escapeHtml(order.deliveryAddress.houseNo)} ${escapeHtml(order.deliveryAddress.street)}, ${escapeHtml(order.deliveryAddress.city)} ${escapeHtml(order.deliveryAddress.pincode)}</p><p>Payment: ${escapeHtml(order.payment.method)} (${escapeHtml(order.payment.status)})</p><table><thead><tr><th>Item</th><th>Variant</th><th>Qty</th><th class="right">Unit</th><th class="right">Subtotal</th></tr></thead><tbody>${order.items.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(`${item.unitSize} ${item.unit}`.trim())}</td><td>${item.quantity}</td><td class="right">${money(item.price)}</td><td class="right">${money(item.price * item.quantity)}</td></tr>`).join("")}</tbody></table><p>Item subtotal: ${money(order.pricingSummary.subtotal)}</p>${order.pricingSummary.productSavings ? `<p>Product savings: −${money(order.pricingSummary.productSavings)}</p>` : ""}${order.pricingSummary.couponDiscount ? `<p>Coupon discount: −${money(order.pricingSummary.couponDiscount)}</p>` : ""}${order.pricingSummary.coinDiscount ? `<p>Coin discount: −${money(order.pricingSummary.coinDiscount)}</p>` : ""}<p>Delivery fee: ${money(order.pricingSummary.deliveryFee)}</p><p class="total">Order total: ${money(order.pricingSummary.totalAmount)}</p><script>window.onload=()=>window.print()</script></body></html>`);
+    const escapeHtml = (value: unknown) =>
+      String(value ?? "").replace(/[&<>"']/g, (character) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+          character
+        ] || character,
+      );
+    const invoiceDate = formatDate(order.createdAt, true) || "—";
+    const rows = order.items
+      .map((item, index) => {
+        const lineTotal = item.price * item.quantity;
+        const hasTaxRate = typeof item.gstRate === "number" && item.gstRate >= 0;
+        const taxableValue = hasTaxRate ? lineTotal / (1 + item.gstRate! / 100) : null;
+        const taxAmount = taxableValue === null ? null : lineTotal - taxableValue;
+        return `<tr>
+          <td class="center">${index + 1}</td>
+          <td><strong>${escapeHtml(item.name)}</strong><span class="subline">${escapeHtml(`${item.unitSize} ${item.unit}`.trim())}</span></td>
+          <td>${escapeHtml(item.hsnCode || "—")}</td>
+          <td class="center">${item.quantity}</td>
+          <td class="number">${money(item.price)}</td>
+          <td class="number">${taxableValue === null ? "—" : money(taxableValue)}</td>
+          <td class="center">${hasTaxRate ? `${item.gstRate}%` : "—"}</td>
+          <td class="number">${taxAmount === null ? "—" : money(taxAmount)}</td>
+          <td class="number strong">${money(lineTotal)}</td>
+        </tr>`;
+      })
+      .join("");
+    const discountTotal =
+      (order.pricingSummary.productSavings || 0) +
+      (order.pricingSummary.couponDiscount || 0) +
+      (order.pricingSummary.coinDiscount || 0);
+    const taxTotal = order.items.reduce((sum, item) => {
+      if (typeof item.gstRate !== "number" || item.gstRate < 0) return sum;
+      const lineTotal = item.price * item.quantity;
+      return sum + lineTotal - lineTotal / (1 + item.gstRate / 100);
+    }, 0);
+    const address = order.deliveryAddress;
+    const deliveryAddress = [address.houseNo, address.street, address.landmark, address.city, address.pincode]
+      .filter(Boolean)
+      .join(", ");
+
+    printWindow.document.write(`<!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>Tax invoice ${escapeHtml(order.orderId)}</title>
+          <style>
+            *{box-sizing:border-box}body{margin:0;background:#eef1f4;color:#1c2230;font:12px Arial,sans-serif}
+            .page{width:210mm;min-height:297mm;margin:24px auto;padding:12mm;background:#fff;border:1px solid #d4d8df}
+            .topline{height:8px;background:#168c86;margin:-12mm -12mm 8mm}
+            .titlebar{display:flex;align-items:flex-end;justify-content:space-between;border-bottom:2px solid #26234f;padding-bottom:12px}
+            h1{margin:0;color:#26234f;font-size:27px;letter-spacing:.4px}.subtitle{margin-top:5px;color:#566171;font-size:11px}
+            .badge{border:1px solid #26234f;color:#26234f;padding:7px 12px;font-size:11px;font-weight:bold;letter-spacing:1.2px}
+            .meta{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid #aeb5c0;margin-top:12px}
+            .meta div{padding:8px 10px;border-right:1px solid #aeb5c0}.meta div:last-child{border-right:0}
+            .label{display:block;color:#687282;font-size:9px;font-weight:bold;letter-spacing:.45px;text-transform:uppercase;margin-bottom:4px}
+            .parties{display:grid;grid-template-columns:1fr 1fr;margin-top:12px;border:1px solid #aeb5c0}
+            .party{padding:10px 12px;min-height:100px}.party+ .party{border-left:1px solid #aeb5c0}
+            .party h2{font-size:11px;margin:0 0 8px;color:#26234f;text-transform:uppercase;letter-spacing:.6px}
+            .party p{margin:3px 0;line-height:1.4}.gstin{font-weight:bold;letter-spacing:.5px}
+            table{width:100%;border-collapse:collapse;margin-top:14px;font-size:10px}
+            thead{background:#e7f2f1;color:#202a38}th,td{border:1px solid #aeb5c0;padding:7px 6px;vertical-align:top}
+            th{text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.2px}td.center,th.center{text-align:center}
+            td.number,th.number{text-align:right;white-space:nowrap}.subline{display:block;margin-top:4px;color:#697384;font-size:9px}.strong{font-weight:bold}
+            .summary{display:grid;grid-template-columns:1fr 230px;gap:16px;margin-top:12px;align-items:start}
+            .note{border:1px solid #aeb5c0;padding:10px;color:#485365;line-height:1.5}.totals{width:100%;border-collapse:collapse;margin:0}
+            .totals td{padding:6px 8px}.totals td:last-child{text-align:right;white-space:nowrap}.grand td{background:#26234f;color:#fff;font-size:13px;font-weight:bold}
+            .words{margin-top:12px;padding:9px 10px;border:1px solid #aeb5c0}.words strong{color:#26234f}
+            .footer{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;border:1px solid #aeb5c0;min-height:90px}
+            .footer div{padding:10px}.footer div+div{border-left:1px solid #aeb5c0;text-align:right;display:flex;flex-direction:column;justify-content:space-between}
+            .signature{border-top:1px solid #697384;padding-top:6px!important;margin:48px 0 0 auto;min-width:170px;text-align:center;color:#586273;font-size:10px}
+            .endnote{text-align:center;color:#687282;font-size:9px;margin-top:12px}
+            @page{size:A4;margin:0}@media print{body{background:white}.page{width:auto;min-height:297mm;margin:0;border:0;padding:12mm;box-shadow:none}.topline{print-color-adjust:exact;-webkit-print-color-adjust:exact}.grand td{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+          </style>
+        </head>
+        <body>
+          <main class="page">
+            <div class="topline"></div>
+            <header class="titlebar">
+              <div><h1>TAX INVOICE</h1><div class="subtitle">Original for recipient</div></div>
+              <div class="badge">GST BILL</div>
+            </header>
+            <section class="meta">
+              <div><span class="label">Invoice number</span><strong>${escapeHtml(order.orderId)}</strong></div>
+              <div><span class="label">Invoice date</span><strong>${escapeHtml(invoiceDate)}</strong></div>
+              <div><span class="label">Payment</span><strong>${escapeHtml(`${order.payment.method} · ${order.payment.status}`)}</strong></div>
+            </section>
+            <section class="parties">
+              <div class="party">
+                <h2>Bill to</h2>
+                <p><strong>${escapeHtml(order.customerName)}</strong></p>
+                <p>${escapeHtml(order.phone)}</p>
+                ${order.buyerGstin ? `<p class="gstin">GSTIN: ${escapeHtml(order.buyerGstin)}</p>` : ""}
+              </div>
+              <div class="party">
+                <h2>Delivery address</h2>
+                <p>${escapeHtml(deliveryAddress || "—")}</p>
+              </div>
+            </section>
+            <table>
+              <thead><tr><th class="center">#</th><th>Product / service</th><th>HSN / SAC</th><th class="center">Qty</th><th class="number">Rate</th><th class="number">Taxable value</th><th class="center">GST</th><th class="number">GST amount</th><th class="number">Total</th></tr></thead>
+              <tbody>${rows}</tbody>
+              <tfoot><tr><td colspan="3"><strong>Items total</strong></td><td class="center"><strong>${order.items.reduce((sum, item) => sum + item.quantity, 0)}</strong></td><td></td><td></td><td></td><td class="number"><strong>${money(taxTotal)}</strong></td><td class="number strong">${money(order.items.reduce((sum, item) => sum + item.price * item.quantity, 0))}</td></tr></tfoot>
+            </table>
+            <section class="summary">
+              <div class="note"><strong>Order details</strong><br />Order reference: ${escapeHtml(order.orderId)}<br />Prices include applicable GST where product tax details are available.</div>
+              <table class="totals">
+                <tbody>
+                  <tr><td>Items subtotal</td><td>${money(order.pricingSummary.subtotal)}</td></tr>
+                  ${discountTotal ? `<tr><td>Discounts</td><td>−${money(discountTotal)}</td></tr>` : ""}
+                  <tr><td>Delivery</td><td>${money(order.pricingSummary.deliveryFee)}</td></tr>
+                  <tr class="grand"><td>Total amount</td><td>${money(order.pricingSummary.totalAmount)}</td></tr>
+                </tbody>
+              </table>
+            </section>
+            <div class="words"><span class="label">Amount paid / due</span><strong>${money(order.pricingSummary.totalAmount)}</strong></div>
+            <footer class="footer"><div><strong>Terms and conditions</strong><p>Thank you for shopping with us.</p></div><div><span>For the seller</span><span class="signature">Authorised signatory</span></div></footer>
+            <div class="endnote">Computer generated invoice</div>
+          </main>
+          <script>window.onload=()=>window.print()</script>
+        </body>
+      </html>`);
     printWindow.document.close();
   };
 
