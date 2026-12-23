@@ -13,7 +13,7 @@ import {
 } from "../../hooks/useMobileScrollHide";
 import { useMobileViewCartOverlay } from "../../hooks/useMobileViewCartOverlay";
 
-export function BottomNav() {
+export function BottomNav({ hideOnDesktop = false }: { hideOnDesktop?: boolean } = {}) {
   const { cartCount, cartSubtotal } = useCart();
   const mobileCartTargetRef = useRef<HTMLSpanElement>(null);
   const viewCartIconRef = useRef<HTMLSpanElement>(null);
@@ -125,7 +125,11 @@ export function BottomNav() {
 
     setIsMobileSearchOpen(true);
 
-    if (currentPath === "/shop" && !isMobileScrolledPastTop) {
+    if (
+      window.matchMedia("(max-width: 767px)").matches &&
+      currentPath === "/shop" &&
+      !isMobileScrolledPastTop
+    ) {
       const inlineInput = document.getElementById("shop-product-search-input");
       if (inlineInput instanceof HTMLInputElement) {
         inlineInput.focus({ preventScroll: true });
@@ -192,7 +196,7 @@ export function BottomNav() {
       {/* 5-Tab & Mobile Bottom Navigation */}
       <nav
         aria-label="Primary navigation"
-        className={`fixed inset-x-0 bottom-0 z-50 border-t border-outline-variant/20 bg-surface-container-lowest px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:px-6 md:pt-2 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${
+        className={`fixed inset-x-0 bottom-0 z-50 border-t border-outline-variant/20 bg-surface-container-lowest px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:px-6 md:pt-2 md:pb-[calc(0.5rem+env(safe-area-inset-bottom))] ${hideOnDesktop ? "md:hidden" : ""} ${
           isMobileScrollDirectionHidden
             ? "translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
             : "translate-y-0 opacity-100"

@@ -127,7 +127,11 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const isMobileScrollHidden = useMobileScrollHide({
     resetKey: currentPath,
     enabled: shouldEnableMobileScrollHide(currentPath),
-    paused: isAddressPickerOpen || isMobileSearchFocused || isMobileSearchOpen,
+    paused:
+      isAddressPickerOpen ||
+      isMobileSearchFocused ||
+      isMobileSearchOpen ||
+      (isHomePage && isDesktopSearchFocused),
     mode:
       currentPath === "/"
         ? "scroll-up"
@@ -736,9 +740,16 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleOpenMobileSearch = () => {
-      const activePath = window.location.pathname;
-      if (isHomePageProp && activePath !== "/") return;
       showMobileScrollChrome();
+      if (window.matchMedia("(min-width: 768px)").matches) {
+        if (desktopSearchInputRef.current) {
+          desktopSearchInputRef.current.focus({ preventScroll: true });
+        } else {
+          navigate({ to: "/shop", search: { focusSearch: true } as any });
+        }
+        window.dispatchEvent(new CustomEvent(MOBILE_SEARCH_STATE_EVENT, { detail: false }));
+        return;
+      }
       setIsMobileSearchOpen(true);
       setMobileSearchFocusTick((tick) => tick + 1);
     };
@@ -754,7 +765,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
       window.removeEventListener(OPEN_MOBILE_SEARCH_EVENT, handleOpenMobileSearch);
       window.removeEventListener(CLOSE_MOBILE_SEARCH_EVENT, handleCloseMobileSearch);
     };
-  }, [isHomePageProp]);
+  }, [navigate]);
 
   const getLocalAreaName = (address: Address | null) => {
     if (!address) return "Add delivery address";
@@ -775,7 +786,7 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
     <header
       className={`fixed top-0 left-0 w-full z-50 pt-[env(safe-area-inset-top)] md:pt-0 emerald-editorial-header text-white transition-[translate,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
         isMobileScrollHidden
-          ? "-translate-y-full opacity-0 pointer-events-none md:translate-y-0 md:opacity-100 md:pointer-events-auto"
+          ? `-translate-y-full opacity-0 pointer-events-none ${isHomePage ? "" : "md:translate-y-0 md:opacity-100 md:pointer-events-auto"}`
           : "translate-y-0 opacity-100"
       }`}
     >
@@ -816,8 +827,8 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             : "grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto]"
         } items-center gap-x-1.5 gap-y-1 sm:gap-x-2 md:flex md:flex-row md:items-center md:justify-between md:gap-3 lg:gap-4 transition-[min-height] duration-300 ease-out ${
           isHeaderCompact
-            ? "min-h-[112px] md:h-[72px] lg:h-16"
-            : "min-h-[116px] md:h-20"
+            ? "min-h-[112px] md:min-h-0 md:h-[72px] lg:h-16"
+            : "min-h-[116px] md:min-h-0 md:h-20"
         }`}
       >
         {/* Left Brand Zone: Back button + Emblem + Brand Title + Tagline + Divider */}

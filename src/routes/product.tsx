@@ -272,7 +272,7 @@ function ProductDetailsPage() {
           </div>
         </main>
         <StoreFooter />
-        <BottomNav />
+        <BottomNav hideOnDesktop />
       </div>
     );
   }
@@ -304,7 +304,7 @@ function ProductDetailsPage() {
           </div>
         </main>
         <StoreFooter />
-        <BottomNav />
+        <BottomNav hideOnDesktop />
       </div>
     );
   }
@@ -326,7 +326,7 @@ function ProductDetailsPage() {
           </Link>
         </main>
         <StoreFooter />
-        <BottomNav />
+        <BottomNav hideOnDesktop />
       </div>
     );
   }
@@ -502,7 +502,7 @@ function ProductDetailsPage() {
         >
           <div className="grid grid-cols-1 gap-2 md:gap-4 lg:grid-cols-12 lg:gap-5 items-start">
             {/* Gallery Column (Top half of mobile viewport) */}
-            <div className="relative lg:col-span-6 flex flex-col lg:flex-row items-stretch lg:items-start gap-2 sm:gap-3">
+            <div className="relative lg:col-span-5 flex flex-col lg:flex-row items-stretch lg:items-start gap-2 sm:gap-3">
               <div className="order-1 lg:order-2 relative min-w-0 w-full lg:flex-1 bg-surface-container-lowest rounded-3xl shadow-sm overflow-hidden group border border-outline-variant/20">
                 <div
                   data-testid="product-hero-actions"
@@ -637,7 +637,7 @@ function ProductDetailsPage() {
             </div>
 
             {/* Product Meta Column (Bottom half on mobile) */}
-            <div className="flex min-w-0 flex-col gap-1.5 sm:gap-3 lg:col-span-6">
+            <div className="flex min-w-0 flex-col gap-1.5 sm:gap-3 lg:col-span-7">
               {/* Brand & Title */}
               <div className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center justify-between gap-1">
@@ -692,7 +692,7 @@ function ProductDetailsPage() {
               </div>
 
               {/* Pack Size / Variant Selector */}
-              <div className="flex flex-col mt-3 gap-1.5 sm:gap-2">
+              <div className="flex flex-col gap-1.5 sm:gap-2">
                 <div className="flex items-center justify-between">
                   <label className="font-headline-sm text-[11px] sm:text-xs font-bold text-on-surface uppercase tracking-wider">
                     Selected Pack Size:{" "}
@@ -1380,7 +1380,7 @@ function ProductDetailsPage() {
       />
 
       <StoreFooter />
-      <BottomNav />
+      <BottomNav hideOnDesktop />
     </div>
   );
 }

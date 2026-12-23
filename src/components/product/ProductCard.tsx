@@ -304,7 +304,7 @@ export function ProductCard({
 
   return (
     <>
-    <div className={`flex h-full flex-col rounded-2xl bg-linear-to-br from-emerald-100/75 via-emerald-100/5 to-yellow-100/60 p-[1.5px] shadow-xs ${className}`}>
+    <div className={`flex h-full flex-col rounded-2xl bg-linear-to-br from-emerald-100/35 via-emerald-100/5 to-yellow-100/40 p-[1.5px] shadow-xs ${className}`}>
     <div
       ref={cardRootRef}
       data-product-card-root

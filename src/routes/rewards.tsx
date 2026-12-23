@@ -488,7 +488,7 @@ function RewardsPage() {
           {/* Middle Two Columns: Ledger & Referral */}
           <div className="mb-8 grid grid-cols-1 gap-4 lg:mb-16 lg:grid-cols-12 lg:gap-8">
             {/* Left Column: Coins Ledger & Activity (7 Cols) */}
-            <div className="rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8">
+            <div className="rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-4 shadow-sm sm:rounded-3xl sm:p-6 md:p-8 lg:col-span-7">
               <div className="mb-3 flex items-center justify-between sm:mb-4">
                 <div>
                   <h3 className="font-headline-lg text-base font-bold text-on-surface sm:text-lg">

@@ -409,7 +409,7 @@ function WishlistPage() {
           </nav>
 
           {/* Heading & VIP Callout Bar */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 mb-2">
+          <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-4">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
               </div>
@@ -419,7 +419,7 @@ function WishlistPage() {
             </div>
 
             {/* VIP Member Savings Badge Card */}
-            <div className="hidden sm:flex shrink-0 items-center gap-3 bg-amber-500/10 border border-amber-500/25 rounded-2xl px-4 py-2.5 shadow-sm">
+            {/* <div className="hidden sm:flex shrink-0 items-center gap-3 bg-amber-500/10 border border-amber-500/25 rounded-2xl px-4 py-2.5 shadow-sm">
               <div className="w-9 h-9 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-700 text-lg font-bold">
                 🪙
               </div>
@@ -433,11 +433,11 @@ function WishlistPage() {
                     : "Exclusive Club Savings Available"}
                 </span>
               </div>
-            </div>
+            </div> */}
           </div>
 
           {/* Folder picker and sort control */}
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+          <div className="flex items-center justify-between gap-2 border-b border-outline-variant/15 pb-3 lg:justify-start lg:gap-4">
             <div className="relative min-w-0 flex-1 sm:flex-none sm:w-72">
               <button
                 type="button"
@@ -499,7 +499,7 @@ function WishlistPage() {
             <p className="mb-4 hidden text-xs text-on-surface-variant sm:block">{activeCollectionObj.description}</p>
           )}
           {/* Search, Sort & Batch Action Control Bar */}
-          <div className="flex flex-row items-center gap-2 sm:justify-between sm:gap-3 mb-2">
+          <div className="mb-2 flex flex-row items-center gap-2 sm:justify-between sm:gap-3 lg:justify-start">
             {/* Search Input */}
             <div className="relative min-w-0 flex-1 sm:max-w-md">
               <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-outline text-[16px] sm:left-3.5 sm:text-[18px]">
@@ -600,7 +600,7 @@ function WishlistPage() {
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-space-md mb-16">
+            <div className="mb-16 grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-space-md lg:grid-cols-[repeat(auto-fit,minmax(250px,300px))]">
               {sortedItems.map((item) => {
                 const sourceProduct = item.catalogProd;
                 const cardProduct: Product = sourceProduct

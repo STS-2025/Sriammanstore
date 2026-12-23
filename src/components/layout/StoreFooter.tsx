@@ -79,12 +79,12 @@ export function StoreFooter() {
                 </Link>
               </li>
               <li>
-                <Link to="/help" className="hover:text-primary transition-colors">
+                <Link to="/help" search={{ tab: "report" }} className="hover:text-primary transition-colors">
                   Report a Problem
                 </Link>
               </li>
               <li>
-                <Link to="/help" className="hover:text-primary transition-colors">
+                <Link to="/help" search={{ tab: "request" }} className="hover:text-primary transition-colors">
                   Request a Product
                 </Link>
               </li>

@@ -1017,7 +1017,7 @@ function CartPage() {
       <StoreHeader />
 
       <main className="w-full pt-20 bg-surface min-h-[calc(100vh-80px)]">
-        <div className="max-w-[1320px] mx-auto px-margin-desktop pt-1 pb-space-xl sm:py-space-xl">
+        <div className="max-w-[1320px] mx-auto px-margin-desktop pt-4 pb-space-xl sm:py-space-xl">
           {guestCartSyncError && (
             <div role="alert" className="mb-4 flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
               <p>{guestCartSyncError} Your saved guest cart has not been deleted.</p>
@@ -1064,36 +1064,6 @@ function CartPage() {
               </div>
             </div>
 
-            {/* Checkout Progress Bar (Cart Step) */}
-            <div className="flex w-full h-3.75 flex-col items-end hidden md:block md:w-auto md:flex-row md:items-center md:gap-4">
-              {items.length > 0 && (
-                <div className="hidden md:block">
-                  <CheckoutProgressBar
-                    currentStep={1}
-                    combinedCheckout
-                    cartItemCount={cartCount}
-                    selectedAddressText={
-                      selectedAddress
-                        ? `${selectedAddress.city}, ${selectedAddress.pincode}`
-                        : "Choose delivery address below"
-                    }
-                    onStepClick={(step) => {
-                      if (step === 2) void handleProceedToCheckout();
-                    }}
-                    canNavigateToStep={(step) =>
-                      step === 1 ||
-                      (step === 2 &&
-                        items.length > 0 &&
-                        !!user &&
-                        !!selectedAddress &&
-                        !!addressServiceability?.eligible &&
-                        !isGuestCartSyncing &&
-                        !guestCartSyncError)
-                    }
-                  />
-                </div>
-              )}
-            </div>
           </div>
 
           {/* Distinct Cart Loading States: Failure vs Genuinely Empty vs Populated */}
@@ -1156,7 +1126,7 @@ function CartPage() {
             /* Desktop Two-Column Layout */
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Cart Items and Quick Add */}
-              <div className="contents lg:block lg:col-span-8 lg:space-y-6">
+              <div className="contents lg:block lg:col-span-7 lg:space-y-6">
                 {/* Step 1: Cart Items */}
                 <div className="order-1 bg-surface-container-lowest border border-outline-variant/15 rounded-3xl p-1 pr-2 sm:p-6 shadow-sm">
                   {/* Cart Items List (scrollable on mobile after ~6 products, chaining page scroll at ends) */}
@@ -1412,7 +1382,35 @@ function CartPage() {
               </div>
 
               {/* RIGHT COLUMN: Delivery Address, Recipient Phone, Delivery Slot, Bill Summary */}
-              <div className="contents lg:block lg:col-span-4 lg:space-y-6">
+              <div className="contents lg:block lg:col-span-5 lg:space-y-6">
+                {/* Keep checkout progress with the delivery steps it describes. */}
+                {items.length > 0 && (
+                  <div className="hidden lg:block">
+                    <CheckoutProgressBar
+                      currentStep={1}
+                      combinedCheckout
+                      cartItemCount={cartCount}
+                      selectedAddressText={
+                        selectedAddress
+                          ? `${selectedAddress.city}, ${selectedAddress.pincode}`
+                          : "Choose delivery address below"
+                      }
+                      onStepClick={(step) => {
+                        if (step === 2) void handleProceedToCheckout();
+                      }}
+                      canNavigateToStep={(step) =>
+                        step === 1 ||
+                        (step === 2 &&
+                          items.length > 0 &&
+                          !!user &&
+                          !!selectedAddress &&
+                          !!addressServiceability?.eligible &&
+                          !isGuestCartSyncing &&
+                          !guestCartSyncError)
+                      }
+                    />
+                  </div>
+                )}
                 {/* Delivery address sits immediately before delivery speed & slot so express availability reflects the address. */}
                 <section id="cart-delivery-address" className="scroll-mt-24 order-2 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 pt-2 shadow-sm sm:p-6">
                   <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">

@@ -71,6 +71,7 @@ function HelpPage() {
   const [requestJustSent, triggerRequestJustSent] = useTransientFlag(2200);
 
   useEffect(() => {
+    if (searchParams.tab) setActiveTab(searchParams.tab);
     if (searchParams.tab === "request") {
       requestSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
