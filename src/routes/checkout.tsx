@@ -29,7 +29,6 @@ import { PhoneVerificationModal } from "../components/auth/PhoneVerificationModa
 import { getBookableDeliverySlots } from "../lib/deliverySlots";
 import { formatAddressLines, formatAddressTagLabel } from "../lib/addressFormUtils";
 import { isValidIndianGstinFormat } from "../lib/gstinValidation";
-import { useTransientFlag } from "../hooks/useTransientAction";
 import {
   createRazorpayOrder,
   loadRazorpayCheckoutScript,
@@ -162,7 +161,6 @@ function CheckoutPage() {
     verifiedOrderDeliveryPhone: contextVerifiedOrderDeliveryPhone,
     selectedSlotId,
     paymentMethod,
-    selectedUpiId,
     isLoading: cartLoading,
     isGuestCartSyncing,
     guestCartSyncError,
@@ -223,7 +221,6 @@ function CheckoutPage() {
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   const [placedOrderEarnedCoins, setPlacedOrderEarnedCoins] = useState(0);
   const [orderAnimationStage, setOrderAnimationStage] = useState<"idle" | "processing" | "celebration">("idle");
-  const [copiedUpiId, triggerCopiedUpiId] = useTransientFlag(1500);
 
   useEffect(() => {
     if (
@@ -263,7 +260,6 @@ function CheckoutPage() {
   const [gstinNumber, setGstinNumber] = useState("");
   const isGstinFormatValid = isValidIndianGstinFormat(gstinNumber);
   const [cardCvv, setCardCvv] = useState("");
-  const [upiVerified, setUpiVerified] = useState(true);
   const [showPhoneVerificationModal, setShowPhoneVerificationModal] = useState(false);
   const [localVerifiedOrderDeliveryPhone, setLocalVerifiedOrderDeliveryPhone] =
     useState<VerifiedOrderDeliveryPhoneState | null>(null);
@@ -688,10 +684,8 @@ function CheckoutPage() {
 
       if (paymentMethod === "cod") {
         await placeOrderInternal(false, "cod");
-      } else if (paymentMethod === "upi") {
-        await placeOrderInternal(false, "upi");
       } else {
-        // Online Payment via Razorpay Standard Checkout
+        // Use Razorpay Checkout for online payments, including UPI intent.
         const razorpayKey =
           (import.meta.env["VITE_RAZORPAY_KEY_ID"] as string | undefined)?.trim() || "";
         if (!razorpayKey) {
@@ -720,7 +714,7 @@ function CheckoutPage() {
           currency: orderSession.currency,
           order_id: orderSession.order_id,
           name: "Sriman Smart Store",
-          description: `Order Payment (${items.length} items)`,
+          description: `${paymentMethod === "upi" ? "UPI payment" : "Order payment"} (${items.length} items)`,
           handler: async (response) => {
             setIsSubmitting(true);
             setOrderAnimationStage("processing");
@@ -730,8 +724,9 @@ function CheckoutPage() {
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_signature: response.razorpay_signature,
               });
-              await placeOrderInternal(true, "online", {
+              await placeOrderInternal(true, paymentMethod === "upi" ? "upi" : "online", {
                 gateway: "razorpay",
+                method: paymentMethod === "upi" ? "upi" : paymentMethod,
                 paymentId: verification.payment_id,
                 transactionId: verification.payment_id,
                 razorpayOrderId: verification.order_id,
@@ -1248,10 +1243,10 @@ function CheckoutPage() {
                             <div className="flex items-start sm:items-center justify-between gap-3">
                               <div>
                                 <span className="text-[10px] uppercase tracking-wider font-extrabold text-on-surface-variant block">
-                                  Pay to
+                                  Pay securely with Razorpay
                                 </span>
                                 <span className="font-headline-sm text-xs font-extrabold text-on-surface">
-                                  {paymentConfig.merchantName}
+                                  Choose your UPI app at checkout
                                 </span>
                               </div>
                               <div className="text-right">
@@ -1264,65 +1259,10 @@ function CheckoutPage() {
                               </div>
                             </div>
 
-                            {/* Merchant UPI ID & Copy Button */}
-                            <div className="flex items-center justify-between gap-2 sm:gap-3 p-2.5 sm:p-3 rounded-xl bg-surface border border-outline-variant/25">
-                              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-                                <span className="material-symbols-outlined text-primary text-[20px]">
-                                  qr_code_2
-                                </span>
-                                <div className="min-w-0">
-                                  <span className="text-[10px] text-outline font-bold block">
-                                    Merchant UPI ID
-                                  </span>
-                                  <span className="block break-all font-mono text-[10px] sm:text-xs font-black text-on-surface select-all">
-                                    {paymentConfig.merchantUpiId}
-                                  </span>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (navigator?.clipboard?.writeText) {
-                                    void navigator.clipboard.writeText(paymentConfig.merchantUpiId);
-                                  }
-                                  triggerCopiedUpiId();
-                                  toast.success("Merchant UPI ID copied!");
-                                }}
-                                title="Copy UPI ID"
-                                className={`shrink-0 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                                  copiedUpiId
-                                    ? "action-copy-confetti bg-emerald-100 text-emerald-800 ring-1 ring-emerald-400/50"
-                                    : "bg-primary/10 text-primary hover:bg-primary/20"
-                                }`}
-                              >
-                                <span className="material-symbols-outlined text-[14px]">
-                                  {copiedUpiId ? "check" : "content_copy"}
-                                </span>
-                                <span className={copiedUpiId ? "inline" : "hidden sm:inline"}>
-                                  {copiedUpiId ? "Copied" : "Copy"}
-                                </span>
-                              </button>
-                            </div>
-
-                            {/* Direct App Launch URI */}
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1">
-                              <span className="hidden sm:inline text-[11px] text-on-surface-variant font-medium">
-                                Pay using any installed UPI application
-                              </span>
-                              <a
-                                href={`upi://pay?pa=${paymentConfig.merchantUpiId}&pn=${encodeURIComponent(paymentConfig.merchantName)}&am=${finalTotal}&cu=INR&tn=${encodeURIComponent(`Order by ${user?.name || "Customer"}`)}`}
-                                className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-secondary/15 text-secondary font-bold text-xs hover:bg-secondary/25 transition-colors flex items-center gap-1 cursor-pointer"
-                              >
-                                <span className="material-symbols-outlined text-[14px]">open_in_new</span>
-                                <span>Open UPI App</span>
-                              </a>
-                            </div>
-
-                            {/* Verification status note */}
                             <div className="flex items-start gap-2 p-2.5 rounded-xl bg-primary/5 text-primary text-[10px] sm:text-[11px] leading-relaxed">
                               <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5">info</span>
                               <span>
-                                Pay to this UPI ID, then tap <strong>Place Order</strong>. The store will verify the payment.
+                                Tap <strong>Place Order</strong> to open Razorpay. On your phone, choose an available UPI app and approve the payment. On desktop, scan the UPI QR code with your app.
                               </span>
                             </div>
                           </div>
@@ -1537,14 +1477,14 @@ function CheckoutPage() {
                         <>
                           <span className="sm:hidden">
                             {paymentMethod === "upi"
-                              ? `Place Order · ₹${finalTotal.toLocaleString("en-IN")}`
+                              ? `Pay with UPI · ₹${finalTotal.toLocaleString("en-IN")}`
                               : paymentMethod === "cod"
                               ? "Place Order"
                               : `Pay ₹${finalTotal.toLocaleString("en-IN")} & Place Order`}
                           </span>
                           <span className="hidden sm:inline">
                             {paymentMethod === "upi"
-                              ? `Place Order (Awaiting UPI ₹${finalTotal.toLocaleString("en-IN")})`
+                              ? `Pay with UPI · ₹${finalTotal.toLocaleString("en-IN")}`
                               : paymentMethod === "cod"
                               ? "Place Order (Cash on Delivery)"
                               : `Pay ₹${finalTotal.toLocaleString("en-IN")} & Place Order`}

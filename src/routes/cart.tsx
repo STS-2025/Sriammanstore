@@ -1202,7 +1202,7 @@ function CartPage() {
 
                           {/* Third column: quantity + total on one line, wishlist + bin below */}
                           <div className="col-start-3 row-start-1 flex w-31 flex-col items-end gap-2 sm:w-45 sm:gap-3">
-                            <div className="flex w-full items-center justify-end gap-1.5 sm:gap-3 text-xs font-semibold text-outline">
+                            <div className="flex w-full items-center justify-end gap-1.5 pb-3 sm:gap-3 text-xs font-semibold text-outline">
                               <WishlistHeartButton
                                 active={isWishlisted(item.productId)}
                                 onToggle={() => handleSaveToWishlist(item)}
@@ -1412,7 +1412,7 @@ function CartPage() {
                   </div>
                 )}
                 {/* Delivery address sits immediately before delivery speed & slot so express availability reflects the address. */}
-                <section id="cart-delivery-address" className="scroll-mt-24 order-2 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 pt-2 shadow-sm sm:p-6">
+                <section id="cart-delivery-address" className="scroll-mt-32 order-2 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-4 pt-2 shadow-sm sm:p-6">
                   <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="material-symbols-outlined text-[20px] text-primary shrink-0">location_on</span>
@@ -1846,7 +1846,7 @@ function CartPage() {
                 </section>
 
                 {/* Delivery Contact shows current verified/account phone with an option to set a recipient name and alternate phone. */}
-                <section id="cart-recipient-phone" className="scroll-mt-24 order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm sm:p-6">
+                <section id="cart-recipient-phone" className="scroll-mt-32 order-3 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm sm:p-6">
                   <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="material-symbols-outlined text-[18px] text-primary shrink-0">call</span>
@@ -2031,7 +2031,7 @@ function CartPage() {
                 </section>
 
                 {/* Delivery selection sits immediately before the bill summary. */}
-                <section id="cart-delivery-slot" className="scroll-mt-24 order-4 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-2 pt-0 shadow-sm sm:p-6">
+                <section id="cart-delivery-slot" className="scroll-mt-32 order-4 rounded-3xl border border-outline-variant/15 bg-surface-container-lowest p-2 pt-0 shadow-sm sm:p-6">
                   <div className="mb-1 p-1 py-2 flex items-center gap-2 sm:mb-4">
                     <span className="material-symbols-outlined text-[20px] text-secondary">bolt</span>
                     <h3 className="font-headline-sm text-[15px] font-extrabold text-on-surface sm:text-base">
@@ -2171,7 +2171,7 @@ function CartPage() {
                     type="button"
                     onClick={handleProceedToCheckout}
                     disabled={items.length === 0}
-                    className={`scroll-mt-24 order-5 w-full py-3.5 px-6 rounded-2xl font-headline-sm text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] ${
+                    className={`scroll-mt-32 order-5 w-full py-3.5 px-6 rounded-2xl font-headline-sm text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] ${
                       items.length === 0
                         ? "bg-surface-container-high text-outline cursor-not-allowed shadow-none"
                         : "bg-primary text-white hover:bg-primary-container hover:shadow-lg cursor-pointer"

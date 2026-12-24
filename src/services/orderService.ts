@@ -568,7 +568,9 @@ export const orderService = {
           params.paymentMethod === "online"
             ? "paid"
             : params.paymentMethod === "upi"
-            ? "awaiting_verification"
+            ? params.paymentDetails?.signatureVerified === true
+              ? "paid"
+              : "awaiting_verification"
             : "pending_cod",
       },
       items: params.cartItems.map((item, index) => ({
