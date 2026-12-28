@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.netlify.sriammanstore.twa",
+      "sha256_cert_fingerprints": [
+        "48:36:8C:56:DF:2D:74:5D:EE:53:D9:5B:59:14:60:9E:62:F6:0B:97:6A:70:95:56:D4:F7:14:85:7A:F0:22:0D"
+      ]
+    }
+  }
+]
