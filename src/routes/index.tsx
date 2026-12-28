@@ -1165,7 +1165,7 @@ function ProductCategorySection({
           <div
             data-product-card
             key={product.id}
-            className="w-[min(39vw,160px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
+            className="w-[min(39vw,160px)] shrink-0 snap-start sm:w-[190px] lg:w-[180px]"
           >
             <ProductCard product={product} className="h-full" />
           </div>

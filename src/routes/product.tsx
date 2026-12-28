@@ -1273,7 +1273,7 @@ function ProductDetailsPage() {
                 <div
                   key={p.id}
                   data-product-card
-                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
+                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[180px]"
                 >
                   <ProductCard product={p} className="h-full" readOnly={false} />
                 </div>
@@ -1303,7 +1303,7 @@ function ProductDetailsPage() {
               </Link>
             </div>
             <div
-              className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-space-md sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4"
+              className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-3 scrollbar-none sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-space-md sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-5 xl:grid-cols-6"
               style={{ overscrollBehaviorX: "contain" }}
             >
               {complementaryProducts.map((p) => (
@@ -1341,7 +1341,7 @@ function ProductDetailsPage() {
               {otherProducts.map((otherProduct) => (
                 <div
                   key={otherProduct.id}
-                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[204px]"
+                  className="w-[min(44vw,190px)] shrink-0 snap-start sm:w-[190px] lg:w-[180px]"
                 >
                   <ProductCard
                     product={otherProduct}

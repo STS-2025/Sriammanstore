@@ -9,16 +9,20 @@ export interface CartAddAnimationDetail {
 
 export function useCartFlyAnimation(
   targetRef: RefObject<HTMLElement | null>,
-  viewport: "mobile" | "desktop",
+  viewport: "mobile" | "desktop" | "all",
 ) {
   const [showAddedLabel, setShowAddedLabel] = useState(false);
 
   useEffect(() => {
     let labelTimer: number | undefined;
-    const mediaQuery = window.matchMedia(viewport === "mobile" ? "(max-width: 767px)" : "(min-width: 768px)");
+    const mediaQuery =
+      viewport === "all"
+        ? null
+        : window.matchMedia(viewport === "mobile" ? "(max-width: 767px)" : "(min-width: 768px)");
+    const useMobileCurve = viewport !== "desktop";
 
     const handleCartAdd = (event: Event) => {
-      if (!mediaQuery.matches) return;
+      if (mediaQuery && !mediaQuery.matches) return;
       const detail = (event as CustomEvent<CartAddAnimationDetail>).detail;
       const target = targetRef.current;
       if (!detail || !target || !detail.imageUrl) return;
@@ -48,15 +52,15 @@ export function useCartFlyAnimation(
       });
       document.body.appendChild(image);
 
-      const middleX = dx * 0.55 + (viewport === "mobile" ? 8 : 0);
-      const middleY = dy * 0.55 - (viewport === "mobile" ? 22 : 82);
+      const middleX = dx * 0.55 + (useMobileCurve ? 8 : 0);
+      const middleY = dy * 0.55 - (useMobileCurve ? 22 : 82);
       const flyAnimation = image.animate(
         [
           { transform: "translate3d(0, 0, 0) scale(.82) rotate(0deg)", opacity: 0.75, offset: 0, easing: "ease-out" },
           { transform: "translate3d(0, -38px, 0) scale(1.16) rotate(-5deg)", opacity: 1, offset: 0.17, easing: "cubic-bezier(.2,.9,.3,1)" },
           { transform: `translate3d(${dx * 0.12}px, ${dy * 0.12 - 54}px, 0) scale(1.04) rotate(2deg)`, opacity: 1, offset: 0.34, easing: "ease-in-out" },
           {
-            transform: `translate3d(${middleX}px, ${middleY}px, 0) scale(.68) rotate(${viewport === "mobile" ? 12 : -10}deg)`,
+            transform: `translate3d(${middleX}px, ${middleY}px, 0) scale(.68) rotate(${useMobileCurve ? 12 : -10}deg)`,
             opacity: 0.9,
             offset: 0.76,
             easing: "cubic-bezier(.35,0,.65,1)",

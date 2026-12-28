@@ -20,7 +20,7 @@ export function BottomNav({ hideOnDesktop = false }: { hideOnDesktop?: boolean }
   const viewCartActionRef = useRef<HTMLDivElement>(null);
   const viewCartBarRef = useRef<HTMLAnchorElement>(null);
   const viewCartSlideAnimationRef = useRef<Animation | null>(null);
-  const showMobileCartAdded = useCartFlyAnimation(viewCartIconRef, "mobile");
+  const showMobileCartAdded = useCartFlyAnimation(mobileCartTargetRef, "all");
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
@@ -167,11 +167,6 @@ export function BottomNav({ hideOnDesktop = false }: { hideOnDesktop?: boolean }
             <div className={`flex items-center transition-[gap] duration-500 ${showCartSummary ? "gap-2" : "gap-0"}`}>
               <span ref={viewCartIconRef} className="relative inline-flex shrink-0">
                 <ShoppingCart size={20} strokeWidth={2.2} aria-hidden="true" />
-                {showMobileCartAdded && (
-                  <span className="absolute -top-4 left-1/2 -translate-x-1/2 animate-fade-in text-[10px] font-black text-on-primary">
-                    +1
-                  </span>
-                )}
               </span>
               <span
                 aria-hidden={!showCartSummary}
@@ -262,7 +257,7 @@ export function BottomNav({ hideOnDesktop = false }: { hideOnDesktop?: boolean }
 
           <Link
             to="/cart"
-            className={`relative flex min-h-11 flex-col items-center py-1 transition-colors ${
+            className={`flex min-h-11 flex-col items-center py-1 transition-colors ${
               isActive("/cart") ? "text-primary font-bold" : "text-on-surface-variant hover:text-primary"
             }`}
           >
@@ -272,12 +267,17 @@ export function BottomNav({ hideOnDesktop = false }: { hideOnDesktop?: boolean }
                 strokeWidth={2}
                 aria-hidden="true"
               />
+              {showMobileCartAdded && (
+                <span className="absolute -top-4 left-1/2 -translate-x-1/2 animate-fade-in text-[10px] font-black text-emerald-700">
+                  +1
+                </span>
+              )}
+              {cartCount > 0 && (
+                <span className="absolute -right-2 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[9px] font-bold text-on-primary ring-1 ring-surface-container-lowest">
+                  {cartCount > 99 ? "99+" : cartCount}
+                </span>
+              )}
             </span>
-            {cartCount > 0 && (
-              <span className="absolute top-1 right-3 bg-primary text-on-primary text-[9px] w-3.5 h-3.5 rounded-full flex items-center justify-center font-bold">
-                {cartCount > 99 ? "99+" : cartCount}
-              </span>
-            )}
             <span className="text-[10px] font-medium mt-0.5">Cart</span>
           </Link>
 

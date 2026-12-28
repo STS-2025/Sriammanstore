@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useAuth } from "../../context/AuthContext";
-import { useCart } from "../../context/CartContext";
 import { useNotifications } from "../../context/NotificationContext";
 import { useLanguage } from "../../context/LanguageContext";
 import { productService } from "../../services/productService";
@@ -19,7 +18,6 @@ import {
   type ResolvedPostalAddress,
 } from "../../services/reverseGeocodingService";
 import { extractAddressFormPatch } from "../../lib/addressFormUtils";
-import { useCartFlyAnimation } from "../../hooks/useCartFlyAnimation";
 import { useTransientFlag } from "../../hooks/useTransientAction";
 import {
   OPEN_MOBILE_SEARCH_EVENT,
@@ -54,7 +52,6 @@ function resolveHeaderDefaultAddress(list: Address[]): Address | null {
 
 export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boolean } = {}) {
   const { user, isLoading } = useAuth();
-  const { cartCount, cartSubtotal } = useCart();
   const { unreadCount } = useNotifications();
   const { language, toggleLanguage, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState("");
@@ -100,7 +97,6 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const [mobileSearchFocusTick, setMobileSearchFocusTick] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownButtonRef = useRef<HTMLButtonElement>(null);
-  const desktopCartTargetRef = useRef<HTMLDivElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const headerSearchResultsRef = useRef<HTMLDivElement>(null);
@@ -111,7 +107,6 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
   const liveAddressLookupRequestIdRef = useRef(0);
   const latestLiveLocationRef = useRef<LocationCoordinates | null>(null);
   const lastLiveAddressLookupAtRef = useRef(0);
-  const showHeaderCartAdded = useCartFlyAnimation(desktopCartTargetRef, "desktop");
   const navigate = useNavigate();
   const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
   const isHomePage = isHomePageProp ?? currentPath === "/";
@@ -1088,34 +1083,6 @@ export function StoreHeader({ isHomePage: isHomePageProp }: { isHomePage?: boole
             </span>
           </Link>
 
-          <Link
-            to="/cart"
-            className="hidden items-center gap-1.5 rounded-full bg-white px-2.5 py-1.5 text-[#004f34] shadow-[0_4px_14px_rgba(0,0,0,0.18)] transition-all hover:bg-emerald-50 md:flex lg:gap-2 lg:px-3.5"
-          >
-            <div ref={desktopCartTargetRef} className="relative flex items-center">
-              <span className="material-symbols-outlined text-[20px] text-[#005a3c] lg:text-[22px]">
-                shopping_bag
-              </span>
-              {showHeaderCartAdded && (
-                <span className="absolute -top-5 left-1/2 -translate-x-1/2 animate-fade-in text-xs font-black text-emerald-700">
-                  +1
-                </span>
-              )}
-              {cartCount > 0 && (
-                <span className="absolute -right-2 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#005a3c] text-[9px] font-bold text-white ring-1 ring-white">
-                  {cartCount}
-                </span>
-              )}
-            </div>
-            <div className="hidden flex-col items-start pr-0.5 leading-tight sm:flex">
-              <span className="font-label-badge text-[10px] font-bold uppercase opacity-75 md:text-[9px] lg:text-[10px]">
-                Cart
-              </span>
-              <span className="hidden font-headline-sm text-[11px] font-extrabold lg:inline lg:text-xs">
-                ₹{cartSubtotal}
-              </span>
-            </div>
-          </Link>
         </div>
       </div>
 

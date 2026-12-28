@@ -1409,7 +1409,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
               {loading ? (
                 <div
                   data-testid="shop-grid-skeleton"
-                  className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+                  className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7"
                 >
                   {[...Array(6)].map((_, i) => (
                     <div
@@ -1528,7 +1528,7 @@ export function ShopPage({ isActive = true }: { isActive?: boolean } = {}) {
                       ))
                     )}
                   </div>
-                  <div className="hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+                  <div className="hidden grid-cols-2 gap-3 md:grid lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
                     {visibleRailProducts.map((product, index) => (
                       <div
                         key={product.id}

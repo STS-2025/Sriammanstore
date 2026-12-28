@@ -600,7 +600,7 @@ function WishlistPage() {
               </Link>
             </div>
           ) : (
-            <div className="mb-16 grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-space-md lg:grid-cols-[repeat(auto-fit,minmax(250px,300px))]">
+            <div className="mb-16 grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-space-md lg:grid-cols-[repeat(auto-fit,minmax(210px,240px))]">
               {sortedItems.map((item) => {
                 const sourceProduct = item.catalogProd;
                 const cardProduct: Product = sourceProduct
